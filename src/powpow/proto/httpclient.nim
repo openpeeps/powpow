@@ -54,23 +54,17 @@ import ./http
 
 # ── Types ────────────────────────────────────────────────────────────────────
 
-const DefaultMaxResponseBody* = 64 * 1024 * 1024
+const DefaultMaxResponseBody* {.intdefine.} = 64 * 1024 * 1024
   ## Default per-response body cap. A server declaring a larger Content-Length
   ## (or delivering more chunked data) fails the request instead of letting the
-  ## parser buffer it in RAM (unbounded-response memory DoS).
+  ## parser buffer it in RAM (unbounded-response memory DoS). It also bounds
+  ## queued streamed bytes per `requestStream` unless overridden there.
 
-const DefaultMaxStreamQueue* = 1024 * 1024
-  ## Default cap on unread streamed body bytes held in RAM per streaming
-  ## request (`requestStream`). Exceeding it fails the request
-  ## (`stream buffer overflow`) instead of growing memory without bound.
-  ## The total body is uncapped for streams — length is bounded by what the
-  ## consumer holds back, not by `maxBodySize`.
-
-const DefaultMaxIdlePerHost* = 4
+const DefaultMaxIdlePerHost* {.intdefine.} = 4
   ## Default cap on idle keep-alive connections held per origin.
-const DefaultMaxIdleTotal* = 16
+const DefaultMaxIdleTotal* {.intdefine.} = 16
   ## Default overall cap on idle keep-alive connections.
-const DefaultIdleTimeoutMs* = 60_000
+const DefaultIdleTimeoutMs* {.intdefine.} = 60_000
   ## How long an idle keep-alive connection is trusted for reuse (0 = no
   ## timeout). Eviction is lazy: stale entries are dropped when a request
   ## would use them, not on a background timer.
@@ -1724,13 +1718,13 @@ proc tryParseEvent(stream: StreamedResponse): Option[ServerEvent] =
   if not stream.bomStripped:
     stream.bomStripped = true
     if stream.textBuf.startsWith("\xEF\xBB\xBF"):
-      stream.textBuf.delete(0, 2)
+      stream.textBuf.delete(0..2)
   while true:
     let bl = stream.textBuf.find("\n\n")
     if bl < 0:
       return none(ServerEvent)
     let blk = stream.textBuf[0 ..< bl]
-    stream.textBuf.delete(0, bl + 1)
+    stream.textBuf.delete(0..bl + 1)
     var evName = ""
     var dataParts: seq[string] = @[]
     for line in blk.split('\n'):
@@ -1789,7 +1783,7 @@ proc requestStream*(
     body: openArray[byte] = [],
     headers: openArray[(string, string)] = [],
     unixSocket: string = "",
-    maxQueueBytes: int = DefaultMaxStreamQueue,
+    maxQueueBytes: int = -1,
     inactivityTimeoutMs: int = -1,
 ): Future[StreamedResponse] =
   ## Send an async HTTP request and stream the response body. The returned
@@ -1802,16 +1796,25 @@ proc requestStream*(
   ## are copied and headers snapshotted, so pooled connections are reused
   ## normally at completion while the stream is still being consumed.
   ##
+  ## `maxQueueBytes` caps unread streamed bytes held in RAM (-1 = client's
+  ## `maxBodySize`, 0 = `DefaultMaxResponseBody`); exceeding it fails the
+  ## request (`stream buffer overflow`) instead of growing memory without
+  ## bound. The total body is uncapped: length is bounded by what the
+  ## consumer holds back, not by `maxBodySize`.
+  ##
   ## Timeouts: no total deadline applies (streams are unbounded in time).
   ## The connect window uses `client.connectTimeoutMs`; response inactivity
   ## uses `client.readTimeoutMs` unless `inactivityTimeoutMs` overrides it
   ## (-1 = client default, 0 = off). Redirects are never followed for
   ## streams — a 3xx surfaces with its `Location` header for the caller.
   let headFut = newFuture[StreamedResponse]()
+  var cap = if maxQueueBytes < 0: client.maxBodySize else: maxQueueBytes
+  if cap <= 0:
+    cap = DefaultMaxResponseBody
   var stream = StreamedResponse(
     status: Http200, headers: newHttpHeaders(), contentLength: -1,
     chunks: initDeque[seq[byte]](),
-    maxQueueBytes: max(1, maxQueueBytes), headFut: headFut)
+    maxQueueBytes: cap, headFut: headFut)
   var st: HttpReq = nil
   var effHeaders: seq[(string, string)]
   try:
@@ -1863,7 +1866,7 @@ proc requestStream*(
     body: string,
     headers: openArray[(string, string)] = [],
     unixSocket: string = "",
-    maxQueueBytes: int = DefaultMaxStreamQueue,
+    maxQueueBytes: int = -1,
     inactivityTimeoutMs: int = -1,
 ): Future[StreamedResponse] =
   client.requestStream(meth, url, body.toOpenArrayByte(0, body.high), headers,
@@ -1875,7 +1878,7 @@ template streamVerb(verb: untyped, meth: HttpMethod) =
       url: string,
       headers: openArray[(string, string)] = [],
       unixSocket: string = "",
-      maxQueueBytes: int = DefaultMaxStreamQueue,
+      maxQueueBytes: int = -1,
       inactivityTimeoutMs: int = -1,
   ): Future[StreamedResponse] =
     client.requestStream(meth, url, [], headers, unixSocket,
@@ -1887,7 +1890,7 @@ template streamVerb(verb: untyped, meth: HttpMethod) =
       body: string,
       headers: openArray[(string, string)] = [],
       unixSocket: string = "",
-      maxQueueBytes: int = DefaultMaxStreamQueue,
+      maxQueueBytes: int = -1,
       inactivityTimeoutMs: int = -1,
   ): Future[StreamedResponse] =
     client.requestStream(meth, url, body.toOpenArrayByte(0, body.high), headers,

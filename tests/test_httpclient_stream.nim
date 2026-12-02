@@ -43,17 +43,26 @@ test "stream_chunked_order":
   client.close()
 
 test "stream_large_body_bypasses_max_body_size":
-  # A 100 KiB Content-Length body streams fine with a 1 KiB maxBodySize:
-  # the cap bounds buffered bodies, not streamed ones (the queue does).
-  let client = newAsyncHttpClient(maxBodySize = 1024)
+  # Total is uncapped for streams: 60 x 512 B chunks (30 KiB) flow through a
+  # 2 KiB cap because the consumer drains between paced arrivals. A regular
+  # `get` with this maxBodySize would fail the second kilobyte outright.
+  let client = newAsyncHttpClient(maxBodySize = 2048)
+  var sent = 0
+  var timer: TimerId
   let server = newTcpServer(client.loop,
     onAccept = proc(conn: Connection) = discard,
     onData = proc(conn: Connection, data: openArray[byte]) =
-      discard conn.send("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n" &
-                        "Connection: close\r\n\r\n")
-      var chunk = newSeq[byte](100000)
-      for i in 0 ..< 100000: chunk[i] = byte('a')
-      discard conn.send(chunk)
+      discard conn.send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+      var chunk = newSeq[byte](512)
+      for i in 0 ..< 512: chunk[i] = byte('a')
+      timer = client.loop.addInterval(10) do (id: int):
+        discard conn.send("200\r\n")
+        discard conn.send(chunk)
+        discard conn.send("\r\n")
+        inc sent
+        if sent >= 60:
+          client.loop.cancelTimer(timer)
+          discard conn.send("0\r\n\r\n")
     ,
     onClose = proc(conn: Connection) = discard,
   )
@@ -67,7 +76,35 @@ test "stream_large_body_bypasses_max_body_size":
     if c.isNone:
       break
     total += c.get.len
-  check total == 100000
+  check total == 60 * 512
+
+  server.close()
+  client.close()
+
+test "stream_queue_cap_follows_max_body_size":
+  # No per-request cap passed: the queue cap falls back to the client's
+  # maxBodySize, so both knobs are tuned in one place.
+  let client = newAsyncHttpClient(maxBodySize = 32)
+  let server = newTcpServer(client.loop,
+    onAccept = proc(conn: Connection) = discard,
+    onData = proc(conn: Connection, data: openArray[byte]) =
+      discard conn.send("HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n" &
+                        "Connection: close\r\n\r\n")
+      var chunk = newSeq[byte](1024)
+      for i in 0 ..< 1024: chunk[i] = byte('c')
+      discard conn.send(chunk)
+    ,
+    onClose = proc(conn: Connection) = discard,
+  )
+  server.listen("127.0.0.1", 19757)
+
+  let stream = waitFor(client.getStream("http://127.0.0.1:19757/"))
+  check stream.getStatusCode() == Http200
+  try:
+    discard drain(stream)
+    check false
+  except HttpError as e:
+    check e.msg.contains("stream buffer overflow")
 
   server.close()
   client.close()
