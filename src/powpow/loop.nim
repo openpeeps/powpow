@@ -1000,6 +1000,22 @@ proc stop*(loop: Loop) =
 proc isRunning*(loop: Loop): bool =
   loop.running
 
+proc stopped*(loop: Loop): bool {.inline.} =
+  ## True once `stop()` was called or the loop was closed. Used by
+  ## cooperative `asyncdispatch` drivers (`runAsync`), which pump with
+  ## `poll(0)` + `sleepAsync` and must exit promptly on stop.
+  loop.stopFlag or loop.closed
+
+proc beginRun*(loop: Loop) {.inline.} =
+  ## Mark the loop as running for an external driver (e.g. `runAsync`).
+  ## Mirrors the setup half of `run()`; pair with `endRun()`.
+  loop.running = true
+  loop.stopFlag = false
+
+proc endRun*(loop: Loop) {.inline.} =
+  ## Clear the running flag after an external driver exits.
+  loop.running = false
+
 # ── internal: process timers ─────────────────────────────────────────────────
 
 proc processTimers(loop: Loop; now: int64) =

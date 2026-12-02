@@ -21,7 +21,7 @@
 ##   ```
 
 import std/httpcore except HttpMethod
-import std/[tables, options, net, strutils, os, times, oids]
+import std/[tables, options, net, strutils, os, times, oids, asyncdispatch]
 
 import ../net/tcp
 import ../net/tls
@@ -59,6 +59,21 @@ type
     ## User-provided callback invoked for every parsed HTTP request.
     ## Higher-level frameworks implement routing on top of this.
 
+  OnAsyncRequestCallback* = proc(req: HttpRequest, res: HttpResponse): Future[void] {.closure.}
+    ## Async user-provided callback, awaited via `asyncdispatch`. Set as
+    ## `server.asyncHandler` and drive with `runAsync`/`startAsync`: the
+    ## handler may `await` (e.g. `AsyncHttpClient`, `sleepAsync`, DB) without
+    ## blocking the loop. Per-server (not per-route): when set, it handles
+    ## every request. `req`/`res` are held across the await (not pooled until
+    ## the Future settles), pipelining on that connection waits, and the
+    ## timeout sweep keeps read-timeout semantics. `SseStream`/`startChunked`
+    ## may be used from the async handler like in sync handlers.
+    ##
+    ## Deliberately NOT `gcsafe` (unlike `OnRequestCallback`): async bodies
+    ## rarely satisfy the compiler's GC-safety proof, and the handler always
+    ## runs on the loop thread (called synchronously from dispatch, completed
+    ## via the cooperative pump), so no cross-thread sharing occurs.
+
   AccessLogEntry* = object
     ## One completed HTTP request for `onAccessLog`. Fired at dispatch
     ## return (handler time); for chunked/SSE streams this is time-to-first-byte
@@ -93,6 +108,11 @@ type
     streamingResponse: bool     ## true while a chunked/SSE stream owns the
       ## connection: the sweep applies readTimeoutMs from the last chunk
       ## (touched per write), and `markIdle` is deferred to stream close
+    asyncPending: bool          ## true while an async handler Future owns the
+      ## request: `req`/`res` are held (not pooled), `resetForNext` and
+      ## `markIdle` are deferred to Future settle, and further pipelined
+      ## bytes on the connection wait. Cleared in `finishAsyncRequest` or
+      ## on session teardown.
     acceptsGzip: bool           ## client allows gzip (parsed once at dispatch
       ## when compression is enabled; HEAD never sets it)
     proxyPending: bool          ## PROXY header not yet consumed (first reads
@@ -105,6 +125,9 @@ type
     loop:      Loop
     ownsLoop*: bool
     handler*:  OnRequestCallback
+    asyncHandler*: OnAsyncRequestCallback
+      ## Per-server async handler (see `OnAsyncRequestCallback`). When set,
+      ## every request is dispatched through it; `handler` is ignored.
     sslCtx*:   tls.SslContext
     connRoots*: Table[int, ConnHttp]
     pendingConns*: seq[ConnHttp]  ## Sessions before their first completed
@@ -1727,8 +1750,22 @@ proc newHttpServer*(populate: bool = true): HttpServer =
     eventLoop.close()
     raise
 
+proc newAsyncHttpServer*(loop: Loop; populate: bool = true): HttpServer =
+  ## Create an HTTP server on the given event loop, intended for async
+  ## handlers (`asyncHandler` + `runAsync`/`startAsync`). Same type as
+  ## `newHttpServer` — async is a serving mode, not a distinct type — so any
+  ## `HttpServer` works either way; this alias just signals intent and mirrors
+  ## the `newHttpClient` / `newAsyncHttpClient` naming.
+  newHttpServer(loop, populate)
+
+proc newAsyncHttpServer*(populate: bool = true): HttpServer =
+  ## Owned-loop variant of `newAsyncHttpServer`: `runAsync`/`startAsync`
+  ## drive it and `close` frees the loop on exit, mirroring `run`.
+  newHttpServer(populate)
+
 proc start*(server: HttpServer, handler: OnRequestCallback, port: Port) =
   server.handler = handler
+  server.asyncHandler = nil
   server.listen("0.0.0.0", port.int)
   server.loop.run()
 
@@ -1739,6 +1776,7 @@ proc start*(server: HttpServer, handler: OnRequestCallback, ports: varargs[Port]
   if ports.len == 0:
     raise newException(ValueError, "start: at least one Port is required")
   server.handler = handler
+  server.asyncHandler = nil
   for p in ports:
     server.listen("0.0.0.0", p.int)
   server.loop.run()
@@ -1748,6 +1786,7 @@ proc start*(server: HttpServer, handler: OnRequestCallback, address: string, por
   if ports.len == 0:
     raise newException(ValueError, "start: at least one Port is required")
   server.handler = handler
+  server.asyncHandler = nil
   for p in ports:
     server.listen(address, p.int)
   server.loop.run()
@@ -1931,6 +1970,7 @@ proc releaseConnHttp(server: HttpServer, ctx: ConnHttp) {.inline.} =
   ctx.lastActive = 0
   ctx.idleAfter = 0
   ctx.streamingResponse = false
+  ctx.asyncPending = false
   ctx.acceptsGzip = false
   ctx.proxyPending = false
   ctx.proxyBuf.setLen(0)
@@ -2105,6 +2145,132 @@ proc dispatchRequest(server: HttpServer, conn: Connection,
       durationMs: now - started,
       streaming: ctx != nil and ctx.streamingResponse))
   releaseHttpResponse(server, res)
+
+# ── Async request dispatch (asyncdispatch interop) ────────────────────────────
+
+proc dispatchRequestAsync(server: HttpServer, conn: Connection,
+                          req: HttpRequest)
+  ## Forward: defined below `finishAsyncRequest` (mutual recursion for
+  ## pipelining resume).
+
+proc finishAsyncRequest(server: HttpServer, conn: Connection,
+                        req: HttpRequest, res: HttpResponse,
+                        cip: string, started: int64) =
+  ## Settle an async handler's request: access-log, recycle pools, resume the
+  ## parser and pipelining or park the connection idle. Runs on the loop
+  ## thread when the handler's Future completes (same thread as the
+  ## cooperative `runAsync` pump, so no cross-thread concerns).
+  ##
+  ## Stale guard: the connection may have closed/timed out while the Future
+  ## was pending (`removeSession` already recycled the parser/session). The
+  ## session is identified by pointer + liveness + parser identity — a pooled
+  ## `ConnHttp` or `HttpParser` may already serve a new connection, which must
+  ## never be reset here. Stale completions drop `req`/`res` to the GC instead
+  ## of the pools (pooling a stale `req` would alias a recycled parser).
+  let ctx = if conn.data != nil: cast[ConnHttp](conn.data) else: nil
+  if ctx == nil or not ctx.asyncPending or ctx.parser != req.parser or
+      conn.state != Connected:
+    return
+  let p = ctx.parser
+  if server.onAccessLog != nil:
+    let now = if pollNowMs != 0: pollNowMs else: monoMs()
+    server.onAccessLog(AccessLogEntry(
+      clientIp: cip,
+      httpMethod: req.httpMethod,
+      path: $req.getPath(),
+      statusCode: res.statusCode,
+      durationMs: now - started,
+      streaming: ctx.streamingResponse))
+  let wasStreaming = ctx.streamingResponse
+  let sendFilePending = conn.sendFileFd >= 0
+  releaseHttpResponse(server, res)
+  releaseRequest(server, req)
+  if conn.data == nil or conn.state != Connected:
+    return
+  # The handler has finished reading `req`: the parser buffer is now safe to
+  # recycle for the next pipelined request (deferred from dispatch time).
+  p.resetForNext()
+  p.tryAdvance()
+  if sendFilePending or wasStreaming:
+    # Zero-copy file or open chunked/SSE stream owns the connection (same
+    # rule as the sync path): further pipelined bytes wait for the next read,
+    # and `markIdle` stays deferred (stream close / send completion).
+    ctx.asyncPending = false
+    return
+  if p.isComplete():
+    # Next pipelined request already buffered: dispatch it as async too
+    # (per-server handler), chaining `asyncPending` without going idle.
+    let req2 = server.acquireRequest(p)
+    if ctx.sessionStreamPath.len > 0:
+      req2.streamPath = ctx.sessionStreamPath
+      ctx.sessionStreamPath = ""
+      p.onBodyData = nil
+    if ctx.streamer != nil:
+      req2.streamer = ctx.streamer
+      ctx.streamer = nil
+      p.onBodyData = nil
+    server.dispatchRequestAsync(conn, req2)
+    return
+  ctx.asyncPending = false
+  server.markIdle(conn)
+
+proc dispatchRequestAsync(server: HttpServer, conn: Connection,
+                          req: HttpRequest) =
+  ## Dispatch one request through `asyncHandler`, holding `req`/`res` across
+  ## the await. The caller (pipelining loop) must break without releasing or
+  ## resetting; `finishAsyncRequest` does that on Future settle.
+  req.conn = conn
+  let cip = conn.getClientIp()
+  let started = if pollNowMs != 0: pollNowMs else: monoMs()
+  let res = acquireHttpResponse(server, conn)
+  if req.getConnectionClose():
+    res.closeConn = true
+  let ctx = if conn.data != nil: cast[ConnHttp](conn.data) else: nil
+  if ctx != nil:
+    ctx.acceptsGzip = server.compressEnabled and
+      req.httpMethod != HttpHead and
+      parseAcceptsGzip(req.getHeaderValue("accept-encoding"))
+    ctx.asyncPending = true
+    # Bound a hung async handler with the read timeout: the sweep treats
+    # in-progress requests (idleAfter < lastActive) with readTimeoutMs.
+    ctx.lastActive = started
+  var fut: Future[void]
+  try:
+    fut = server.asyncHandler(req, res)
+  except CatchableError:
+    if not res.sent:
+      try:
+        res.sendError(Http500, "Internal Server Error")
+      except CatchableError:
+        discard
+    server.finishAsyncRequest(conn, req, res, cip, started)
+    return
+  if fut == nil:
+    # Handler completed synchronously without returning a Future.
+    if not res.sent and (ctx == nil or not ctx.streamingResponse):
+      try:
+        res.sendError(Http500, "No response sent")
+      except CatchableError:
+        discard
+    server.finishAsyncRequest(conn, req, res, cip, started)
+    return
+  fut.addCallback(proc(f: Future[void]) {.closure, gcsafe.} =
+    {.cast(gcsafe).}:
+      if f.failed:
+        if not res.sent:
+          try:
+            res.sendError(Http500, "Internal Server Error")
+          except CatchableError:
+            discard
+      elif not res.sent and (ctx == nil or not ctx.streamingResponse):
+        # Handler returned normally but never responded (and did not open a
+        # stream): fail closed rather than hanging the connection.
+        try:
+          res.sendError(Http500, "No response sent")
+        except CatchableError:
+          discard
+      server.finishAsyncRequest(conn, req, res, cip, started)
+  )
 
 
 proc openStreamFile(server: HttpServer, ctx: ConnHttp, p: HttpParser): bool =
@@ -2322,6 +2488,15 @@ proc handleConnectionData(server: HttpServer, conn: Connection,
       req.streamer = ctx.streamer
       ctx.streamer = nil
       p.onBodyData = nil
+    if server.asyncHandler != nil:
+      # Async ownership transfer: `req`/`res` are held across the await,
+      # `resetForNext`/`markIdle` deferred to Future settle. Pipelining on
+      # this connection waits; `asyncPending` keeps read-timeout semantics.
+      server.dispatchRequestAsync(conn, req)
+      # `req` is released by `finishAsyncRequest` — never here (it aliases
+      # the live parser). Break: `p` stays PhaseComplete with the leftover
+      # buffered until the async completion resumes it.
+      break
     server.dispatchRequest(conn, req)
     releaseRequest(server, req)
     if conn.data == nil:
@@ -2348,7 +2523,7 @@ proc handleConnectionData(server: HttpServer, conn: Connection,
   # SseStream.close so the sweep keeps applying readTimeoutMs from the last
   # chunk rather than keepAliveMs from dispatch return.
   if conn.state == Connected and conn.data != nil and conn.sendFileFd < 0 and
-     pipelineCount > 0 and not ctx.streamingResponse:
+     pipelineCount > 0 and not ctx.streamingResponse and not ctx.asyncPending:
     server.markIdle(conn)
 
   if p.isError():
@@ -2509,6 +2684,55 @@ proc run*(server: HttpServer) =
   server.loop.run()
   if server.ownsLoop and server.loop != nil and not server.loop.closed:
     server.close()
+
+proc runAsync*(server: HttpServer): Future[void] {.async.} =
+  ## Serve cooperatively with the `asyncdispatch` dispatcher until
+  ## `stop`/`close`: pump `poll(0)` + `sleepAsync(1)` (same pattern as
+  ## `AsyncHttpClient` and `resolve*Async`). Handlers set via `asyncHandler`
+  ## / `startAsync` may `await` directly. When the server owns its loop it is
+  ## closed on exit, mirroring `run`.
+  server.loop.beginRun()
+  try:
+    while not server.loop.stopped():
+      server.loop.poll(0)
+      if server.loop.stopped():
+        break
+      await sleepAsync(1)
+  finally:
+    server.loop.endRun()
+    if server.ownsLoop and server.loop != nil and not server.loop.closed:
+      server.close()
+
+proc startAsync*(server: HttpServer, handler: OnAsyncRequestCallback,
+                 port: Port): Future[void] =
+  ## Set the per-server async handler, listen on 0.0.0.0, and serve via
+  ## `runAsync`. `await` or `discard` the returned Future.
+  server.handler = nil
+  server.asyncHandler = handler
+  server.listen("0.0.0.0", port.int)
+  return server.runAsync()
+
+proc startAsync*(server: HttpServer, handler: OnAsyncRequestCallback,
+                 ports: varargs[Port]): Future[void] =
+  ## `startAsync` on multiple ports (0.0.0.0). At least one port is required.
+  if ports.len == 0:
+    raise newException(ValueError, "startAsync: at least one Port is required")
+  server.handler = nil
+  server.asyncHandler = handler
+  for p in ports:
+    server.listen("0.0.0.0", p.int)
+  return server.runAsync()
+
+proc startAsync*(server: HttpServer, handler: OnAsyncRequestCallback,
+                 address: string, ports: varargs[Port]): Future[void] =
+  ## `startAsync` on multiple ports bound to `address`.
+  if ports.len == 0:
+    raise newException(ValueError, "startAsync: at least one Port is required")
+  server.handler = nil
+  server.asyncHandler = handler
+  for p in ports:
+    server.listen(address, p.int)
+  return server.runAsync()
 
 proc ensureTcpServer*(server: HttpServer) =
   ## Ensure the server has at least one TCP server instance
