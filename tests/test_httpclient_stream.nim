@@ -43,9 +43,10 @@ test "stream_chunked_order":
   client.close()
 
 test "stream_large_body_bypasses_max_body_size":
-  # Total is uncapped for streams: 60 x 512 B chunks (30 KiB) flow through a
-  # 2 KiB cap because the consumer drains between paced arrivals. A regular
-  # `get` with this maxBodySize would fail the second kilobyte outright.
+  # Total is uncapped for streams: 60 x 512 B chunks (30 KiB) flow through
+  # with a 2 KiB maxBodySize that would fail a regular buffered `get` on the
+  # second kilobyte outright. Queued bytes stay bounded by the (default 1 MiB)
+  # queue cap because the consumer drains between paced arrivals.
   let client = newAsyncHttpClient(maxBodySize = 2048)
   var sent = 0
   var timer: TimerId
@@ -77,34 +78,6 @@ test "stream_large_body_bypasses_max_body_size":
       break
     total += c.get.len
   check total == 60 * 512
-
-  server.close()
-  client.close()
-
-test "stream_queue_cap_follows_max_body_size":
-  # No per-request cap passed: the queue cap falls back to the client's
-  # maxBodySize, so both knobs are tuned in one place.
-  let client = newAsyncHttpClient(maxBodySize = 32)
-  let server = newTcpServer(client.loop,
-    onAccept = proc(conn: Connection) = discard,
-    onData = proc(conn: Connection, data: openArray[byte]) =
-      discard conn.send("HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n" &
-                        "Connection: close\r\n\r\n")
-      var chunk = newSeq[byte](1024)
-      for i in 0 ..< 1024: chunk[i] = byte('c')
-      discard conn.send(chunk)
-    ,
-    onClose = proc(conn: Connection) = discard,
-  )
-  server.listen("127.0.0.1", 19757)
-
-  let stream = waitFor(client.getStream("http://127.0.0.1:19757/"))
-  check stream.getStatusCode() == Http200
-  try:
-    discard drain(stream)
-    check false
-  except HttpError as e:
-    check e.msg.contains("stream buffer overflow")
 
   server.close()
   client.close()
