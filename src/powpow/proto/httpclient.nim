@@ -43,7 +43,7 @@
 ## down the client's private loop.
 
 import std/httpcore except HttpMethod
-import std/[asyncdispatch, base64, strutils, tables, times]
+import std/[asyncdispatch, base64, deques, options, strutils, tables, times]
 
 import ../net/tcp
 import ../net/common
@@ -58,6 +58,13 @@ const DefaultMaxResponseBody* = 64 * 1024 * 1024
   ## Default per-response body cap. A server declaring a larger Content-Length
   ## (or delivering more chunked data) fails the request instead of letting the
   ## parser buffer it in RAM (unbounded-response memory DoS).
+
+const DefaultMaxStreamQueue* = 1024 * 1024
+  ## Default cap on unread streamed body bytes held in RAM per streaming
+  ## request (`requestStream`). Exceeding it fails the request
+  ## (`stream buffer overflow`) instead of growing memory without bound.
+  ## The total body is uncapped for streams — length is bounded by what the
+  ## consumer holds back, not by `maxBodySize`.
 
 const DefaultMaxIdlePerHost* = 4
   ## Default cap on idle keep-alive connections held per origin.
@@ -138,6 +145,41 @@ type
     parser*: HttpParser
     reqConn*: Connection
 
+  ServerEvent* = object
+    ## One Server-Sent Event parsed by `StreamedResponse.nextEvent`.
+    event*: string   ## event name ("" = the default `message` event)
+    data*: string    ## payload, multi-line `data:` fields joined with "\n"
+    id*: string      ## last event id seen (persists across events)
+    retry*: int      ## last `retry:` value seen, ms (0 = unset)
+
+  StreamedResponse* = ref object
+    ## Response with a streamed body (`requestStream`). Headers are
+    ## snapshotted once known (copies, safe to read anytime); body chunks
+    ## arrive via `nextChunk` and Server-Sent Events via `nextEvent`.
+    ## Chunks are copied out of the parser, so unlike `HttpClientResponse`
+    ## nothing must be consumed before the next request reuses the
+    ## connection — pooling proceeds normally at response completion.
+    status*: HttpCode
+    statusTextVal: string
+    headers*: HttpHeaders
+    contentLength*: int
+    chunks: Deque[seq[byte]]
+    queuedBytes: int
+    maxQueueBytes: int
+    eosReceived: bool
+    headersReady: bool
+    gotBodyChunk: bool
+    errMsg: string
+    waiter: Future[Option[seq[byte]]]
+    headFut: Future[StreamedResponse]
+    req: HttpReq
+    owner: HttpClientBase
+    textBuf: string       ## SSE framing buffer (CRLF-normalized)
+    pendingCR: bool       ## trailing CR held back across chunk boundary
+    bomStripped: bool
+    lastEventId: string
+    lastRetry: int
+
   HttpReq = ref object
     client: HttpClientBase
     conn: Connection
@@ -167,6 +209,7 @@ type
     tlsNeeded: bool           # request goes over TLS (wrap on connect)
     reqHeaders: string        # serialized request head (built once)
     bodyBytes: seq[byte]      # request body copy (sent after reqHeaders)
+    uncappedBody: bool        # streaming consumer: lift the total body cap
 
 # ── Connection pool ──────────────────────────────────────────────────────────
 
@@ -727,7 +770,13 @@ proc initClientParser(st: HttpReq, client: HttpClientBase,
   else:
     st.parser = newHttpParser()
   st.parser.responseMode = true
-  st.parser.maxBodySize = client.maxBodySize.int64
+  if st.uncappedBody:
+    # Streaming consumer: the total is unbounded by construction (length is
+    # bounded by what the consumer holds back — see the stream queue cap),
+    # so the buffered-body cap must not trip on long streams.
+    st.parser.maxBodySize = high(int64)
+  else:
+    st.parser.maxBodySize = client.maxBodySize.int64
   if st.onBodyData != nil:
     st.parser.onBodyData = st.onBodyData
 
@@ -1090,7 +1139,8 @@ proc requestImpl*(client: HttpClientBase, loop: Loop, meth: HttpMethod,
                  unixSocket: string, timeoutOverride: int,
                  onResponse: proc(res: HttpClientResponse) {.closure.},
                  onBodyData: HttpBodyCallback,
-                 onError: proc(err: string) {.closure.}): HttpReq =
+                 onError: proc(err: string) {.closure.},
+                 uncappedBody = false): HttpReq =
   let parsed = parseHttpUrl(url)
   let timeout = if timeoutOverride < 0: client.timeoutMs else: timeoutOverride
   let tlsNeeded = parsed.scheme == "https"
@@ -1159,6 +1209,7 @@ proc requestImpl*(client: HttpClientBase, loop: Loop, meth: HttpMethod,
                                     body.len, allHeaders),
     bodyBytes: @body,
     noBodyExpected: meth == HttpHead,
+    uncappedBody: uncappedBody,
     loop: loop,
     startMs: monoMs(),
     connectTimeoutMs: client.connectTimeoutMs,
@@ -1295,6 +1346,138 @@ proc getConnectionClose*(res: HttpClientResponse): bool {.inline.} =
 
 proc isOk*(res: HttpClientResponse): bool {.inline.} =
   res.getStatusCode() in {Http200, Http201, Http202, Http203, Http204, Http205, Http206}
+
+# ── Streaming response internals ─────────────────────────────────────────────
+
+proc copyStreamHeaders(stream: StreamedResponse, parser: HttpParser) =
+  ## Snapshot status/headers/content-length from a completed header section.
+  ## The copies own their data: the parser may be pooled and reused for the
+  ## next request afterwards.
+  stream.status = parser.getStatusCode()
+  stream.statusTextVal = $parser.getStatusText()
+  let h = newHttpHeaders()
+  for k, v in parser.getHeaders():
+    h[k] = v
+  stream.headers = h
+  stream.contentLength = parser.getContentLength()
+
+proc completeHeaders(stream: StreamedResponse, parser: HttpParser) =
+  ## Publish the header snapshot and complete the request future (once).
+  if stream.headersReady:
+    return
+  stream.headersReady = true
+  stream.copyStreamHeaders(parser)
+  if stream.headFut != nil and not stream.headFut.finished:
+    stream.headFut.complete(stream)
+    stream.headFut = nil
+
+proc settleStreamErr(stream: StreamedResponse, msg: string) =
+  ## Terminal stream failure: fail the pending chunk waiter and the headers
+  ## future (when still outstanding). Idempotent.
+  if stream.errMsg.len == 0:
+    stream.errMsg = msg
+  if stream.waiter != nil and not stream.waiter.finished:
+    stream.waiter.fail(newException(HttpError, msg))
+    stream.waiter = nil
+  if stream.headFut != nil and not stream.headFut.finished:
+    stream.headFut.fail(newException(HttpError, msg))
+    stream.headFut = nil
+
+proc deliverWaiter(stream: StreamedResponse) =
+  ## Hand the oldest queued chunk to a pending `nextChunk` waiter, if any.
+  if stream.waiter != nil and not stream.waiter.finished and
+     stream.chunks.len > 0:
+    let c = stream.chunks.popFirst()
+    stream.queuedBytes -= c.len
+    let w = stream.waiter
+    stream.waiter = nil
+    w.complete(some(c))
+
+proc pushChunk(stream: StreamedResponse, st: HttpReq,
+               client: HttpClientBase, data: openArray[byte]) =
+  ## Copy one parser callback slice into the queue, completing headers (first
+  ## chunk implies final headers — any interim 100-continue was already
+  ## consumed and reset by then) and any pending waiter. Enforces the queue
+  ## cap by failing the request, never by growing without bound.
+  if stream.eosReceived or stream.errMsg.len > 0:
+    return
+  if data.len == 0:
+    return
+  if not stream.headersReady and st != nil and st.parser != nil:
+    stream.completeHeaders(st.parser)
+  if stream.queuedBytes + data.len > stream.maxQueueBytes:
+    if st != nil and st.active:
+      failReq(st, client, "stream buffer overflow")
+    else:
+      stream.settleStreamErr("stream buffer overflow")
+    return
+  var chunk = newSeq[byte](data.len)
+  copyMem(addr chunk[0], unsafeAddr data[0], data.len)
+  stream.chunks.addLast(chunk)
+  stream.queuedBytes += data.len
+  stream.gotBodyChunk = true
+  stream.deliverWaiter()
+
+proc pushTail(stream: StreamedResponse, tail: openArray[byte]) =
+  ## Completion-time fallback for bodies the parser buffered instead of
+  ## streaming (close-delimited same-packet bytes, or a body buffered after
+  ## an interim 100-continue reset the streaming arm). No-op when chunks
+  ## already flowed or the tail is empty — never double-delivers.
+  if stream.eosReceived or stream.errMsg.len > 0 or stream.gotBodyChunk:
+    return
+  if tail.len == 0:
+    return
+  if stream.queuedBytes + tail.len > stream.maxQueueBytes:
+    stream.settleStreamErr("stream buffer overflow")
+    return
+  var chunk = newSeq[byte](tail.len)
+  copyMem(addr chunk[0], unsafeAddr tail[0], tail.len)
+  stream.chunks.addLast(chunk)
+  stream.queuedBytes += tail.len
+  stream.deliverWaiter()
+
+proc markStreamEos(stream: StreamedResponse) =
+  ## Terminal end-of-stream: wake any pending waiter with `none`.
+  if stream.eosReceived or stream.errMsg.len > 0:
+    return
+  stream.eosReceived = true
+  if stream.waiter != nil and not stream.waiter.finished:
+    let w = stream.waiter
+    stream.waiter = nil
+    w.complete(none(seq[byte]))
+
+func getStatusCode*(res: StreamedResponse): HttpCode {.inline.} =
+  res.status
+
+func getStatusText*(res: StreamedResponse): string {.inline.} =
+  res.statusTextVal
+
+func getHeaders*(res: StreamedResponse): HttpHeaders {.inline.} =
+  res.headers
+
+proc getHeaderValue*(res: StreamedResponse, name: string): string =
+  ## Single response header, case-insensitive ("" when absent). Repeated
+  ## headers collapse last-wins in the snapshot — use the cookie jar for
+  ## `Set-Cookie` (extracted at completion).
+  let needle = name.toLowerAscii()
+  for k, v in res.headers:
+    if k.toLowerAscii() == needle:
+      return v
+  ""
+
+func getContentLength*(res: StreamedResponse): int {.inline.} =
+  res.contentLength
+
+func isOk*(res: StreamedResponse): bool {.inline.} =
+  res.status in {Http200, Http201, Http202, Http203, Http204, Http205, Http206}
+
+proc close*(stream: StreamedResponse) =
+  ## Abort the stream: fail the request (closing the connection) so the pump
+  ## settles promptly and queued bytes are dropped with the stream. Safe to
+  ## call after completion (no-op).
+  let st = stream.req
+  if st != nil and st.active:
+    failReq(st, stream.owner, "stream closed by consumer")
 
 # ── Constructors / close ─────────────────────────────────────────────────────
 
@@ -1478,6 +1661,245 @@ asyncVerb(delete, HttpDelete)
 asyncVerb(head, HttpHead)
 asyncVerb(patch, HttpPatch)
 asyncVerb(options, HttpOptions)
+
+# ── Streaming async API ──────────────────────────────────────────────────────
+
+proc nextChunk*(stream: StreamedResponse): Future[Option[seq[byte]]] =
+  ## Await the next body chunk. Returns `none` at end-of-stream; raises
+  ## `HttpError` on transport failure, timeout, or queue overflow. Chunks are
+  ## parser slices without framing guarantees — concatenate for the body.
+  ## Single-consumer: a second concurrent call fails immediately instead of
+  ## hanging.
+  if stream.chunks.len > 0:
+    let c = stream.chunks.popFirst()
+    stream.queuedBytes -= c.len
+    let f = newFuture[Option[seq[byte]]]()
+    f.complete(some(c))
+    return f
+  if stream.errMsg.len > 0:
+    let f = newFuture[Option[seq[byte]]]()
+    f.fail(newException(HttpError, stream.errMsg))
+    return f
+  if stream.eosReceived:
+    let f = newFuture[Option[seq[byte]]]()
+    f.complete(none(seq[byte]))
+    return f
+  if stream.waiter != nil and not stream.waiter.finished:
+    let f = newFuture[Option[seq[byte]]]()
+    f.fail(newException(HttpError,
+      "concurrent nextChunk calls are not supported"))
+    return f
+  stream.waiter = newFuture[Option[seq[byte]]]()
+  return stream.waiter
+
+proc bytesToString(b: openArray[byte]): string =
+  if b.len == 0:
+    return ""
+  result = newString(b.len)
+  copyMem(addr result[0], unsafeAddr b[0], b.len)
+
+proc appendText(stream: StreamedResponse, s: string) =
+  ## Append SSE bytes CRLF-normalized: lone CR and CRLF both end lines, and a
+  ## CR at the chunk edge is held back in case the next chunk opens with LF.
+  var i = 0
+  if stream.pendingCR:
+    stream.pendingCR = false
+    if s.len > 0 and s[0] == '\n':
+      i = 1
+    else:
+      stream.textBuf.add('\n')
+  var j = s.len
+  if j > i and s[j - 1] == '\r':
+    stream.pendingCR = true
+    dec j
+  if j > i:
+    stream.textBuf.add(s[i ..< j])
+  if stream.textBuf.len > stream.maxQueueBytes:
+    stream.settleStreamErr("stream buffer overflow")
+
+proc tryParseEvent(stream: StreamedResponse): Option[ServerEvent] =
+  ## Consume one complete SSE event from the text buffer, if a blank-line
+  ## terminator is present. Empty-data dispatches are ignored per spec
+  ## (buffers reset, no event). A leading BOM is stripped once.
+  if not stream.bomStripped:
+    stream.bomStripped = true
+    if stream.textBuf.startsWith("\xEF\xBB\xBF"):
+      stream.textBuf.delete(0, 2)
+  while true:
+    let bl = stream.textBuf.find("\n\n")
+    if bl < 0:
+      return none(ServerEvent)
+    let blk = stream.textBuf[0 ..< bl]
+    stream.textBuf.delete(0, bl + 1)
+    var evName = ""
+    var dataParts: seq[string] = @[]
+    for line in blk.split('\n'):
+      if line.len == 0 or line[0] == ':':
+        continue
+      let ci = line.find(':')
+      if ci < 0:
+        continue
+      let field = line[0 ..< ci]
+      var value = if ci + 1 > line.high: "" else: line[ci + 1 .. ^1]
+      if value.len > 0 and value[0] == ' ':
+        value = value[1 .. ^1]
+      case field
+      of "data":
+        dataParts.add(value)
+      of "event":
+        evName = value
+      of "id":
+        stream.lastEventId = value
+      of "retry":
+        var allDigits = value.len > 0
+        for ch in value:
+          if ch < '0' or ch > '9':
+            allDigits = false
+            break
+        if allDigits:
+          try:
+            stream.lastRetry = parseInt(value)
+          except ValueError:
+            discard
+      else:
+        discard
+    if dataParts.len == 0:
+      continue
+    return some(ServerEvent(event: evName, data: dataParts.join("\n"),
+                            id: stream.lastEventId,
+                            retry: stream.lastRetry))
+
+proc nextEvent*(stream: StreamedResponse): Future[Option[ServerEvent]] {.async.} =
+  ## Await the next Server-Sent Event. Returns `none` at end-of-stream
+  ## (a trailing partial line is dropped per spec); raises `HttpError` on
+  ## transport failure, timeout, or queue overflow.
+  while true:
+    let ev = stream.tryParseEvent()
+    if ev.isSome:
+      return ev
+    let chunk = await stream.nextChunk()
+    if chunk.isNone:
+      return none(ServerEvent)
+    stream.appendText(bytesToString(chunk.get))
+
+proc requestStream*(
+    client: AsyncHttpClient,
+    meth: HttpMethod,
+    url: string,
+    body: openArray[byte] = [],
+    headers: openArray[(string, string)] = [],
+    unixSocket: string = "",
+    maxQueueBytes: int = DefaultMaxStreamQueue,
+    inactivityTimeoutMs: int = -1,
+): Future[StreamedResponse] =
+  ## Send an async HTTP request and stream the response body. The returned
+  ## future completes once response headers are known (first body bytes or
+  ## end-of-stream); consume the body incrementally with `nextChunk` (raw
+  ## bytes) or `nextEvent` (Server-Sent Events).
+  ##
+  ## The client owns its event loop, driven cooperatively with asyncdispatch.
+  ## Unlike `request`, streaming never takes the single-flight slot: chunks
+  ## are copied and headers snapshotted, so pooled connections are reused
+  ## normally at completion while the stream is still being consumed.
+  ##
+  ## Timeouts: no total deadline applies (streams are unbounded in time).
+  ## The connect window uses `client.connectTimeoutMs`; response inactivity
+  ## uses `client.readTimeoutMs` unless `inactivityTimeoutMs` overrides it
+  ## (-1 = client default, 0 = off). Redirects are never followed for
+  ## streams — a 3xx surfaces with its `Location` header for the caller.
+  let headFut = newFuture[StreamedResponse]()
+  var stream = StreamedResponse(
+    status: Http200, headers: newHttpHeaders(), contentLength: -1,
+    chunks: initDeque[seq[byte]](),
+    maxQueueBytes: max(1, maxQueueBytes), headFut: headFut)
+  var st: HttpReq = nil
+  var effHeaders: seq[(string, string)]
+  try:
+    effHeaders = injectCookieHeaders(client, url, headers)
+  except HttpError as e:
+    stream.settleStreamErr(e.msg)
+    return headFut
+  try:
+    st = requestImpl(client, client.loop, meth, url, @body, effHeaders,
+        unixSocket, 0,  # no total deadline for streams
+      onResponse = proc(res: HttpClientResponse) =
+        extractResponseCookies(client, url, res)
+        if not stream.headersReady:
+          stream.completeHeaders(res.parser)
+        if not stream.gotBodyChunk:
+          stream.pushTail(res.parser.getBody())
+        stream.markStreamEos()
+      ,
+      onBodyData = proc(data: openArray[byte], doneCb: bool) =
+        # `doneCb` is ignored: end-of-stream is marked at `onResponse`, which
+        # also covers HEAD/204/304 and close-delimited bodies uniformly.
+        stream.pushChunk(st, client, data)
+      ,
+      onError = proc(err: string) =
+        stream.settleStreamErr(err)
+      ,
+      uncappedBody = true)
+  except HttpError as e:
+    stream.settleStreamErr(e.msg)
+    return headFut
+  stream.req = st
+  stream.owner = client
+  if inactivityTimeoutMs >= 0 and st != nil:
+    st.readTimeoutMs = inactivityTimeoutMs
+  proc pump() {.async.} =
+    ## Drive the client's loop until the stream settles (EOS or error);
+    ## queued chunks may still be consumed afterwards without the pump.
+    while not (stream.eosReceived or stream.errMsg.len > 0):
+      client.loop.poll(0)
+      if not (stream.eosReceived or stream.errMsg.len > 0):
+        await sleepAsync(1)
+  discard pump()
+  headFut
+
+proc requestStream*(
+    client: AsyncHttpClient,
+    meth: HttpMethod,
+    url: string,
+    body: string,
+    headers: openArray[(string, string)] = [],
+    unixSocket: string = "",
+    maxQueueBytes: int = DefaultMaxStreamQueue,
+    inactivityTimeoutMs: int = -1,
+): Future[StreamedResponse] =
+  client.requestStream(meth, url, body.toOpenArrayByte(0, body.high), headers,
+                       unixSocket, maxQueueBytes, inactivityTimeoutMs)
+
+template streamVerb(verb: untyped, meth: HttpMethod) =
+  proc verb*(
+      client: AsyncHttpClient,
+      url: string,
+      headers: openArray[(string, string)] = [],
+      unixSocket: string = "",
+      maxQueueBytes: int = DefaultMaxStreamQueue,
+      inactivityTimeoutMs: int = -1,
+  ): Future[StreamedResponse] =
+    client.requestStream(meth, url, [], headers, unixSocket,
+                         maxQueueBytes, inactivityTimeoutMs)
+
+  proc verb*(
+      client: AsyncHttpClient,
+      url: string,
+      body: string,
+      headers: openArray[(string, string)] = [],
+      unixSocket: string = "",
+      maxQueueBytes: int = DefaultMaxStreamQueue,
+      inactivityTimeoutMs: int = -1,
+  ): Future[StreamedResponse] =
+    client.requestStream(meth, url, body.toOpenArrayByte(0, body.high), headers,
+                         unixSocket, maxQueueBytes, inactivityTimeoutMs)
+
+streamVerb(getStream, HttpGet)
+streamVerb(postStream, HttpPost)
+streamVerb(putStream, HttpPut)
+streamVerb(deleteStream, HttpDelete)
+streamVerb(headStream, HttpHead)
+streamVerb(patchStream, HttpPatch)
+streamVerb(optionsStream, HttpOptions)
 
 # ── Sync API ─────────────────────────────────────────────────────────────────
 
