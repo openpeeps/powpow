@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.0">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.0"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -116,6 +116,12 @@
   PhaseBody,                ## Reading body (if Content-Length &gt; 0)
   PhaseComplete,            ## Request fully parsed
   PhaseError                 ## Parse error occurred">ParsePhase</a></li>
+<li><a class="reference" href="#ProxyParseResult" title="ProxyParseResult = enum
+  proxyNeedMore,            ## prefix of a valid header; feed more bytes
+  proxyOk,                  ## complete header with usable addresses (consumed + srcIp)
+  proxyIgnored, ## complete header, no usable addresses (v1 UNKNOWN, v2 LOCAL
+                 ## or non-TCP): consume it, keep the socket peer
+  proxyBad                   ## malformed: fail closed, never feed to the HTTP parser">ProxyParseResult</a></li>
 <li><a class="reference" href="#SseEvent" title="SseEvent = object
   event*: string             ## event type (&quot;message&quot; when the `event:` field absent)
   data*: string              ## payload lines joined with &quot;\n&quot; (no trailing newline)
@@ -136,6 +142,7 @@
 <li><a class="reference" href="#MaxRequestLine" title="MaxRequestLine = 8192">MaxRequestLine</a></li>
 <li><a class="reference" href="#MaxStreamBodySize" title="MaxStreamBodySize = 536870912">MaxStreamBodySize</a></li>
 <li><a class="reference" href="#MinStreamBodySize" title="MinStreamBodySize = 65536">MinStreamBodySize</a></li>
+<li><a class="reference" href="#ProxyHoldCap" title="ProxyHoldCap = 544">ProxyHoldCap</a></li>
 
     </ul>
   </details>
@@ -310,6 +317,12 @@
   <li><a class="reference" href="#parseAcceptsGzip%2CopenArray%5Bchar%5D" title="parseAcceptsGzip(v: openArray[char]): bool">parseAcceptsGzip(v: openArray[char]): bool</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">parseProxyHeader
+  <li><a class="reference" href="#parseProxyHeader%2CopenArray%5Bbyte%5D" title="parseProxyHeader(data: openArray[byte]): tuple[status: ProxyParseResult,
+    consumed: int, srcIp: string]">parseProxyHeader(data: openArray[byte]): tuple[status: ProxyParseResult,
+    consumed: int, srcIp: string]</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">peekAll
   <li><a class="reference" href="#peekAll%2CBodyStream" title="peekAll(stream: BodyStream): tuple[data: ptr UncheckedArray[byte], len: int]">peekAll(stream: BodyStream): tuple[data: ptr UncheckedArray[byte], len: int]</a></li>
 
@@ -482,6 +495,19 @@
     
   </dd>
 </div>
+<div id="ProxyParseResult">
+  <dt><pre><a href="#ProxyParseResult"><span class="Identifier">ProxyParseResult</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <span class="Identifier">proxyNeedMore</span><span class="Other">,</span>            <span class="Comment">## prefix of a valid header; feed more bytes</span>
+  <span class="Identifier">proxyOk</span><span class="Other">,</span>                  <span class="Comment">## complete header with usable addresses (consumed + srcIp)</span>
+  <span class="Identifier">proxyIgnored</span><span class="Other">,</span> <span class="Comment">## complete header, no usable addresses (v1 UNKNOWN, v2 LOCAL</span>
+                 <span class="Comment">## or non-TCP): consume it, keep the socket peer</span>
+  <span class="Identifier">proxyBad</span>                   <span class="Comment">## malformed: fail closed, never feed to the HTTP parser</span></pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
 <div id="SseEvent">
   <dt><pre><a href="#SseEvent"><span class="Identifier">SseEvent</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
   <span class="Identifier">event</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">string</span>             <span class="Comment">## event type (&quot;message&quot; when the `event:` field absent)</span>
@@ -553,6 +579,14 @@
   <dd>
     
     Bodies smaller than this are always buffered in the parser so <tt class="docutils literal"><span class="pre"><span class="Identifier">getBodyString</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">getBody</span></span></tt> work; larger bodies may be auto-streamed to a temp file when they arrive split across reads.
+    
+  </dd>
+</div>
+<div id="ProxyHoldCap">
+  <dt><pre><a href="#ProxyHoldCap"><span class="Identifier">ProxyHoldCap</span></a> <span class="Other">=</span> <span class="DecNumber">544</span></pre></dt>
+  <dd>
+    
+    Max buffered preface (16-byte v2 header + 512 length): bounds slow-read memory. Every valid TCP/Unix mapping fits in 16 + 216.
     
   </dd>
 </div>
@@ -1125,6 +1159,18 @@
 </div>
 
 </div>
+<div id="parseProxyHeader-procs-all">
+  <div id="parseProxyHeader,openArray[byte]">
+  <dt><pre><span class="Keyword">func</span> <a href="#parseProxyHeader%2CopenArray%5Bbyte%5D"><span class="Identifier">parseProxyHeader</span></a><span class="Other">(</span><span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">tuple</span><span class="Other">[</span><span class="Identifier">status</span><span class="Other">:</span> <a href="#ProxyParseResult"><span class="Identifier">ProxyParseResult</span></a><span class="Other">,</span>
+    <span class="Identifier">consumed</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">,</span> <span class="Identifier">srcIp</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Parse one haproxy PROXY header at the start of <tt class="docutils literal"><span class="pre"><span class="Identifier">data</span></span></tt> (v1 text or v2 binary). <tt class="docutils literal"><span class="pre"><span class="Identifier">consumed</span></span></tt> is the header length; <tt class="docutils literal"><span class="pre"><span class="Identifier">srcIp</span></span></tt> the source address on <tt class="docutils literal"><span class="pre"><span class="Identifier">proxyOk</span></span></tt> (&quot;&quot; otherwise — no allocation on non-ok paths). <tt class="docutils literal"><span class="pre"><span class="Identifier">proxyBad</span></span></tt> means fail closed: never feed the bytes to the HTTP parser.
+    
+  </dd>
+</div>
+
+</div>
 <div id="peekAll-procs-all">
   <div id="peekAll,BodyStream">
   <dt><pre><span class="Keyword">proc</span> <a href="#peekAll%2CBodyStream"><span class="Identifier">peekAll</span></a><span class="Other">(</span><span class="Identifier">stream</span><span class="Other">:</span> <a href="#BodyStream"><span class="Identifier">BodyStream</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">tuple</span><span class="Other">[</span><span class="Identifier">data</span><span class="Other">:</span> <span class="Keyword">ptr</span> <span class="Identifier">UncheckedArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">len</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">]</span> {.
@@ -1309,7 +1355,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-18 14:29:50 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-03 11:23:46 UTC</small>
       </div>
     </div>
   </div>

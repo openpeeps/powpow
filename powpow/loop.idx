@@ -29,6 +29,9 @@ nim	observe	powpow/loop.html#observe,Loop,ptr.uint64,ObserverCallback	proc obser
 nim	cancelObserver	powpow/loop.html#cancelObserver,Observer	proc cancelObserver(obs: Observer)		986
 nim	stop	powpow/loop.html#stop,Loop	proc stop(loop: Loop)		993
 nim	isRunning	powpow/loop.html#isRunning,Loop	proc isRunning(loop: Loop): bool		1000
-nim	poll	powpow/loop.html#poll,Loop,int	proc poll(loop: Loop; timeoutMs: int = -1)		1222
-nim	run	powpow/loop.html#run,Loop	proc run(loop: Loop)		1329
-nim	runOnce	powpow/loop.html#runOnce,Loop	proc runOnce(loop: Loop)		1336
+nim	stopped	powpow/loop.html#stopped,Loop	proc stopped(loop: Loop): bool		1003
+nim	beginRun	powpow/loop.html#beginRun,Loop	proc beginRun(loop: Loop)		1009
+nim	endRun	powpow/loop.html#endRun,Loop	proc endRun(loop: Loop)		1015
+nim	poll	powpow/loop.html#poll,Loop,int	proc poll(loop: Loop; timeoutMs: int = -1)		1238
+nim	run	powpow/loop.html#run,Loop	proc run(loop: Loop)		1345
+nim	runOnce	powpow/loop.html#runOnce,Loop	proc runOnce(loop: Loop)		1352

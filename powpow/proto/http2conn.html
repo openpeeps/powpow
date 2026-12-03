@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.0">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.0"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -104,6 +104,8 @@
   goawaySent*: bool
   pending*: seq[H2PendingWrite]
   onRequest*: OnH2RequestCallback
+  onRequestAsync*: OnAsyncH2RequestCallback ## Per-connection snapshot of `H2Server.asyncHandler` at accept time
+                                            ## (mirrors `onRequest`). When set, `dispatchStream` routes through it.
   onSettingsApplied*: proc (h2: H2Conn) {.closure.}
   onConnDeath*: proc (h2: H2Conn) {.closure.} ## Fired by `flushStagedH2` when the socket dies under a turn-end
                                               ## flush (e.g. peer vanished after bytes were staged). Owners that
@@ -144,6 +146,8 @@
   ownsLoop*: bool
   tcp*: TcpServer
   handler*: OnH2RequestCallback
+  asyncHandler*: OnAsyncH2RequestCallback ## Per-server async handler (see `OnAsyncH2RequestCallback`). When set,
+                                          ## every stream is dispatched through it; `handler` is ignored.
   sslCtx*: SslContext
   conns*: Table[int, H2Conn]
   maxConcurrent*: int
@@ -172,6 +176,8 @@
   zeroStalls*: int           ## consecutive exhausted-window top-ups">H2Stream</a></li>
 <li><a class="reference" href="#H2StreamState" title="H2StreamState = enum
   HsOpen, HsHalfClosedRemote, HsHalfClosedLocal, HsClosed">H2StreamState</a></li>
+<li><a class="reference" href="#OnAsyncH2RequestCallback" title="OnAsyncH2RequestCallback = proc (req: H2Request; res: H2Response): Future[void] {.
+    closure.}">OnAsyncH2RequestCallback</a></li>
 <li><a class="reference" href="#OnH2RequestCallback" title="OnH2RequestCallback = proc (req: H2Request; res: H2Response) {.closure, gcsafe.}">OnH2RequestCallback</a></li>
 
     </ul>
@@ -206,6 +212,10 @@
 </ul>
 <ul class="simple nested-toc-section">ensureH2FlushHook
   <li><a class="reference" href="#ensureH2FlushHook%2CLoop" title="ensureH2FlushHook(loop: Loop)">ensureH2FlushHook(loop: Loop)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">failClientStream
+  <li><a class="reference" href="#failClientStream%2CH2Conn%2Cint32%2Cstring" title="failClientStream(h2: H2Conn; sid: int32; err: string; code = H2Cancelled)">failClientStream(h2: H2Conn; sid: int32; err: string; code = H2Cancelled)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">feedH2
@@ -284,6 +294,35 @@
   <li><a class="reference" href="#listen%2CH2Server%2Cstring%2Cint" title="listen(s: H2Server; address: string; port: int)">listen(s: H2Server; address: string; port: int)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">newAsyncH2Server
+  <li><a class="reference" href="#newAsyncH2Server%2COnAsyncH2RequestCallback%2CSslContext%2Cint" title="newAsyncH2Server(handler: OnAsyncH2RequestCallback;
+                 maxConcurrent = H2DefaultMaxConcurrent;
+                 maxHeaderList = H2DefaultMaxHeaderList;
+                 maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
+                 streamTimeoutMs = 0;
+                 streamThreshold = H2DefaultStreamThreshold;
+                 enableConnectProtocol = true): H2Server">newAsyncH2Server(handler: OnAsyncH2RequestCallback;
+                 maxConcurrent = H2DefaultMaxConcurrent;
+                 maxHeaderList = H2DefaultMaxHeaderList;
+                 maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
+                 streamTimeoutMs = 0;
+                 streamThreshold = H2DefaultStreamThreshold;
+                 enableConnectProtocol = true): H2Server</a></li>
+<li><a class="reference" href="#newAsyncH2Server%2CLoop%2COnAsyncH2RequestCallback%2CSslContext%2Cint" title="newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;
+                 maxConcurrent = H2DefaultMaxConcurrent;
+                 maxHeaderList = H2DefaultMaxHeaderList;
+                 maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
+                 streamTimeoutMs = 0;
+                 streamThreshold = H2DefaultStreamThreshold;
+                 enableConnectProtocol = true): H2Server">newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;
+                 maxConcurrent = H2DefaultMaxConcurrent;
+                 maxHeaderList = H2DefaultMaxHeaderList;
+                 maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
+                 streamTimeoutMs = 0;
+                 streamThreshold = H2DefaultStreamThreshold;
+                 enableConnectProtocol = true): H2Server</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">newH2Conn
   <li><a class="reference" href="#newH2Conn%2CConnection%2CH2Role%2COnH2RequestCallback" title="newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;
           maxConcurrent = H2DefaultMaxConcurrent;
@@ -333,6 +372,10 @@
   <li><a class="reference" href="#run%2CH2Server" title="run(s: H2Server)">run(s: H2Server)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">runAsync
+  <li><a class="reference" href="#runAsync%2CH2Server" title="runAsync(s: H2Server): Future[void]">runAsync(s: H2Server): Future[void]</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">send
   <li><a class="reference" href="#send%2CH2Response%2CopenArray%5Bbyte%5D" title="send(res: H2Response; body: openArray[byte])">send(res: H2Response; body: openArray[byte])</a></li>
 <li><a class="reference" href="#send%2CH2Response%2Cstring" title="send(res: H2Response; body: string)">send(res: H2Response; body: string)</a></li>
@@ -362,6 +405,10 @@
 </ul>
 <ul class="simple nested-toc-section">start
   <li><a class="reference" href="#start%2CH2Server%2Cstring%2Cint" title="start(s: H2Server; address: string; port: int)">start(s: H2Server; address: string; port: int)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">startAsync
+  <li><a class="reference" href="#startAsync%2CH2Server%2Cstring%2Cint" title="startAsync(s: H2Server; address: string; port: int): Future[void]">startAsync(s: H2Server; address: string; port: int): Future[void]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">startClientPreface
@@ -396,7 +443,7 @@
 <li>PUSH_PROMISE is a connection error (push deferred).</li>
 </ul>
 <p>Request bodies spill to tempfiles past <tt class="docutils literal"><span class="pre"><span class="Identifier">streamThreshold</span></span></tt> (bounded RAM); responses stream via <tt class="docutils literal"><span class="pre"><span class="Identifier">sendHeaders</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">sendChunk</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">finish</span></span></tt>; per-stream inactivity timeouts are opt-in (<tt class="docutils literal"><span class="pre"><span class="Identifier">streamTimeoutMs</span></span></tt>).</p>
-</p>
+Frame staging, teardown and response serializers run on the loop thread only (sync dispatch, async completion via the cooperative pump), like H1's send path — hence the shared <tt class="docutils literal"><span class="pre"><span class="Identifier">gcsafe</span></span></tt> marking, which also lets <tt class="docutils literal"><span class="pre"><span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">async</span><span class="Operator">.</span><span class="Punctuation">}</span></span></tt> handlers call the response API without tripping the closure-conversion GC-safety proof.</p>
     <div class="section" id="6">
   <h1><a class="toc-backref" href="#6">Imports</a></h1>
   <dl class="item">
@@ -458,6 +505,8 @@
   <span class="Identifier">goawaySent</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
   <span class="Identifier">pending</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">H2PendingWrite</span><span class="Other">]</span>
   <span class="Identifier">onRequest</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnH2RequestCallback"><span class="Identifier">OnH2RequestCallback</span></a>
+  <span class="Identifier">onRequestAsync</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnAsyncH2RequestCallback"><span class="Identifier">OnAsyncH2RequestCallback</span></a> <span class="Comment">## Per-connection snapshot of `H2Server.asyncHandler` at accept time</span>
+                                            <span class="Comment">## (mirrors `onRequest`). When set, `dispatchStream` routes through it.</span>
   <span class="Identifier">onSettingsApplied</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">h2</span><span class="Other">:</span> <a href="#H2Conn"><span class="Identifier">H2Conn</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.}
   <span class="Identifier">onConnDeath</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">h2</span><span class="Other">:</span> <a href="#H2Conn"><span class="Identifier">H2Conn</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Comment">## Fired by `flushStagedH2` when the socket dies under a turn-end</span>
                                               <span class="Comment">## flush (e.g. peer vanished after bytes were staged). Owners that</span>
@@ -533,6 +582,8 @@
   <span class="Identifier">ownsLoop</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
   <span class="Identifier">tcp</span><span class="Operator">*</span><span class="Other">:</span> <a href="../net/tcp.html#TcpServer"><span class="Identifier">TcpServer</span></a>
   <span class="Identifier">handler</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnH2RequestCallback"><span class="Identifier">OnH2RequestCallback</span></a>
+  <span class="Identifier">asyncHandler</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnAsyncH2RequestCallback"><span class="Identifier">OnAsyncH2RequestCallback</span></a> <span class="Comment">## Per-server async handler (see `OnAsyncH2RequestCallback`). When set,</span>
+                                          <span class="Comment">## every stream is dispatched through it; `handler` is ignored.</span>
   <span class="Identifier">sslCtx</span><span class="Operator">*</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a>
   <span class="Identifier">conns</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">Table</span><span class="Other">[</span><span class="Identifier">int</span><span class="Other">,</span> <a href="#H2Conn"><span class="Identifier">H2Conn</span></a><span class="Other">]</span>
   <span class="Identifier">maxConcurrent</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
@@ -578,6 +629,15 @@
   <dd>
     
     
+    
+  </dd>
+</div>
+<div id="OnAsyncH2RequestCallback">
+  <dt><pre><a href="#OnAsyncH2RequestCallback"><span class="Identifier">OnAsyncH2RequestCallback</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">req</span><span class="Other">:</span> <a href="#H2Request"><span class="Identifier">H2Request</span></a><span class="Other">;</span> <span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.
+    <span class="Identifier">closure</span>.}</pre></dt>
+  <dd>
+    
+    Async H2 handler, awaited via <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt>. Set as <tt class="docutils literal"><span class="pre"><span class="Identifier">H2Server</span><span class="Operator">.</span><span class="Identifier">asyncHandler</span></span></tt> and drive with <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt>. <tt class="docutils literal"><span class="pre"><span class="Identifier">H2Request</span></span></tt> is a value type and <tt class="docutils literal"><span class="pre"><span class="Identifier">H2Response</span></span></tt> a fresh ref per stream, so nothing is pooled under the handler and sibling streams multiplex unaffected while one awaits. Late completions are safe: every send guards on the stream still being open. Deliberately NOT <tt class="docutils literal"><span class="pre"><span class="Identifier">gcsafe</span></span></tt> (same rationale as H1's async handler): the handler always runs on the loop thread.
     
   </dd>
 </div>
@@ -693,6 +753,19 @@
 </div>
 
 </div>
+<div id="failClientStream-procs-all">
+  <div id="failClientStream,H2Conn,int32,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#failClientStream%2CH2Conn%2Cint32%2Cstring"><span class="Identifier">failClientStream</span></a><span class="Other">(</span><span class="Identifier">h2</span><span class="Other">:</span> <a href="#H2Conn"><span class="Identifier">H2Conn</span></a><span class="Other">;</span> <span class="Identifier">sid</span><span class="Other">:</span> <span class="Identifier">int32</span><span class="Other">;</span> <span class="Identifier">err</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">code</span> <span class="Other">=</span> <span class="Identifier">H2Cancelled</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    RST the stream and deliver exactly one error to its callback.
+    
+  </dd>
+</div>
+
+</div>
 <div id="feedH2-procs-all">
   <div id="feedH2,H2Conn,openArray[byte]">
   <dt><pre><span class="Keyword">proc</span> <a href="#feedH2%2CH2Conn%2CopenArray%5Bbyte%5D"><span class="Identifier">feedH2</span></a><span class="Other">(</span><span class="Identifier">h2</span><span class="Other">:</span> <a href="#H2Conn"><span class="Identifier">H2Conn</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.
@@ -709,7 +782,8 @@
 </div>
 <div id="finish-procs-all">
   <div id="finish,H2Response">
-  <dt><pre><span class="Keyword">proc</span> <a href="#finish%2CH2Response"><span class="Identifier">finish</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#finish%2CH2Response"><span class="Identifier">finish</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+                               <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span>
                                <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -896,7 +970,7 @@
 <div id="header-procs-all">
   <div id="header,H2Response,string,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#header%2CH2Response%2Cstring%2Cstring"><span class="Identifier">header</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">name</span><span class="Other">,</span> <span class="Identifier">value</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a> {.<span class="Identifier">discardable</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -912,6 +986,40 @@
   <dd>
     
     
+    
+  </dd>
+</div>
+
+</div>
+<div id="newAsyncH2Server-procs-all">
+  <div id="newAsyncH2Server,OnAsyncH2RequestCallback,SslContext,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncH2Server%2COnAsyncH2RequestCallback%2CSslContext%2Cint"><span class="Identifier">newAsyncH2Server</span></a><span class="Other">(</span><span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncH2RequestCallback"><span class="Identifier">OnAsyncH2RequestCallback</span></a><span class="Other">;</span>
+                      <span class="Identifier">maxConcurrent</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxConcurrent</span><span class="Other">;</span>
+                      <span class="Identifier">maxHeaderList</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxHeaderList</span><span class="Other">;</span>
+                      <span class="Identifier">maxBody</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxBody</span><span class="Other">;</span> <span class="Identifier">sslCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
+                      <span class="Identifier">streamTimeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
+                      <span class="Identifier">streamThreshold</span> <span class="Other">=</span> <span class="Identifier">H2DefaultStreamThreshold</span><span class="Other">;</span>
+                      <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Owned-loop variant of <tt class="docutils literal"><span class="pre"><span class="Identifier">newAsyncH2Server</span></span></tt>: <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> drive it and <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> frees the loop on exit, mirroring <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>.
+    
+  </dd>
+</div>
+<div id="newAsyncH2Server,Loop,OnAsyncH2RequestCallback,SslContext,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncH2Server%2CLoop%2COnAsyncH2RequestCallback%2CSslContext%2Cint"><span class="Identifier">newAsyncH2Server</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncH2RequestCallback"><span class="Identifier">OnAsyncH2RequestCallback</span></a><span class="Other">;</span>
+                      <span class="Identifier">maxConcurrent</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxConcurrent</span><span class="Other">;</span>
+                      <span class="Identifier">maxHeaderList</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxHeaderList</span><span class="Other">;</span>
+                      <span class="Identifier">maxBody</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxBody</span><span class="Other">;</span> <span class="Identifier">sslCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
+                      <span class="Identifier">streamTimeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
+                      <span class="Identifier">streamThreshold</span> <span class="Other">=</span> <span class="Identifier">H2DefaultStreamThreshold</span><span class="Other">;</span>
+                      <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Create an H2 server on the given loop, intended for async handlers. Same type as <tt class="docutils literal"><span class="pre"><span class="Identifier">newH2Server</span></span></tt> — async is a serving mode, not a distinct type (mirrors <tt class="docutils literal"><span class="pre"><span class="Identifier">newHttpServer</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">newAsyncHttpServer</span></span></tt>).
     
   </dd>
 </div>
@@ -984,8 +1092,8 @@
 </div>
 <div id="reset-procs-all">
   <div id="reset,H2Response">
-  <dt><pre><span class="Keyword">proc</span> <a href="#reset%2CH2Response"><span class="Identifier">reset</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">code</span> <span class="Other">=</span> <span class="Identifier">H2Cancelled</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#reset%2CH2Response"><span class="Identifier">reset</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">code</span> <span class="Other">=</span> <span class="Identifier">H2Cancelled</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1007,10 +1115,23 @@
 </div>
 
 </div>
+<div id="runAsync-procs-all">
+  <div id="runAsync,H2Server">
+  <dt><pre><span class="Keyword">proc</span> <a href="#runAsync%2CH2Server"><span class="Identifier">runAsync</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">stackTrace</span><span class="Other">:</span> <span class="DecNumber">false</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Serve cooperatively with the <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt> dispatcher until <tt class="docutils literal"><span class="pre"><span class="Identifier">stop</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt>: <tt class="docutils literal"><span class="pre"><span class="Identifier">poll</span><span class="Punctuation">(</span><span class="DecNumber">0</span><span class="Punctuation">)</span></span></tt> + <tt class="docutils literal"><span class="pre"><span class="Identifier">sleepAsync</span><span class="Punctuation">(</span><span class="DecNumber">1</span><span class="Punctuation">)</span></span></tt> (same pattern as the H1 <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>, <tt class="docutils literal"><span class="pre"><span class="Identifier">AsyncHttpClient</span></span></tt> and <tt class="docutils literal"><span class="pre"><span class="Identifier">resolve</span><span class="Operator">*</span><span class="Identifier">Async</span></span></tt>). Handlers set via <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncHandler</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">newAsyncH2Server</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> may <tt class="docutils literal"><span class="pre"><span class="Identifier">await</span></span></tt> directly. When the server owns its loop it is closed on exit, mirroring <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>. Note: with a borrowed loop, exit <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt> by stopping the loop itself (<tt class="docutils literal"><span class="pre"><span class="Identifier">getLoop</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">)</span><span class="Operator">.</span><span class="Identifier">stop</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>) — <tt class="docutils literal"><span class="pre"><span class="Identifier">stop</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">)</span></span></tt> leaves a borrowed loop alive.
+    
+  </dd>
+</div>
+
+</div>
 <div id="send-procs-all">
   <div id="send,H2Response,openArray[byte]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CH2Response%2CopenArray%5Bbyte%5D"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CH2Response%2CopenArray%5Bbyte%5D"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1019,8 +1140,8 @@
   </dd>
 </div>
 <div id="send,H2Response,string">
-  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CH2Response%2Cstring"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CH2Response%2Cstring"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1032,8 +1153,8 @@
 </div>
 <div id="sendChunk-procs-all">
   <div id="sendChunk,H2Response,openArray[byte]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#sendChunk%2CH2Response%2CopenArray%5Bbyte%5D"><span class="Identifier">sendChunk</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#sendChunk%2CH2Response%2CopenArray%5Bbyte%5D"><span class="Identifier">sendChunk</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Stream one DATA frame (no END_STREAM). Flow-control stalls queue the remainder and resume on WINDOW_UPDATE — same as <tt class="docutils literal"><span class="pre"><span class="Identifier">send</span></span></tt>.
@@ -1041,8 +1162,8 @@
   </dd>
 </div>
 <div id="sendChunk,H2Response,string">
-  <dt><pre><span class="Keyword">proc</span> <a href="#sendChunk%2CH2Response%2Cstring"><span class="Identifier">sendChunk</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#sendChunk%2CH2Response%2Cstring"><span class="Identifier">sendChunk</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     String variant: the body is borrowed, never duplicated.
@@ -1053,8 +1174,8 @@
 </div>
 <div id="sendError-procs-all">
   <div id="sendError,H2Response,uint16,string">
-  <dt><pre><span class="Keyword">proc</span> <a href="#sendError%2CH2Response%2Cuint16%2Cstring"><span class="Identifier">sendError</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">code</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span> <span class="Identifier">msg</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#sendError%2CH2Response%2Cuint16%2Cstring"><span class="Identifier">sendError</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">code</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">;</span> <span class="Identifier">msg</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1066,9 +1187,9 @@
 </div>
 <div id="sendFile-procs-all">
   <div id="sendFile,H2Response,string">
-  <dt><pre><span class="Keyword">proc</span> <a href="#sendFile%2CH2Response%2Cstring"><span class="Identifier">sendFile</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span>
-    <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#sendFile%2CH2Response%2Cstring"><span class="Identifier">sendFile</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">H2Error</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span>
+    <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Serve a file as DATA chunks (64 KiB). Emits HEADERS first unless the handler already did, then streams the file and finishes with END_STREAM. Missing/unreadable files become a 404 via <tt class="docutils literal"><span class="pre"><span class="Identifier">sendError</span></span></tt>. (No Range support yet; the whole file is sent.)
@@ -1079,7 +1200,7 @@
 </div>
 <div id="sendHeaders-procs-all">
   <div id="sendHeaders,H2Response">
-  <dt><pre><span class="Keyword">proc</span> <a href="#sendHeaders%2CH2Response"><span class="Identifier">sendHeaders</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#sendHeaders%2CH2Response"><span class="Identifier">sendHeaders</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Start a streamed response: HEADERS without END_STREAM and without a content-length (DATA framing delimits the body). Follow with <tt class="docutils literal"><span class="pre"><span class="Identifier">sendChunk</span></span></tt> and terminate with <tt class="docutils literal"><span class="pre"><span class="Identifier">finish</span></span></tt> (or <tt class="docutils literal"><span class="pre"><span class="Identifier">send</span></span></tt>).
@@ -1116,7 +1237,20 @@
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Shorthand: <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span><span class="Punctuation">(</span><span class="Identifier">address</span><span class="Punctuation">,</span> <span class="Identifier">port</span><span class="Punctuation">)</span></span></tt> then <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> (blocking).
+    Shorthand: <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span><span class="Punctuation">(</span><span class="Identifier">address</span><span class="Punctuation">,</span> <span class="Identifier">port</span><span class="Punctuation">)</span></span></tt> then <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> (blocking). Clears <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncHandler</span></span></tt>: blocking <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> cannot pump <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt>, so an async handler would hang — use <tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> for those.
+    
+  </dd>
+</div>
+
+</div>
+<div id="startAsync-procs-all">
+  <div id="startAsync,H2Server,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CH2Server%2Cstring%2Cint"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a><span class="Other">;</span> <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Shorthand: <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span><span class="Punctuation">(</span><span class="Identifier">address</span><span class="Punctuation">,</span> <span class="Identifier">port</span><span class="Punctuation">)</span></span></tt> then <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>. The sync <tt class="docutils literal"><span class="pre"><span class="Identifier">handler</span></span></tt> (if any) is ignored while <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncHandler</span></span></tt> is set.
     
   </dd>
 </div>
@@ -1136,8 +1270,8 @@
 </div>
 <div id="status-procs-all">
   <div id="status,H2Response,uint16">
-  <dt><pre><span class="Keyword">proc</span> <a href="#status%2CH2Response%2Cuint16"><span class="Identifier">status</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">code</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a> {.<span class="Identifier">discardable</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#status%2CH2Response%2Cuint16"><span class="Identifier">status</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a><span class="Other">;</span> <span class="Identifier">code</span><span class="Other">:</span> <span class="Identifier">uint16</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Response"><span class="Identifier">H2Response</span></a> {.<span class="Identifier">discardable</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -1168,7 +1302,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-18 14:29:51 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-03 11:23:47 UTC</small>
       </div>
     </div>
   </div>

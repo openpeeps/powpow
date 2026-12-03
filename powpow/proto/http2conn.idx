@@ -13,58 +13,65 @@ nim	H2ClientCallback	powpow/proto/http2conn.html#H2ClientCallback	type H2ClientC
 nim	H2Request	powpow/proto/http2conn.html#H2Request	object H2Request		74
 nim	H2Response	powpow/proto/http2conn.html#H2Response	type H2Response		86
 nim	OnH2RequestCallback	powpow/proto/http2conn.html#OnH2RequestCallback	type OnH2RequestCallback		94
-nim	H2Conn	powpow/proto/http2conn.html#H2Conn	type H2Conn		106
-nim	H2DrainCallback	powpow/proto/http2conn.html#H2DrainCallback	type H2DrainCallback		154
-nim	H2Server	powpow/proto/http2conn.html#H2Server	type H2Server		157
-nim	H2DefaultMaxConcurrent	powpow/proto/http2conn.html#H2DefaultMaxConcurrent	const H2DefaultMaxConcurrent		182
-nim	H2DefaultMaxHeaderList	powpow/proto/http2conn.html#H2DefaultMaxHeaderList	const H2DefaultMaxHeaderList		183
-nim	H2DefaultMaxBody	powpow/proto/http2conn.html#H2DefaultMaxBody	const H2DefaultMaxBody		184
-nim	H2DefaultStreamThreshold	powpow/proto/http2conn.html#H2DefaultStreamThreshold	const H2DefaultStreamThreshold		185
-nim	H2AutotuneCap	powpow/proto/http2conn.html#H2AutotuneCap	const H2AutotuneCap		187
-nim	H2SendBufCap	powpow/proto/http2conn.html#H2SendBufCap	const H2SendBufCap		191
-nim	flushSendBuf	powpow/proto/http2conn.html#flushSendBuf,H2Conn	proc flushSendBuf(h2: H2Conn)		200
-nim	flushStagedH2	powpow/proto/http2conn.html#flushStagedH2	proc flushStagedH2()		214
-nim	ensureH2FlushHook	powpow/proto/http2conn.html#ensureH2FlushHook,Loop	proc ensureH2FlushHook(loop: Loop)		232
-nim	stageFrame	powpow/proto/http2conn.html#stageFrame,H2Conn,openArray[byte]	proc stageFrame(h2: H2Conn; data: openArray[byte])		236
-nim	stageFrame	powpow/proto/http2conn.html#stageFrame,H2Conn,string	proc stageFrame(h2: H2Conn; s: string)		249
-nim	emptyH2Body	powpow/proto/http2conn.html#emptyH2Body	const emptyH2Body		297
-nim	status	powpow/proto/http2conn.html#status,H2Response,uint16	proc status(res: H2Response; code: uint16): H2Response		541
-nim	header	powpow/proto/http2conn.html#header,H2Response,string,string	proc header(res: H2Response; name, value: string): H2Response		545
-nim	send	powpow/proto/http2conn.html#send,H2Response,openArray[byte]	proc send(res: H2Response; body: openArray[byte])		622
-nim	sendHeaders	powpow/proto/http2conn.html#sendHeaders,H2Response	proc sendHeaders(res: H2Response)		647
-nim	sendChunk	powpow/proto/http2conn.html#sendChunk,H2Response,openArray[byte]	proc sendChunk(res: H2Response; data: openArray[byte])		658
-nim	sendChunk	powpow/proto/http2conn.html#sendChunk,H2Response,string	proc sendChunk(res: H2Response; data: string)		670
-nim	finish	powpow/proto/http2conn.html#finish,H2Response	proc finish(res: H2Response)		675
-nim	send	powpow/proto/http2conn.html#send,H2Response,string	proc send(res: H2Response; body: string)		689
-nim	reset	powpow/proto/http2conn.html#reset,H2Response	proc reset(res: H2Response; code = H2Cancelled)		696
-nim	sendError	powpow/proto/http2conn.html#sendError,H2Response,uint16,string	proc sendError(res: H2Response; code: uint16; msg = "")		704
-nim	sendFile	powpow/proto/http2conn.html#sendFile,H2Response,string	proc sendFile(res: H2Response; path: string)		709
-nim	getMethod	powpow/proto/http2conn.html#getMethod,H2Request	proc getMethod(req: H2Request): string		757
-nim	getPath	powpow/proto/http2conn.html#getPath,H2Request	proc getPath(req: H2Request): string		761
-nim	getQuery	powpow/proto/http2conn.html#getQuery,H2Request	proc getQuery(req: H2Request): string		766
-nim	getScheme	powpow/proto/http2conn.html#getScheme,H2Request	proc getScheme(req: H2Request): string		771
-nim	getAuthority	powpow/proto/http2conn.html#getAuthority,H2Request	proc getAuthority(req: H2Request): string		774
-nim	getHeaders	powpow/proto/http2conn.html#getHeaders,H2Request	proc getHeaders(req: H2Request): seq[(string, string)]		777
-nim	getHeaderValue	powpow/proto/http2conn.html#getHeaderValue,H2Request,string	proc getHeaderValue(req: H2Request; name: string): string		781
-nim	getBody	powpow/proto/http2conn.html#getBody,H2Request	proc getBody(req: H2Request): seq[byte]		789
-nim	getBodyString	powpow/proto/http2conn.html#getBodyString,H2Request	proc getBodyString(req: H2Request): string		793
-nim	getClientIp	powpow/proto/http2conn.html#getClientIp,H2Request	proc getClientIp(req: H2Request): string		800
-nim	startClientPreface	powpow/proto/http2conn.html#startClientPreface,H2Conn	proc startClientPreface(h2: H2Conn)		1246
-nim	openClientStream	powpow/proto/http2conn.html#openClientStream,H2Conn,seq[HpackHeader],seq[byte],bool,H2ClientCallback	proc openClientStream(h2: H2Conn; headers: seq[HpackHeader]; body: seq[byte];\n                 endStream: bool; cb: H2ClientCallback): int32		1254
-nim	feedH2	powpow/proto/http2conn.html#feedH2,H2Conn,openArray[byte]	proc feedH2(h2: H2Conn; data: openArray[byte])		1776
-nim	h2Closed	powpow/proto/http2conn.html#h2Closed,H2Conn	proc h2Closed(h2: H2Conn): bool		1784
-nim	h2Draining	powpow/proto/http2conn.html#h2Draining,H2Conn	proc h2Draining(h2: H2Conn): bool		1788
-nim	newH2Conn	powpow/proto/http2conn.html#newH2Conn,Connection,H2Role,OnH2RequestCallback	proc newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;\n          maxConcurrent = H2DefaultMaxConcurrent;\n          maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;\n          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true): H2Conn		1792
-nim	newH2Server	powpow/proto/http2conn.html#newH2Server,Loop,OnH2RequestCallback,SslContext,int	proc newH2Server(loop: Loop; handler: OnH2RequestCallback;\n            maxConcurrent = H2DefaultMaxConcurrent;\n            maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;\n            sslCtx: SslContext = nil; streamTimeoutMs = 0;\n            streamThreshold = H2DefaultStreamThreshold;\n            enableConnectProtocol = true): H2Server		1820
-nim	drain	powpow/proto/http2conn.html#drain,H2Server,int,H2DrainCallback	proc drain(s: H2Server; timeoutMs = 30000; onDrained: H2DrainCallback = nil)		1932
-nim	listen	powpow/proto/http2conn.html#listen,H2Server,string,int	proc listen(s: H2Server; address: string; port: int)		1966
-nim	close	powpow/proto/http2conn.html#close,H2Server	proc close(s: H2Server)		1970
-nim	newH2Server	powpow/proto/http2conn.html#newH2Server,OnH2RequestCallback,SslContext,int	proc newH2Server(handler: OnH2RequestCallback;\n            maxConcurrent = H2DefaultMaxConcurrent;\n            maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;\n            sslCtx: SslContext = nil; streamTimeoutMs = 0;\n            streamThreshold = H2DefaultStreamThreshold;\n            enableConnectProtocol = true): H2Server		2006
-nim	getLoop	powpow/proto/http2conn.html#getLoop,H2Server	proc getLoop(s: H2Server): Loop		2027
-nim	run	powpow/proto/http2conn.html#run,H2Server	proc run(s: H2Server)		2031
-nim	stop	powpow/proto/http2conn.html#stop,H2Server	proc stop(s: H2Server)		2038
-nim	start	powpow/proto/http2conn.html#start,H2Server,string,int	proc start(s: H2Server; address: string; port: int)		2043
-nimgrp	newh2server	powpow/proto/http2conn.html#newH2Server-procs-all	proc		1820
-nimgrp	send	powpow/proto/http2conn.html#send-procs-all	proc		622
-nimgrp	stageframe	powpow/proto/http2conn.html#stageFrame-procs-all	proc		236
-nimgrp	sendchunk	powpow/proto/http2conn.html#sendChunk-procs-all	proc		658
+nim	OnAsyncH2RequestCallback	powpow/proto/http2conn.html#OnAsyncH2RequestCallback	type OnAsyncH2RequestCallback		97
+nim	H2Conn	powpow/proto/http2conn.html#H2Conn	type H2Conn		117
+nim	H2DrainCallback	powpow/proto/http2conn.html#H2DrainCallback	type H2DrainCallback		168
+nim	H2Server	powpow/proto/http2conn.html#H2Server	type H2Server		171
+nim	H2DefaultMaxConcurrent	powpow/proto/http2conn.html#H2DefaultMaxConcurrent	const H2DefaultMaxConcurrent		199
+nim	H2DefaultMaxHeaderList	powpow/proto/http2conn.html#H2DefaultMaxHeaderList	const H2DefaultMaxHeaderList		200
+nim	H2DefaultMaxBody	powpow/proto/http2conn.html#H2DefaultMaxBody	const H2DefaultMaxBody		201
+nim	H2DefaultStreamThreshold	powpow/proto/http2conn.html#H2DefaultStreamThreshold	const H2DefaultStreamThreshold		202
+nim	H2AutotuneCap	powpow/proto/http2conn.html#H2AutotuneCap	const H2AutotuneCap		204
+nim	H2SendBufCap	powpow/proto/http2conn.html#H2SendBufCap	const H2SendBufCap		208
+nim	flushSendBuf	powpow/proto/http2conn.html#flushSendBuf,H2Conn	proc flushSendBuf(h2: H2Conn)		217
+nim	flushStagedH2	powpow/proto/http2conn.html#flushStagedH2	proc flushStagedH2()		231
+nim	ensureH2FlushHook	powpow/proto/http2conn.html#ensureH2FlushHook,Loop	proc ensureH2FlushHook(loop: Loop)		249
+nim	stageFrame	powpow/proto/http2conn.html#stageFrame,H2Conn,openArray[byte]	proc stageFrame(h2: H2Conn; data: openArray[byte])		253
+nim	stageFrame	powpow/proto/http2conn.html#stageFrame,H2Conn,string	proc stageFrame(h2: H2Conn; s: string)		266
+nim	emptyH2Body	powpow/proto/http2conn.html#emptyH2Body	const emptyH2Body		314
+nim	status	powpow/proto/http2conn.html#status,H2Response,uint16	proc status(res: H2Response; code: uint16): H2Response		567
+nim	header	powpow/proto/http2conn.html#header,H2Response,string,string	proc header(res: H2Response; name, value: string): H2Response		571
+nim	send	powpow/proto/http2conn.html#send,H2Response,openArray[byte]	proc send(res: H2Response; body: openArray[byte])		648
+nim	sendHeaders	powpow/proto/http2conn.html#sendHeaders,H2Response	proc sendHeaders(res: H2Response)		673
+nim	sendChunk	powpow/proto/http2conn.html#sendChunk,H2Response,openArray[byte]	proc sendChunk(res: H2Response; data: openArray[byte])		684
+nim	sendChunk	powpow/proto/http2conn.html#sendChunk,H2Response,string	proc sendChunk(res: H2Response; data: string)		696
+nim	finish	powpow/proto/http2conn.html#finish,H2Response	proc finish(res: H2Response)		701
+nim	send	powpow/proto/http2conn.html#send,H2Response,string	proc send(res: H2Response; body: string)		715
+nim	reset	powpow/proto/http2conn.html#reset,H2Response	proc reset(res: H2Response; code = H2Cancelled)		722
+nim	sendError	powpow/proto/http2conn.html#sendError,H2Response,uint16,string	proc sendError(res: H2Response; code: uint16; msg = "")		730
+nim	sendFile	powpow/proto/http2conn.html#sendFile,H2Response,string	proc sendFile(res: H2Response; path: string)		735
+nim	getMethod	powpow/proto/http2conn.html#getMethod,H2Request	proc getMethod(req: H2Request): string		784
+nim	getPath	powpow/proto/http2conn.html#getPath,H2Request	proc getPath(req: H2Request): string		788
+nim	getQuery	powpow/proto/http2conn.html#getQuery,H2Request	proc getQuery(req: H2Request): string		793
+nim	getScheme	powpow/proto/http2conn.html#getScheme,H2Request	proc getScheme(req: H2Request): string		798
+nim	getAuthority	powpow/proto/http2conn.html#getAuthority,H2Request	proc getAuthority(req: H2Request): string		801
+nim	getHeaders	powpow/proto/http2conn.html#getHeaders,H2Request	proc getHeaders(req: H2Request): seq[(string, string)]		804
+nim	getHeaderValue	powpow/proto/http2conn.html#getHeaderValue,H2Request,string	proc getHeaderValue(req: H2Request; name: string): string		808
+nim	getBody	powpow/proto/http2conn.html#getBody,H2Request	proc getBody(req: H2Request): seq[byte]		816
+nim	getBodyString	powpow/proto/http2conn.html#getBodyString,H2Request	proc getBodyString(req: H2Request): string		820
+nim	getClientIp	powpow/proto/http2conn.html#getClientIp,H2Request	proc getClientIp(req: H2Request): string		827
+nim	startClientPreface	powpow/proto/http2conn.html#startClientPreface,H2Conn	proc startClientPreface(h2: H2Conn)		1313
+nim	openClientStream	powpow/proto/http2conn.html#openClientStream,H2Conn,seq[HpackHeader],seq[byte],bool,H2ClientCallback	proc openClientStream(h2: H2Conn; headers: seq[HpackHeader]; body: seq[byte];\n                 endStream: bool; cb: H2ClientCallback): int32		1321
+nim	failClientStream	powpow/proto/http2conn.html#failClientStream,H2Conn,int32,string	proc failClientStream(h2: H2Conn; sid: int32; err: string; code = H2Cancelled)		1356
+nim	feedH2	powpow/proto/http2conn.html#feedH2,H2Conn,openArray[byte]	proc feedH2(h2: H2Conn; data: openArray[byte])		1843
+nim	h2Closed	powpow/proto/http2conn.html#h2Closed,H2Conn	proc h2Closed(h2: H2Conn): bool		1851
+nim	h2Draining	powpow/proto/http2conn.html#h2Draining,H2Conn	proc h2Draining(h2: H2Conn): bool		1855
+nim	newH2Conn	powpow/proto/http2conn.html#newH2Conn,Connection,H2Role,OnH2RequestCallback	proc newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;\n          maxConcurrent = H2DefaultMaxConcurrent;\n          maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;\n          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true): H2Conn		1859
+nim	newH2Server	powpow/proto/http2conn.html#newH2Server,Loop,OnH2RequestCallback,SslContext,int	proc newH2Server(loop: Loop; handler: OnH2RequestCallback;\n            maxConcurrent = H2DefaultMaxConcurrent;\n            maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;\n            sslCtx: SslContext = nil; streamTimeoutMs = 0;\n            streamThreshold = H2DefaultStreamThreshold;\n            enableConnectProtocol = true): H2Server		1887
+nim	drain	powpow/proto/http2conn.html#drain,H2Server,int,H2DrainCallback	proc drain(s: H2Server; timeoutMs = 30000; onDrained: H2DrainCallback = nil)		2000
+nim	listen	powpow/proto/http2conn.html#listen,H2Server,string,int	proc listen(s: H2Server; address: string; port: int)		2034
+nim	close	powpow/proto/http2conn.html#close,H2Server	proc close(s: H2Server)		2038
+nim	newH2Server	powpow/proto/http2conn.html#newH2Server,OnH2RequestCallback,SslContext,int	proc newH2Server(handler: OnH2RequestCallback;\n            maxConcurrent = H2DefaultMaxConcurrent;\n            maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;\n            sslCtx: SslContext = nil; streamTimeoutMs = 0;\n            streamThreshold = H2DefaultStreamThreshold;\n            enableConnectProtocol = true): H2Server		2074
+nim	newAsyncH2Server	powpow/proto/http2conn.html#newAsyncH2Server,Loop,OnAsyncH2RequestCallback,SslContext,int	proc newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;\n                 maxConcurrent = H2DefaultMaxConcurrent;\n                 maxHeaderList = H2DefaultMaxHeaderList;\n                 maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;\n                 streamTimeoutMs = 0;\n                 streamThreshold = H2DefaultStreamThreshold;\n                 enableConnectProtocol = true): H2Server		2095
+nim	newAsyncH2Server	powpow/proto/http2conn.html#newAsyncH2Server,OnAsyncH2RequestCallback,SslContext,int	proc newAsyncH2Server(handler: OnAsyncH2RequestCallback;\n                 maxConcurrent = H2DefaultMaxConcurrent;\n                 maxHeaderList = H2DefaultMaxHeaderList;\n                 maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;\n                 streamTimeoutMs = 0;\n                 streamThreshold = H2DefaultStreamThreshold;\n                 enableConnectProtocol = true): H2Server		2111
+nim	getLoop	powpow/proto/http2conn.html#getLoop,H2Server	proc getLoop(s: H2Server): Loop		2132
+nim	run	powpow/proto/http2conn.html#run,H2Server	proc run(s: H2Server)		2136
+nim	stop	powpow/proto/http2conn.html#stop,H2Server	proc stop(s: H2Server)		2143
+nim	runAsync	powpow/proto/http2conn.html#runAsync,H2Server	proc runAsync(s: H2Server): Future[void]		2148
+nim	startAsync	powpow/proto/http2conn.html#startAsync,H2Server,string,int	proc startAsync(s: H2Server; address: string; port: int): Future[void]		2168
+nim	start	powpow/proto/http2conn.html#start,H2Server,string,int	proc start(s: H2Server; address: string; port: int)		2175
+nimgrp	newh2server	powpow/proto/http2conn.html#newH2Server-procs-all	proc		1887
+nimgrp	newasynch2server	powpow/proto/http2conn.html#newAsyncH2Server-procs-all	proc		2095
+nimgrp	send	powpow/proto/http2conn.html#send-procs-all	proc		648
+nimgrp	stageframe	powpow/proto/http2conn.html#stageFrame-procs-all	proc		253
+nimgrp	sendchunk	powpow/proto/http2conn.html#sendChunk-procs-all	proc		684

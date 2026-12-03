@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.0">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.0"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -67,7 +67,14 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#7" id="57">Types</a></summary>
     <ul class="simple simple-toc-section">
-      <li><a class="reference" href="#H2ClientConn" title="H2ClientConn = ref object
+      <li><a class="reference" href="#AsyncH2Client" title="AsyncH2Client = ref object
+  loop*: Loop
+  pool*: H2ClientPool
+  tlsCtx*: SslContext
+  maxPerOrigin*: int
+  timeoutMs*: int
+  connectTimeoutMs*: int">AsyncH2Client</a></li>
+<li><a class="reference" href="#H2ClientConn" title="H2ClientConn = ref object
   loop*: Loop
   conn*: Connection
   h2*: H2Conn
@@ -78,6 +85,7 @@
   closed*: bool
   waiting*: seq[H2WaitingReq]
   onCloseCb*: proc (c: H2ClientConn) {.closure.}">H2ClientConn</a></li>
+<li><a class="reference" href="#H2ClientError" title="H2ClientError = object of CatchableError">H2ClientError</a></li>
 <li><a class="reference" href="#H2ClientPool" title="H2ClientPool = ref object
   loop*: Loop
   tlsCtx*: SslContext
@@ -103,6 +111,7 @@
     <ul class="simple simple-toc-section">
       <ul class="simple nested-toc-section">close
   <li><a class="reference" href="#close%2CH2ClientConn" title="close(c: H2ClientConn)">close(c: H2ClientConn)</a></li>
+<li><a class="reference" href="#close%2CAsyncH2Client" title="close(client: AsyncH2Client)">close(client: AsyncH2Client)</a></li>
 <li><a class="reference" href="#close%2CH2ClientPool" title="close(pool: H2ClientPool)">close(pool: H2ClientPool)</a></li>
 
 </ul>
@@ -118,8 +127,147 @@
              onConn: proc (c: H2ClientConn; err: string) {.closure.})</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">delete
+  <li><a class="reference" href="#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint" title="delete(client`gensym113: AsyncH2Client; host`gensym113: string;
+       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
+       body`gensym113: string;
+       headers`gensym113: openArray[(string, string)] = [];
+       timeoutMs`gensym113 = -1): Future[H2ClientResponse]">delete(client`gensym113: AsyncH2Client; host`gensym113: string;
+       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
+       body`gensym113: string;
+       headers`gensym113: openArray[(string, string)] = [];
+       timeoutMs`gensym113 = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint" title="delete(client`gensym113: AsyncH2Client; host`gensym113: string;
+       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
+       headers`gensym113: openArray[(string, string)] = [];
+       timeoutMs`gensym113 = -1): Future[H2ClientResponse]">delete(client`gensym113: AsyncH2Client; host`gensym113: string;
+       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
+       headers`gensym113: openArray[(string, string)] = [];
+       timeoutMs`gensym113 = -1): Future[H2ClientResponse]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">get
+  <li><a class="reference" href="#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint" title="get(client`gensym110: AsyncH2Client; host`gensym110: string;
+    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
+    body`gensym110: string;
+    headers`gensym110: openArray[(string, string)] = [];
+    timeoutMs`gensym110 = -1): Future[H2ClientResponse]">get(client`gensym110: AsyncH2Client; host`gensym110: string;
+    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
+    body`gensym110: string;
+    headers`gensym110: openArray[(string, string)] = [];
+    timeoutMs`gensym110 = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint" title="get(client`gensym110: AsyncH2Client; host`gensym110: string;
+    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
+    headers`gensym110: openArray[(string, string)] = [];
+    timeoutMs`gensym110 = -1): Future[H2ClientResponse]">get(client`gensym110: AsyncH2Client; host`gensym110: string;
+    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
+    headers`gensym110: openArray[(string, string)] = [];
+    timeoutMs`gensym110 = -1): Future[H2ClientResponse]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">head
+  <li><a class="reference" href="#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint" title="head(client`gensym114: AsyncH2Client; host`gensym114: string;
+     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
+     body`gensym114: string;
+     headers`gensym114: openArray[(string, string)] = [];
+     timeoutMs`gensym114 = -1): Future[H2ClientResponse]">head(client`gensym114: AsyncH2Client; host`gensym114: string;
+     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
+     body`gensym114: string;
+     headers`gensym114: openArray[(string, string)] = [];
+     timeoutMs`gensym114 = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint" title="head(client`gensym114: AsyncH2Client; host`gensym114: string;
+     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
+     headers`gensym114: openArray[(string, string)] = [];
+     timeoutMs`gensym114 = -1): Future[H2ClientResponse]">head(client`gensym114: AsyncH2Client; host`gensym114: string;
+     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
+     headers`gensym114: openArray[(string, string)] = [];
+     timeoutMs`gensym114 = -1): Future[H2ClientResponse]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">newAsyncH2Client
+  <li><a class="reference" href="#newAsyncH2Client%2CSslContext%2Cint%2Cint%2Cint" title="newAsyncH2Client(tlsCtx: SslContext = nil; maxPerOrigin = 4; timeoutMs = 0;
+                 connectTimeoutMs = 0): AsyncH2Client">newAsyncH2Client(tlsCtx: SslContext = nil; maxPerOrigin = 4; timeoutMs = 0;
+                 connectTimeoutMs = 0): AsyncH2Client</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">newH2ClientPool
   <li><a class="reference" href="#newH2ClientPool%2CLoop%2CSslContext%2Cint" title="newH2ClientPool(loop: Loop; tlsCtx: SslContext = nil; maxPerOrigin = 4): H2ClientPool">newH2ClientPool(loop: Loop; tlsCtx: SslContext = nil; maxPerOrigin = 4): H2ClientPool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">options
+  <li><a class="reference" href="#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint" title="options(client`gensym116: AsyncH2Client; host`gensym116: string;
+        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
+        body`gensym116: string;
+        headers`gensym116: openArray[(string, string)] = [];
+        timeoutMs`gensym116 = -1): Future[H2ClientResponse]">options(client`gensym116: AsyncH2Client; host`gensym116: string;
+        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
+        body`gensym116: string;
+        headers`gensym116: openArray[(string, string)] = [];
+        timeoutMs`gensym116 = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint" title="options(client`gensym116: AsyncH2Client; host`gensym116: string;
+        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
+        headers`gensym116: openArray[(string, string)] = [];
+        timeoutMs`gensym116 = -1): Future[H2ClientResponse]">options(client`gensym116: AsyncH2Client; host`gensym116: string;
+        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
+        headers`gensym116: openArray[(string, string)] = [];
+        timeoutMs`gensym116 = -1): Future[H2ClientResponse]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">patch
+  <li><a class="reference" href="#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint" title="patch(client`gensym115: AsyncH2Client; host`gensym115: string;
+      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
+      body`gensym115: string;
+      headers`gensym115: openArray[(string, string)] = [];
+      timeoutMs`gensym115 = -1): Future[H2ClientResponse]">patch(client`gensym115: AsyncH2Client; host`gensym115: string;
+      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
+      body`gensym115: string;
+      headers`gensym115: openArray[(string, string)] = [];
+      timeoutMs`gensym115 = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint" title="patch(client`gensym115: AsyncH2Client; host`gensym115: string;
+      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
+      headers`gensym115: openArray[(string, string)] = [];
+      timeoutMs`gensym115 = -1): Future[H2ClientResponse]">patch(client`gensym115: AsyncH2Client; host`gensym115: string;
+      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
+      headers`gensym115: openArray[(string, string)] = [];
+      timeoutMs`gensym115 = -1): Future[H2ClientResponse]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">post
+  <li><a class="reference" href="#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint" title="post(client`gensym111: AsyncH2Client; host`gensym111: string;
+     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
+     body`gensym111: string;
+     headers`gensym111: openArray[(string, string)] = [];
+     timeoutMs`gensym111 = -1): Future[H2ClientResponse]">post(client`gensym111: AsyncH2Client; host`gensym111: string;
+     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
+     body`gensym111: string;
+     headers`gensym111: openArray[(string, string)] = [];
+     timeoutMs`gensym111 = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint" title="post(client`gensym111: AsyncH2Client; host`gensym111: string;
+     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
+     headers`gensym111: openArray[(string, string)] = [];
+     timeoutMs`gensym111 = -1): Future[H2ClientResponse]">post(client`gensym111: AsyncH2Client; host`gensym111: string;
+     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
+     headers`gensym111: openArray[(string, string)] = [];
+     timeoutMs`gensym111 = -1): Future[H2ClientResponse]</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">put
+  <li><a class="reference" href="#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint" title="put(client`gensym112: AsyncH2Client; host`gensym112: string;
+    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
+    body`gensym112: string;
+    headers`gensym112: openArray[(string, string)] = [];
+    timeoutMs`gensym112 = -1): Future[H2ClientResponse]">put(client`gensym112: AsyncH2Client; host`gensym112: string;
+    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
+    body`gensym112: string;
+    headers`gensym112: openArray[(string, string)] = [];
+    timeoutMs`gensym112 = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint" title="put(client`gensym112: AsyncH2Client; host`gensym112: string;
+    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
+    headers`gensym112: openArray[(string, string)] = [];
+    timeoutMs`gensym112 = -1): Future[H2ClientResponse]">put(client`gensym112: AsyncH2Client; host`gensym112: string;
+    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
+    headers`gensym112: openArray[(string, string)] = [];
+    timeoutMs`gensym112 = -1): Future[H2ClientResponse]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">request
@@ -131,6 +279,16 @@
 <li><a class="reference" href="#request%2CH2ClientConn%2Cstring%2Cstring%2CopenArray%5B%5D%2Cstring%2CH2ClientCallback" title="request(c: H2ClientConn; meth, path: string;
         headers: openArray[(string, string)]; body: string; cb: H2ClientCallback)">request(c: H2ClientConn; meth, path: string;
         headers: openArray[(string, string)]; body: string; cb: H2ClientCallback)</a></li>
+<li><a class="reference" href="#request%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2CopenArray%5B%5D%2Cseq%5Bbyte%5D%2Cint" title="request(client: AsyncH2Client; host: string; port: int; tls: bool;
+        meth, path: string; headers: openArray[(string, string)] = [];
+        body: seq[byte] = @[]; timeoutMs = -1): Future[H2ClientResponse]">request(client: AsyncH2Client; host: string; port: int; tls: bool;
+        meth, path: string; headers: openArray[(string, string)] = [];
+        body: seq[byte] = @[]; timeoutMs = -1): Future[H2ClientResponse]</a></li>
+<li><a class="reference" href="#request%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2CopenArray%5B%5D%2Cstring%2Cint" title="request(client: AsyncH2Client; host: string; port: int; tls: bool;
+        meth, path: string; headers: openArray[(string, string)]; body: string;
+        timeoutMs = -1): Future[H2ClientResponse]">request(client: AsyncH2Client; host: string; port: int; tls: bool;
+        meth, path: string; headers: openArray[(string, string)]; body: string;
+        timeoutMs = -1): Future[H2ClientResponse]</a></li>
 <li><a class="reference" href="#request%2CH2ClientPool%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2CopenArray%5B%5D%2Cseq%5Bbyte%5D%2CH2ClientCallback" title="request(pool: H2ClientPool; host: string; port: int; tls: bool;
         meth, path: string; headers: openArray[(string, string)];
         body: seq[byte]; cb: H2ClientCallback)">request(pool: H2ClientPool; host: string; port: int; tls: bool;
@@ -141,6 +299,23 @@
         cb: H2ClientCallback)">request(pool: H2ClientPool; host: string; port: int; tls: bool;
         meth, path: string; headers: openArray[(string, string)]; body: string;
         cb: H2ClientCallback)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">requestWithOpen
+  <li><a class="reference" href="#requestWithOpen%2CH2ClientConn%2Cstring%2Cstring%2CopenArray%5B%5D%2Cseq%5Bbyte%5D%2CH2ClientCallback%2Cproc%28H2ClientConn%2Cint32%29" title="requestWithOpen(c: H2ClientConn; meth, path: string;
+                headers: openArray[(string, string)]; body: seq[byte];
+                cb: H2ClientCallback;
+                onOpen: proc (c: H2ClientConn; sid: int32) {.closure.})">requestWithOpen(c: H2ClientConn; meth, path: string;
+                headers: openArray[(string, string)]; body: seq[byte];
+                cb: H2ClientCallback;
+                onOpen: proc (c: H2ClientConn; sid: int32) {.closure.})</a></li>
+<li><a class="reference" href="#requestWithOpen%2CH2ClientPool%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2CopenArray%5B%5D%2Cseq%5Bbyte%5D%2CH2ClientCallback%2Cproc%28H2ClientConn%2Cint32%29" title="requestWithOpen(pool: H2ClientPool; host: string; port: int; tls: bool;
+                meth, path: string; headers: openArray[(string, string)];
+                body: seq[byte]; cb: H2ClientCallback;
+                onOpen: proc (c: H2ClientConn; sid: int32) {.closure.})">requestWithOpen(pool: H2ClientPool; host: string; port: int; tls: bool;
+                meth, path: string; headers: openArray[(string, string)];
+                body: seq[byte]; cb: H2ClientCallback;
+                onOpen: proc (c: H2ClientConn; sid: int32) {.closure.})</a></li>
 
 </ul>
 
@@ -168,7 +343,31 @@
 <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
-    <div id="H2ClientConn">
+    <div id="AsyncH2Client">
+  <dt><pre><a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">loop</span><span class="Operator">*</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a>
+  <span class="Identifier">pool</span><span class="Operator">*</span><span class="Other">:</span> <a href="#H2ClientPool"><span class="Identifier">H2ClientPool</span></a>
+  <span class="Identifier">tlsCtx</span><span class="Operator">*</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a>
+  <span class="Identifier">maxPerOrigin</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">timeoutMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">connectTimeoutMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span></pre></dt>
+  <dd>
+    
+    <p><tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt>-awaitable H2 client. Owns a private event loop and a per-origin connection pool; <tt class="docutils literal"><span class="pre"><span class="Identifier">await</span></span></tt> requests like <tt class="docutils literal"><span class="pre"><span class="Identifier">AsyncHttpClient</span></span></tt>:</p>
+<p><pre class="listing"><span class="Keyword">import</span> <span class="Identifier">std</span><span class="Operator">/</span><span class="Identifier">asyncdispatch</span>
+
+<span class="Keyword">let</span> <span class="Identifier">client</span> <span class="Operator">=</span> <span class="Identifier">newAsyncH2Client</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Keyword">proc</span> <span class="Identifier">main</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">async</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Keyword">let</span> <span class="Identifier">res</span> <span class="Operator">=</span> <span class="Identifier">await</span> <span class="Identifier">client</span><span class="Operator">.</span><span class="Identifier">get</span><span class="Punctuation">(</span><span class="StringLit">&quot;127.0.0.1&quot;</span><span class="Punctuation">,</span> <span class="DecNumber">8443</span><span class="Punctuation">,</span> <span class="Identifier">false</span><span class="Punctuation">,</span> <span class="StringLit">&quot;/&quot;</span><span class="Punctuation">)</span>
+  <span class="Identifier">echo</span> <span class="Identifier">res</span><span class="Operator">.</span><span class="Identifier">status</span>
+  <span class="Identifier">client</span><span class="Operator">.</span><span class="Identifier">close</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">waitFor</span> <span class="Identifier">main</span><span class="Punctuation">(</span><span class="Punctuation">)</span></pre></p>
+<p>Unlike <tt class="docutils literal"><span class="pre"><span class="Identifier">AsyncHttpClient</span></span></tt>, concurrent awaits on one client are supported and expected — streams multiplex over shared connections. Per-request deadlines mirror the H1 client: <tt class="docutils literal"><span class="pre"><span class="Identifier">timeoutMs</span></span></tt> bounds the whole request, <tt class="docutils literal"><span class="pre"><span class="Identifier">connectTimeoutMs</span></span></tt> the open-stream window (queue + connect + SETTINGS). 0 disables. There is no read-inactivity knob: the client callback delivers the whole response at once, so nothing exists to re-arm it.</p>
+
+    
+  </dd>
+</div>
+<div id="H2ClientConn">
   <dt><pre><a href="#H2ClientConn"><span class="Identifier">H2ClientConn</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
   <span class="Identifier">loop</span><span class="Operator">*</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a>
   <span class="Identifier">conn</span><span class="Operator">*</span><span class="Other">:</span> <a href="../net/tcp.html#Connection"><span class="Identifier">Connection</span></a>
@@ -183,6 +382,14 @@
   <dd>
     
     
+    
+  </dd>
+</div>
+<div id="H2ClientError">
+  <dt><pre><a href="#H2ClientError"><span class="Identifier">H2ClientError</span></a> <span class="Other">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">CatchableError</span></pre></dt>
+  <dd>
+    
+    Raised by <tt class="docutils literal"><span class="pre"><span class="Identifier">AsyncH2Client</span></span></tt> requests on transport failure or timeout. Timeout messages mirror the H1 client: <tt class="docutils literal"><span class="pre"><span class="StringLit">&quot;request timed out&quot;</span></span></tt> for the total deadline, <tt class="docutils literal"><span class="pre"><span class="StringLit">&quot;connect timed out&quot;</span></span></tt> for the open-stream window.
     
   </dd>
 </div>
@@ -229,6 +436,15 @@
     
   </dd>
 </div>
+<div id="close,AsyncH2Client">
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CAsyncH2Client"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">client</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
+                                    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Close all pooled connections and the client's event loop.
+    
+  </dd>
+</div>
 <div id="close,H2ClientPool">
   <dt><pre><span class="Keyword">proc</span> <a href="#close%2CH2ClientPool"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="#H2ClientPool"><span class="Identifier">H2ClientPool</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
                                  <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -268,10 +484,233 @@
 </div>
 
 </div>
+<div id="delete-procs-all">
+  <div id="delete,AsyncH2Client,string,int,bool,string,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint"><span class="Identifier">delete</span></a><span class="Other">(</span><span class="Identifier">client`gensym113</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym113</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+            <span class="Identifier">port`gensym113</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym113</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym113</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+            <span class="Identifier">body`gensym113</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+            <span class="Identifier">headers`gensym113</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+            <span class="Identifier">timeoutMs`gensym113</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="delete,AsyncH2Client,string,int,bool,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint"><span class="Identifier">delete</span></a><span class="Other">(</span><span class="Identifier">client`gensym113</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym113</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+            <span class="Identifier">port`gensym113</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym113</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym113</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+            <span class="Identifier">headers`gensym113</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+            <span class="Identifier">timeoutMs`gensym113</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+
+</div>
+<div id="get-procs-all">
+  <div id="get,AsyncH2Client,string,int,bool,string,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint"><span class="Identifier">get</span></a><span class="Other">(</span><span class="Identifier">client`gensym110</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym110</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">port`gensym110</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym110</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym110</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">body`gensym110</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">headers`gensym110</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+         <span class="Identifier">timeoutMs`gensym110</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="get,AsyncH2Client,string,int,bool,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint"><span class="Identifier">get</span></a><span class="Other">(</span><span class="Identifier">client`gensym110</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym110</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">port`gensym110</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym110</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym110</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">headers`gensym110</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+         <span class="Identifier">timeoutMs`gensym110</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+
+</div>
+<div id="head-procs-all">
+  <div id="head,AsyncH2Client,string,int,bool,string,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint"><span class="Identifier">head</span></a><span class="Other">(</span><span class="Identifier">client`gensym114</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym114</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">port`gensym114</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym114</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym114</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">body`gensym114</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">headers`gensym114</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+          <span class="Identifier">timeoutMs`gensym114</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="head,AsyncH2Client,string,int,bool,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint"><span class="Identifier">head</span></a><span class="Other">(</span><span class="Identifier">client`gensym114</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym114</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">port`gensym114</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym114</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym114</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">headers`gensym114</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+          <span class="Identifier">timeoutMs`gensym114</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+
+</div>
+<div id="newAsyncH2Client-procs-all">
+  <div id="newAsyncH2Client,SslContext,int,int,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncH2Client%2CSslContext%2Cint%2Cint%2Cint"><span class="Identifier">newAsyncH2Client</span></a><span class="Other">(</span><span class="Identifier">tlsCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span> <span class="Identifier">maxPerOrigin</span> <span class="Other">=</span> <span class="DecNumber">4</span><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
+                      <span class="Identifier">connectTimeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Create an async H2 client with its own event loop. Await the request methods from an <tt class="docutils literal"><span class="pre"><span class="Identifier">async</span></span></tt> proc with asyncdispatch.
+    
+  </dd>
+</div>
+
+</div>
 <div id="newH2ClientPool-procs-all">
   <div id="newH2ClientPool,Loop,SslContext,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#newH2ClientPool%2CLoop%2CSslContext%2Cint"><span class="Identifier">newH2ClientPool</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">tlsCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span> <span class="Identifier">maxPerOrigin</span> <span class="Other">=</span> <span class="DecNumber">4</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2ClientPool"><span class="Identifier">H2ClientPool</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+
+</div>
+<div id="options-procs-all">
+  <div id="options,AsyncH2Client,string,int,bool,string,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint"><span class="Identifier">options</span></a><span class="Other">(</span><span class="Identifier">client`gensym116</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym116</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+             <span class="Identifier">port`gensym116</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym116</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym116</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+             <span class="Identifier">body`gensym116</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+             <span class="Identifier">headers`gensym116</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+             <span class="Identifier">timeoutMs`gensym116</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="options,AsyncH2Client,string,int,bool,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint"><span class="Identifier">options</span></a><span class="Other">(</span><span class="Identifier">client`gensym116</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym116</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+             <span class="Identifier">port`gensym116</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym116</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym116</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+             <span class="Identifier">headers`gensym116</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+             <span class="Identifier">timeoutMs`gensym116</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+
+</div>
+<div id="patch-procs-all">
+  <div id="patch,AsyncH2Client,string,int,bool,string,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint"><span class="Identifier">patch</span></a><span class="Other">(</span><span class="Identifier">client`gensym115</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym115</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+           <span class="Identifier">port`gensym115</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym115</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym115</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+           <span class="Identifier">body`gensym115</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+           <span class="Identifier">headers`gensym115</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+           <span class="Identifier">timeoutMs`gensym115</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="patch,AsyncH2Client,string,int,bool,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint"><span class="Identifier">patch</span></a><span class="Other">(</span><span class="Identifier">client`gensym115</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym115</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+           <span class="Identifier">port`gensym115</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym115</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym115</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+           <span class="Identifier">headers`gensym115</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+           <span class="Identifier">timeoutMs`gensym115</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+
+</div>
+<div id="post-procs-all">
+  <div id="post,AsyncH2Client,string,int,bool,string,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint"><span class="Identifier">post</span></a><span class="Other">(</span><span class="Identifier">client`gensym111</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym111</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">port`gensym111</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym111</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym111</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">body`gensym111</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">headers`gensym111</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+          <span class="Identifier">timeoutMs`gensym111</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="post,AsyncH2Client,string,int,bool,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint"><span class="Identifier">post</span></a><span class="Other">(</span><span class="Identifier">client`gensym111</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym111</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">port`gensym111</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym111</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym111</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+          <span class="Identifier">headers`gensym111</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+          <span class="Identifier">timeoutMs`gensym111</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+
+</div>
+<div id="put-procs-all">
+  <div id="put,AsyncH2Client,string,int,bool,string,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint"><span class="Identifier">put</span></a><span class="Other">(</span><span class="Identifier">client`gensym112</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym112</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">port`gensym112</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym112</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym112</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">body`gensym112</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">headers`gensym112</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+         <span class="Identifier">timeoutMs`gensym112</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="put,AsyncH2Client,string,int,bool,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint"><span class="Identifier">put</span></a><span class="Other">(</span><span class="Identifier">client`gensym112</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host`gensym112</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">port`gensym112</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls`gensym112</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span> <span class="Identifier">path`gensym112</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+         <span class="Identifier">headers`gensym112</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+         <span class="Identifier">timeoutMs`gensym112</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -297,6 +736,31 @@
              <span class="Identifier">headers</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
              <span class="Identifier">cb</span><span class="Other">:</span> <a href="http2conn.html#H2ClientCallback"><span class="Identifier">H2ClientCallback</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
                                      <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="request,AsyncH2Client,string,int,bool,string,string,openArray[],seq[byte],int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#request%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2CopenArray%5B%5D%2Cseq%5Bbyte%5D%2Cint"><span class="Identifier">request</span></a><span class="Other">(</span><span class="Identifier">client</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span>
+             <span class="Identifier">meth</span><span class="Other">,</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">headers</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
+             <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span> <span class="Other">=</span> <span class="Operator">@</span><span class="Other">[</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Send an async H2 request and await the full response. The client owns its event loop, driven cooperatively with asyncdispatch while the request is in flight. <tt class="docutils literal"><span class="pre"><span class="Identifier">timeoutMs</span></span></tt>: -1 = client default, 0 = no timeout,<blockquote class="markdown-quote"><p>0 = override. Raises <tt class="docutils literal"><span class="pre"><span class="Identifier">H2ClientError</span></span></tt> on transport failure or timeout.</p></blockquote>
+
+    
+  </dd>
+</div>
+<div id="request,AsyncH2Client,string,int,bool,string,string,openArray[],string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#request%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2CopenArray%5B%5D%2Cstring%2Cint"><span class="Identifier">request</span></a><span class="Other">(</span><span class="Identifier">client</span><span class="Other">:</span> <a href="#AsyncH2Client"><span class="Identifier">AsyncH2Client</span></a><span class="Other">;</span> <span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span>
+             <span class="Identifier">meth</span><span class="Other">,</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">headers</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span><span class="Other">;</span>
+             <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><a href="http2conn.html#H2ClientResponse"><span class="Identifier">H2ClientResponse</span></a><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -329,6 +793,35 @@
 </div>
 
 </div>
+<div id="requestWithOpen-procs-all">
+  <div id="requestWithOpen,H2ClientConn,string,string,openArray[],seq[byte],H2ClientCallback,proc(H2ClientConn,int32)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#requestWithOpen%2CH2ClientConn%2Cstring%2Cstring%2CopenArray%5B%5D%2Cseq%5Bbyte%5D%2CH2ClientCallback%2Cproc%28H2ClientConn%2Cint32%29"><span class="Identifier">requestWithOpen</span></a><span class="Other">(</span><span class="Identifier">c</span><span class="Other">:</span> <a href="#H2ClientConn"><span class="Identifier">H2ClientConn</span></a><span class="Other">;</span> <span class="Identifier">meth</span><span class="Other">,</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+                     <span class="Identifier">headers</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">;</span>
+                     <span class="Identifier">cb</span><span class="Other">:</span> <a href="http2conn.html#H2ClientCallback"><span class="Identifier">H2ClientCallback</span></a><span class="Other">;</span>
+                     <span class="Identifier">onOpen</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">c</span><span class="Other">:</span> <a href="#H2ClientConn"><span class="Identifier">H2ClientConn</span></a><span class="Other">;</span> <span class="Identifier">sid</span><span class="Other">:</span> <span class="Identifier">int32</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    <tt class="docutils literal"><span class="pre"><span class="Identifier">request</span></span></tt> plus an <tt class="docutils literal"><span class="pre"><span class="Identifier">onOpen</span></span></tt> hook fired with the stream id once the stream actually opens (immediately or after queueing). Powers the async wrapper's connect-done tracking and timeout RSTs.
+    
+  </dd>
+</div>
+<div id="requestWithOpen,H2ClientPool,string,int,bool,string,string,openArray[],seq[byte],H2ClientCallback,proc(H2ClientConn,int32)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#requestWithOpen%2CH2ClientPool%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2CopenArray%5B%5D%2Cseq%5Bbyte%5D%2CH2ClientCallback%2Cproc%28H2ClientConn%2Cint32%29"><span class="Identifier">requestWithOpen</span></a><span class="Other">(</span><span class="Identifier">pool</span><span class="Other">:</span> <a href="#H2ClientPool"><span class="Identifier">H2ClientPool</span></a><span class="Other">;</span> <span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">tls</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">;</span>
+                     <span class="Identifier">meth</span><span class="Other">,</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">headers</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span><span class="Other">;</span>
+                     <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="http2conn.html#H2ClientCallback"><span class="Identifier">H2ClientCallback</span></a><span class="Other">;</span>
+                     <span class="Identifier">onOpen</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">c</span><span class="Other">:</span> <a href="#H2ClientConn"><span class="Identifier">H2ClientConn</span></a><span class="Other">;</span> <span class="Identifier">sid</span><span class="Other">:</span> <span class="Identifier">int32</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    <tt class="docutils literal"><span class="pre"><span class="Identifier">request</span></span></tt> plus an <tt class="docutils literal"><span class="pre"><span class="Identifier">onOpen</span></span></tt> hook (see <tt class="docutils literal"><span class="pre"><span class="Identifier">H2ClientConn</span><span class="Operator">.</span><span class="Identifier">requestWithOpen</span></span></tt>). Powers the async wrapper's connect-done tracking and timeout RSTs.
+    
+  </dd>
+</div>
+
+</div>
 
   </dl>
 </div>
@@ -339,7 +832,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-18 14:29:52 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-03 11:23:47 UTC</small>
       </div>
     </div>
   </div>

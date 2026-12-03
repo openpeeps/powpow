@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.0">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.0"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -85,6 +85,8 @@
   tcpServers*: seq[TcpServer]
   ownsLoop*: bool
   handler*: OnRequestCallback
+  asyncHandler*: OnAsyncRequestCallback ## Per-server async handler (see `OnAsyncRequestCallback`). When set,
+                                        ## every request is dispatched through it; `handler` is ignored.
   sslCtx*: tls.SslContext
   connRoots*: Table[int, ConnHttp]
   pendingConns*: seq[ConnHttp] ## Sessions before their first completed
@@ -116,6 +118,13 @@
   compressMinLen*: int       ## Bodies below this size are never compressed (default 1024).
   compressLevel*: int ## Gzip level 0..9 (default 6); only affects the header hint byte,
                       ## the fixed-Huffman encoder ignores it.
+  proxyProtocol*: bool ## Accept haproxy PROXY v1/v2 ingress (default off). When on, each new
+                       ## connection must start with a PROXY header; its source address
+                       ## replaces the socket peer as the client IP (logs, req.getClientIp).
+                       ## Malformed prefaces get 400 + close (fail closed, never fed to the
+                       ## HTTP parser). Plaintext listeners only for now: with TLS the
+                       ## handshake would consume the plaintext header, so enabling both
+                       ## fails the handshake.
   wsIdleTimeoutMs*: int ## Post-upgrade WebSocket idle timeout (ms, 0 = disabled). Applied when a
                         ## route upgrades a connection via `websocketUpgrade`; closes upgraded
                         ## connections that send no frames within the window.
@@ -132,6 +141,8 @@
   maxConnections*, maxPipelineDepth*: int
   readTimeoutMs*, wsIdleTimeoutMs*, timeoutSweepMs*, keepAliveMs*: int ## Millisecond timeouts. `keepAliveMs = 0` disables idle close.">HttpServerOptions</a></li>
 <li><a class="reference" href="#OnAccessLog" title="OnAccessLog = proc (entry: AccessLogEntry) {.closure, gcsafe.}">OnAccessLog</a></li>
+<li><a class="reference" href="#OnAsyncRequestCallback" title="OnAsyncRequestCallback = proc (req: HttpRequest; res: HttpResponse): Future[void] {.
+    closure.}">OnAsyncRequestCallback</a></li>
 <li><a class="reference" href="#OnRequestCallback" title="OnRequestCallback = proc (req: HttpRequest; res: HttpResponse) {.gcsafe.}">OnRequestCallback</a></li>
 <li><a class="reference" href="#SseStream" title="SseStream = ref object">SseStream</a></li>
 
@@ -238,6 +249,11 @@
   <li><a class="reference" href="#markSent%2CHttpResponse" title="markSent(res: HttpResponse)">markSent(res: HttpResponse)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">newAsyncHttpServer
+  <li><a class="reference" href="#newAsyncHttpServer%2CLoop%2Cbool" title="newAsyncHttpServer(loop: Loop; populate: bool = true): HttpServer">newAsyncHttpServer(loop: Loop; populate: bool = true): HttpServer</a></li>
+<li><a class="reference" href="#newAsyncHttpServer%2Cbool" title="newAsyncHttpServer(populate: bool = true): HttpServer">newAsyncHttpServer(populate: bool = true): HttpServer</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">newHttpServer
   <li><a class="reference" href="#newHttpServer%2CLoop%2Cbool" title="newHttpServer(loop: Loop; populate: bool = true): HttpServer">newHttpServer(loop: Loop; populate: bool = true): HttpServer</a></li>
 <li><a class="reference" href="#newHttpServer%2Cbool" title="newHttpServer(populate: bool = true): HttpServer">newHttpServer(populate: bool = true): HttpServer</a></li>
@@ -263,6 +279,10 @@
 </ul>
 <ul class="simple nested-toc-section">run
   <li><a class="reference" href="#run%2CHttpServer" title="run(server: HttpServer)">run(server: HttpServer)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">runAsync
+  <li><a class="reference" href="#runAsync%2CHttpServer" title="runAsync(server: HttpServer): Future[void]">runAsync(server: HttpServer): Future[void]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">send
@@ -319,6 +339,18 @@
       ports: varargs[Port])</a></li>
 <li><a class="reference" href="#start%2CHttpServer%2COnRequestCallback%2CPort" title="start(server: HttpServer; handler: OnRequestCallback; port: Port)">start(server: HttpServer; handler: OnRequestCallback; port: Port)</a></li>
 <li><a class="reference" href="#start%2CHttpServer%2COnRequestCallback%2Cvarargs%5BPort%5D" title="start(server: HttpServer; handler: OnRequestCallback; ports: varargs[Port])">start(server: HttpServer; handler: OnRequestCallback; ports: varargs[Port])</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">startAsync
+  <li><a class="reference" href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2Cvarargs%5BPort%5D" title="startAsync(server: HttpServer; handler: OnAsyncRequestCallback;
+           ports: varargs[Port]): Future[void]">startAsync(server: HttpServer; handler: OnAsyncRequestCallback;
+           ports: varargs[Port]): Future[void]</a></li>
+<li><a class="reference" href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2Cstring%2Cvarargs%5BPort%5D" title="startAsync(server: HttpServer; handler: OnAsyncRequestCallback; address: string;
+           ports: varargs[Port]): Future[void]">startAsync(server: HttpServer; handler: OnAsyncRequestCallback; address: string;
+           ports: varargs[Port]): Future[void]</a></li>
+<li><a class="reference" href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2CPort" title="startAsync(server: HttpServer; handler: OnAsyncRequestCallback; port: Port): Future[
+    void]">startAsync(server: HttpServer; handler: OnAsyncRequestCallback; port: Port): Future[
+    void]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">startChunked
@@ -450,6 +482,8 @@
   <span class="Identifier">tcpServers</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="../net/tcp.html#TcpServer"><span class="Identifier">TcpServer</span></a><span class="Other">]</span>
   <span class="Identifier">ownsLoop</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
   <span class="Identifier">handler</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnRequestCallback"><span class="Identifier">OnRequestCallback</span></a>
+  <span class="Identifier">asyncHandler</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a> <span class="Comment">## Per-server async handler (see `OnAsyncRequestCallback`). When set,</span>
+                                        <span class="Comment">## every request is dispatched through it; `handler` is ignored.</span>
   <span class="Identifier">sslCtx</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">tls</span><span class="Other">.</span><span class="Identifier">SslContext</span>
   <span class="Identifier">connRoots</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">Table</span><span class="Other">[</span><span class="Identifier">int</span><span class="Other">,</span> <a href="#ConnHttp"><span class="Identifier">ConnHttp</span></a><span class="Other">]</span>
   <span class="Identifier">pendingConns</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="#ConnHttp"><span class="Identifier">ConnHttp</span></a><span class="Other">]</span> <span class="Comment">## Sessions before their first completed</span>
@@ -481,6 +515,13 @@
   <span class="Identifier">compressMinLen</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>       <span class="Comment">## Bodies below this size are never compressed (default 1024).</span>
   <span class="Identifier">compressLevel</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Comment">## Gzip level 0..9 (default 6); only affects the header hint byte,</span>
                       <span class="Comment">## the fixed-Huffman encoder ignores it.</span>
+  <span class="Identifier">proxyProtocol</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Comment">## Accept haproxy PROXY v1/v2 ingress (default off). When on, each new</span>
+                       <span class="Comment">## connection must start with a PROXY header; its source address</span>
+                       <span class="Comment">## replaces the socket peer as the client IP (logs, req.getClientIp).</span>
+                       <span class="Comment">## Malformed prefaces get 400 + close (fail closed, never fed to the</span>
+                       <span class="Comment">## HTTP parser). Plaintext listeners only for now: with TLS the</span>
+                       <span class="Comment">## handshake would consume the plaintext header, so enabling both</span>
+                       <span class="Comment">## fails the handshake.</span>
   <span class="Identifier">wsIdleTimeoutMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Comment">## Post-upgrade WebSocket idle timeout (ms, 0 = disabled). Applied when a</span>
                         <span class="Comment">## route upgrades a connection via `websocketUpgrade`; closes upgraded</span>
                         <span class="Comment">## connections that send no frames within the window.</span>
@@ -514,6 +555,17 @@
   <dd>
     
     Optional per-request hook: <tt class="docutils literal"><span class="pre"><span class="Identifier">server</span><span class="Operator">.</span><span class="Identifier">onAccessLog</span> <span class="Operator">=</span> <span class="Keyword">proc</span><span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">)</span> <span class="Operator">=</span> <span class="Operator">...</span></span></tt>. Runs on the loop thread. Nil (default) disables logging entirely — no entry is built on the hot path when unset.
+    
+  </dd>
+</div>
+<div id="OnAsyncRequestCallback">
+  <dt><pre><a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a> <span class="Other">=</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">;</span> <span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.
+    <span class="Identifier">closure</span>.}</pre></dt>
+  <dd>
+    
+    <p>Async user-provided callback, awaited via <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt>. Set as <tt class="docutils literal"><span class="pre"><span class="Identifier">server</span><span class="Operator">.</span><span class="Identifier">asyncHandler</span></span></tt> and drive with <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt>: the handler may <tt class="docutils literal"><span class="pre"><span class="Identifier">await</span></span></tt> (e.g. <tt class="docutils literal"><span class="pre"><span class="Identifier">AsyncHttpClient</span></span></tt>, <tt class="docutils literal"><span class="pre"><span class="Identifier">sleepAsync</span></span></tt>, DB) without blocking the loop. Per-server (not per-route): when set, it handles every request. <tt class="docutils literal"><span class="pre"><span class="Identifier">req</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">res</span></span></tt> are held across the await (not pooled until the Future settles), pipelining on that connection waits, and the timeout sweep keeps read-timeout semantics. <tt class="docutils literal"><span class="pre"><span class="Identifier">SseStream</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startChunked</span></span></tt> may be used from the async handler like in sync handlers.</p>
+<p>Deliberately NOT <tt class="docutils literal"><span class="pre"><span class="Identifier">gcsafe</span></span></tt> (unlike <tt class="docutils literal"><span class="pre"><span class="Identifier">OnRequestCallback</span></span></tt>): async bodies rarely satisfy the compiler's GC-safety proof, and the handler always runs on the loop thread (called synchronously from dispatch, completed via the cooperative pump), so no cross-thread sharing occurs.</p>
+
     
   </dd>
 </div>
@@ -855,6 +907,28 @@
 </div>
 
 </div>
+<div id="newAsyncHttpServer-procs-all">
+  <div id="newAsyncHttpServer,Loop,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncHttpServer%2CLoop%2Cbool"><span class="Identifier">newAsyncHttpServer</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Create an HTTP server on the given event loop, intended for async handlers (<tt class="docutils literal"><span class="pre"><span class="Identifier">asyncHandler</span></span></tt> + <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt>). Same type as <tt class="docutils literal"><span class="pre"><span class="Identifier">newHttpServer</span></span></tt> — async is a serving mode, not a distinct type — so any <tt class="docutils literal"><span class="pre"><span class="Identifier">HttpServer</span></span></tt> works either way; this alias just signals intent and mirrors the <tt class="docutils literal"><span class="pre"><span class="Identifier">newHttpClient</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">newAsyncHttpClient</span></span></tt> naming.
+    
+  </dd>
+</div>
+<div id="newAsyncHttpServer,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncHttpServer%2Cbool"><span class="Identifier">newAsyncHttpServer</span></a><span class="Other">(</span><span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Owned-loop variant of <tt class="docutils literal"><span class="pre"><span class="Identifier">newAsyncHttpServer</span></span></tt>: <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> drive it and <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> frees the loop on exit, mirroring <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>.
+    
+  </dd>
+</div>
+
+</div>
 <div id="newHttpServer-procs-all">
   <div id="newHttpServer,Loop,bool">
   <dt><pre><span class="Keyword">proc</span> <a href="#newHttpServer%2CLoop%2Cbool"><span class="Identifier">newHttpServer</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
@@ -933,6 +1007,19 @@
   <dd>
     
     Block serving until <tt class="docutils literal"><span class="pre"><span class="Identifier">stop</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt>. When the server owns its loop, the server is closed and the loop freed on exit.
+    
+  </dd>
+</div>
+
+</div>
+<div id="runAsync-procs-all">
+  <div id="runAsync,HttpServer">
+  <dt><pre><span class="Keyword">proc</span> <a href="#runAsync%2CHttpServer"><span class="Identifier">runAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">stackTrace</span><span class="Other">:</span> <span class="DecNumber">false</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Serve cooperatively with the <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt> dispatcher until <tt class="docutils literal"><span class="pre"><span class="Identifier">stop</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt>: pump <tt class="docutils literal"><span class="pre"><span class="Identifier">poll</span><span class="Punctuation">(</span><span class="DecNumber">0</span><span class="Punctuation">)</span></span></tt> + <tt class="docutils literal"><span class="pre"><span class="Identifier">sleepAsync</span><span class="Punctuation">(</span><span class="DecNumber">1</span><span class="Punctuation">)</span></span></tt> (same pattern as <tt class="docutils literal"><span class="pre"><span class="Identifier">AsyncHttpClient</span></span></tt> and <tt class="docutils literal"><span class="pre"><span class="Identifier">resolve</span><span class="Operator">*</span><span class="Identifier">Async</span></span></tt>). Handlers set via <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncHandler</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> may <tt class="docutils literal"><span class="pre"><span class="Identifier">await</span></span></tt> directly. When the server owns its loop it is closed on exit, mirroring <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>.
     
   </dd>
 </div>
@@ -1100,6 +1187,41 @@
   <dd>
     
     Start the server on multiple ports on 0.0.0.0 with the same handler. <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span></span></tt> is additive, so this is equivalent to calling <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span></span></tt> for each port before <tt class="docutils literal"><span class="pre"><span class="Identifier">loop</span><span class="Operator">.</span><span class="Identifier">run</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>. At least one port is required.
+    
+  </dd>
+</div>
+
+</div>
+<div id="startAsync-procs-all">
+  <div id="startAsync,HttpServer,OnAsyncRequestCallback,varargs[Port]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2Cvarargs%5BPort%5D"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
+                <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    <tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> on multiple ports (0.0.0.0). At least one port is required.
+    
+  </dd>
+</div>
+<div id="startAsync,HttpServer,OnAsyncRequestCallback,string,varargs[Port]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2Cstring%2Cvarargs%5BPort%5D"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
+                <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    <tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> on multiple ports bound to <tt class="docutils literal"><span class="pre"><span class="Identifier">address</span></span></tt>.
+    
+  </dd>
+</div>
+<div id="startAsync,HttpServer,OnAsyncRequestCallback,Port">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2CPort"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">Port</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span>
+    <span class="Identifier">void</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span>
+            <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Set the per-server async handler, listen on 0.0.0.0, and serve via <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>. <tt class="docutils literal"><span class="pre"><span class="Identifier">await</span></span></tt> or <tt class="docutils literal"><span class="pre"><span class="Keyword">discard</span></span></tt> the returned Future.
     
   </dd>
 </div>
@@ -1275,7 +1397,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-18 14:29:51 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-03 11:23:46 UTC</small>
       </div>
     </div>
   </div>

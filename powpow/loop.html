@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../nimdoc.out.css?v=2.4.0">
+<link rel="stylesheet" type="text/css" href="../nimdoc.out.css?v=2.4.2">
 
 <!-- JS -->
-<script type="text/javascript" src="../dochack.js?v=2.4.0"></script>
+<script type="text/javascript" src="../dochack.js?v=2.4.2"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -131,6 +131,10 @@
   <li><a class="reference" href="#addTurnEndHook%2CLoop%2Cstring%2CCallback" title="addTurnEndHook(loop: Loop; tag: string; cb: Callback)">addTurnEndHook(loop: Loop; tag: string; cb: Callback)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">beginRun
+  <li><a class="reference" href="#beginRun%2CLoop" title="beginRun(loop: Loop)">beginRun(loop: Loop)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">cancelObserver
   <li><a class="reference" href="#cancelObserver%2CObserver" title="cancelObserver(obs: Observer)">cancelObserver(obs: Observer)</a></li>
 
@@ -145,6 +149,10 @@
 </ul>
 <ul class="simple nested-toc-section">deferCall
   <li><a class="reference" href="#deferCall%2CLoop%2CCallback" title="deferCall(loop: Loop; cb: Callback)">deferCall(loop: Loop; cb: Callback)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">endRun
+  <li><a class="reference" href="#endRun%2CLoop" title="endRun(loop: Loop)">endRun(loop: Loop)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">isRunning
@@ -207,6 +215,10 @@
 </ul>
 <ul class="simple nested-toc-section">stop
   <li><a class="reference" href="#stop%2CLoop" title="stop(loop: Loop)">stop(loop: Loop)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">stopped
+  <li><a class="reference" href="#stopped%2CLoop" title="stopped(loop: Loop): bool">stopped(loop: Loop): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">timerCount
@@ -395,6 +407,17 @@
 </div>
 
 </div>
+<div id="beginRun-procs-all">
+  <div id="beginRun,Loop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#beginRun%2CLoop"><span class="Identifier">beginRun</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Mark the loop as running for an external driver (e.g. <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>). Mirrors the setup half of <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>; pair with <tt class="docutils literal"><span class="pre"><span class="Identifier">endRun</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>.
+    
+  </dd>
+</div>
+
+</div>
 <div id="cancelObserver-procs-all">
   <div id="cancelObserver,Observer">
   <dt><pre><span class="Keyword">proc</span> <a href="#cancelObserver%2CObserver"><span class="Identifier">cancelObserver</span></a><span class="Other">(</span><span class="Identifier">obs</span><span class="Other">:</span> <a href="#Observer"><span class="Identifier">Observer</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -435,6 +458,17 @@
   <dd>
     
     
+    
+  </dd>
+</div>
+
+</div>
+<div id="endRun-procs-all">
+  <div id="endRun,Loop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#endRun%2CLoop"><span class="Identifier">endRun</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Clear the running flag after an external driver exits.
     
   </dd>
 </div>
@@ -615,6 +649,17 @@
 </div>
 
 </div>
+<div id="stopped-procs-all">
+  <div id="stopped,Loop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#stopped%2CLoop"><span class="Identifier">stopped</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    True once <tt class="docutils literal"><span class="pre"><span class="Identifier">stop</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> was called or the loop was closed. Used by cooperative <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt> drivers (<tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>), which pump with <tt class="docutils literal"><span class="pre"><span class="Identifier">poll</span><span class="Punctuation">(</span><span class="DecNumber">0</span><span class="Punctuation">)</span></span></tt> + <tt class="docutils literal"><span class="pre"><span class="Identifier">sleepAsync</span></span></tt> and must exit promptly on stop.
+    
+  </dd>
+</div>
+
+</div>
 <div id="timerCount-procs-all">
   <div id="timerCount,Loop">
   <dt><pre><span class="Keyword">proc</span> <a href="#timerCount%2CLoop"><span class="Identifier">timerCount</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -667,7 +712,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-18 14:29:50 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-03 11:23:45 UTC</small>
       </div>
     </div>
   </div>

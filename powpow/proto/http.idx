@@ -1,93 +1,100 @@
 nimTitle	http	powpow/proto/http.html	module powpow/proto/http		0
-nim	MaxHeaderSize	powpow/proto/http.html#MaxHeaderSize	const MaxHeaderSize		29
-nim	MaxRequestLine	powpow/proto/http.html#MaxRequestLine	const MaxRequestLine		30
-nim	MaxHeaders	powpow/proto/http.html#MaxHeaders	const MaxHeaders		31
-nim	DefaultBodyBuf	powpow/proto/http.html#DefaultBodyBuf	const DefaultBodyBuf		32
-nim	MaxStreamBodySize	powpow/proto/http.html#MaxStreamBodySize	const MaxStreamBodySize		36
-nim	MinStreamBodySize	powpow/proto/http.html#MinStreamBodySize	const MinStreamBodySize		39
-nim	HttpBodyCallback	powpow/proto/http.html#HttpBodyCallback	type HttpBodyCallback		47
-nim	PhaseRequestLine	powpow/proto/http.html#PhaseRequestLine	ParsePhase.PhaseRequestLine		55
-nim	PhaseHeaders	powpow/proto/http.html#PhaseHeaders	ParsePhase.PhaseHeaders		55
-nim	PhaseBody	powpow/proto/http.html#PhaseBody	ParsePhase.PhaseBody		55
-nim	PhaseComplete	powpow/proto/http.html#PhaseComplete	ParsePhase.PhaseComplete		55
-nim	PhaseError	powpow/proto/http.html#PhaseError	ParsePhase.PhaseError		55
-nim	ParsePhase	powpow/proto/http.html#ParsePhase	enum ParsePhase		55
-nim	HttpParser	powpow/proto/http.html#HttpParser	type HttpParser		63
-nim	HttpRequest	powpow/proto/http.html#HttpRequest	type HttpRequest		157
-nim	BodyStream	powpow/proto/http.html#BodyStream	object BodyStream		172
-nim	newHttpParser	powpow/proto/http.html#newHttpParser,int	proc newHttpParser(initialBufSize = 4096): HttpParser		265
-nim	reset	powpow/proto/http.html#reset,HttpParser	proc reset(p: HttpParser)		304
-nim	resetForNext	powpow/proto/http.html#resetForNext,HttpParser	proc resetForNext(p: HttpParser)		356
-nim	phase	powpow/proto/http.html#phase,HttpParser	proc phase(p: HttpParser): ParsePhase		428
-nim	feed	powpow/proto/http.html#feed,HttpParser,openArray[byte]	proc feed(p: HttpParser; data: openArray[byte]): ParsePhase		1275
-nim	feed	powpow/proto/http.html#feed,HttpParser,string	proc feed(p: HttpParser; data: string): ParsePhase		1396
-nim	tryAdvance	powpow/proto/http.html#tryAdvance,HttpParser	proc tryAdvance(p: HttpParser)		1400
-nim	isComplete	powpow/proto/http.html#isComplete,HttpParser	proc isComplete(p: HttpParser): bool		1434
-nim	isError	powpow/proto/http.html#isError,HttpParser	proc isError(p: HttpParser): bool		1437
-nim	setError	powpow/proto/http.html#setError,HttpParser,HttpCode	proc setError(p: HttpParser; code: HttpCode)		1440
-nim	error	powpow/proto/http.html#error,HttpParser	proc error(p: HttpParser): HttpCode		1445
-nim	peekMethod	powpow/proto/http.html#peekMethod,HttpParser	proc peekMethod(p: HttpParser): HttpMethod		1450
-nim	peekPath	powpow/proto/http.html#peekPath,HttpParser	proc peekPath(p: HttpParser): lent string		1453
-nim	peekContentType	powpow/proto/http.html#peekContentType,HttpParser	proc peekContentType(p: HttpParser): lent string		1461
-nim	getHeaderValues	powpow/proto/http.html#getHeaderValues,HttpParser,string	proc getHeaderValues(p: HttpParser; name: string): seq[string]		1468
-nim	getHeaderValue	powpow/proto/http.html#getHeaderValue,HttpParser,string	proc getHeaderValue(p: HttpParser; name: string): lent string		1526
-nim	getRequest	powpow/proto/http.html#getRequest,HttpParser	proc getRequest(p: HttpParser): HttpRequest		1592
-nim	getMethod	powpow/proto/http.html#getMethod,HttpRequest	proc getMethod(req: HttpRequest): HttpMethod		1601
-nim	getPath	powpow/proto/http.html#getPath,HttpRequest	proc getPath(req: HttpRequest): lent string		1604
-nim	getQuery	powpow/proto/http.html#getQuery,HttpRequest	proc getQuery(req: HttpRequest): lent string		1613
-nim	getUrl	powpow/proto/http.html#getUrl,HttpRequest	proc getUrl(req: HttpRequest): lent string		1622
-nim	getHeaders	powpow/proto/http.html#getHeaders,HttpRequest	proc getHeaders(req: HttpRequest): HttpHeaders		1691
-nim	getHeaderValue	powpow/proto/http.html#getHeaderValue,HttpRequest,string	proc getHeaderValue(req: HttpRequest; name: string): lent string		1699
-nim	hasTrailers	powpow/proto/http.html#hasTrailers,HttpParser	proc hasTrailers(p: HttpParser): bool		1704
-nim	getTrailers	powpow/proto/http.html#getTrailers,HttpParser	proc getTrailers(p: HttpParser): lent seq[(string, string)]		1708
-nim	getTrailer	powpow/proto/http.html#getTrailer,HttpParser,string	proc getTrailer(p: HttpParser; name: string): string		1714
-nim	getTrailers	powpow/proto/http.html#getTrailers,HttpRequest	proc getTrailers(req: HttpRequest): lent seq[(string, string)]		1721
-nim	hasTrailers	powpow/proto/http.html#hasTrailers,HttpRequest	proc hasTrailers(req: HttpRequest): bool		1724
-nim	getTrailer	powpow/proto/http.html#getTrailer,HttpRequest,string	proc getTrailer(req: HttpRequest; name: string): string		1727
-nim	getHeaders	powpow/proto/http.html#getHeaders,HttpParser	proc getHeaders(p: HttpParser): HttpHeaders		1730
-nim	getStatusCode	powpow/proto/http.html#getStatusCode,HttpParser	proc getStatusCode(p: HttpParser): HttpCode		1739
-nim	getHttpMinor	powpow/proto/http.html#getHttpMinor,HttpParser	proc getHttpMinor(p: HttpParser): int		1742
-nim	isChunked	powpow/proto/http.html#isChunked,HttpParser	proc isChunked(p: HttpParser): bool		1745
-nim	headersDone	powpow/proto/http.html#headersDone,HttpParser	proc headersDone(p: HttpParser): bool		1748
-nim	getStatusText	powpow/proto/http.html#getStatusText,HttpParser	proc getStatusText(p: HttpParser): lent string		1751
-nim	getContentLength	powpow/proto/http.html#getContentLength,HttpParser	proc getContentLength(p: HttpParser): int		1758
-nim	getConnectionClose	powpow/proto/http.html#getConnectionClose,HttpParser	proc getConnectionClose(p: HttpParser): bool		1761
-nim	getBody	powpow/proto/http.html#getBody,HttpParser	proc getBody(p: HttpParser): seq[byte]		1764
-nim	finalizeCloseDelimited	powpow/proto/http.html#finalizeCloseDelimited,HttpParser	proc finalizeCloseDelimited(p: HttpParser)		1778
-nim	getContentLength	powpow/proto/http.html#getContentLength,HttpRequest	proc getContentLength(req: HttpRequest): int		1791
-nim	getConnectionClose	powpow/proto/http.html#getConnectionClose,HttpRequest	proc getConnectionClose(req: HttpRequest): bool		1794
-nim	getClientIp	powpow/proto/http.html#getClientIp,HttpRequest	proc getClientIp(req: HttpRequest): string		1797
-nim	getBody	powpow/proto/http.html#getBody,HttpRequest	proc getBody(req: HttpRequest): seq[byte]		1800
-nim	getBodyString	powpow/proto/http.html#getBodyString,HttpRequest	proc getBodyString(req: HttpRequest): string		1819
-nim	getBodyStream	powpow/proto/http.html#getBodyStream,HttpRequest	proc getBodyStream(req: HttpRequest): BodyStream		1833
-nim	readChunk	powpow/proto/http.html#readChunk,BodyStream,Natural	proc readChunk(stream: var BodyStream; maxLen: Natural): seq[byte]		1838
-nim	readChunkString	powpow/proto/http.html#readChunkString,BodyStream,Natural	proc readChunkString(stream: var BodyStream; maxLen: Natural): string		1852
-nim	peekChunk	powpow/proto/http.html#peekChunk,BodyStream,Natural	proc peekChunk(stream: var BodyStream; maxLen: Natural): tuple[\n    data: ptr UncheckedArray[byte], len: int]		1865
-nim	drainChunk	powpow/proto/http.html#drainChunk,BodyStream,Natural	proc drainChunk(stream: var BodyStream; len: Natural)		1875
-nim	readChunkInto	powpow/proto/http.html#readChunkInto,BodyStream,seq[byte],Natural	proc readChunkInto(stream: var BodyStream; buf: var seq[byte]; maxLen: Natural): int		1881
-nim	peekAll	powpow/proto/http.html#peekAll,BodyStream	proc peekAll(stream: BodyStream): tuple[data: ptr UncheckedArray[byte], len: int]		1897
-nim	getBodyView	powpow/proto/http.html#getBodyView,HttpParser	proc getBodyView(p: HttpParser): tuple[data: ptr UncheckedArray[byte], len: int]		1908
-nim	bodyView	powpow/proto/http.html#bodyView,HttpRequest	proc bodyView(req: HttpRequest): tuple[data: ptr UncheckedArray[byte], len: int]		1922
-nim	getMultipart	powpow/proto/http.html#getMultipart,HttpRequest,string	proc getMultipart(req: HttpRequest; tmpDir = ""): MultipartStreamerRef		1929
-nim	streamToFile	powpow/proto/http.html#streamToFile,HttpRequest,string	proc streamToFile(req: HttpRequest; tmpDir = ""): string		1978
-nim	headerBytes	powpow/proto/http.html#headerBytes,HttpRequest	proc headerBytes(req: HttpRequest): int		2023
-nim	getRemainingData	powpow/proto/http.html#getRemainingData,HttpParser	proc getRemainingData(p: HttpParser): seq[byte]		2026
-nim	SseEvent	powpow/proto/http.html#SseEvent	object SseEvent		2043
-nim	SseParser	powpow/proto/http.html#SseParser	type SseParser		2050
-nim	newSseParser	powpow/proto/http.html#newSseParser	proc newSseParser(): SseParser		2057
-nim	formatSseEvent	powpow/proto/http.html#formatSseEvent,openArray[byte],openArray[char],openArray[char],int	proc formatSseEvent(data: openArray[byte]; event: openArray[char] = [];\n               id: openArray[char] = []; retry = 0): string		2061
-nim	formatSseEvent	powpow/proto/http.html#formatSseEvent,string,string,string,int	proc formatSseEvent(data: string; event = ""; id = ""; retry = 0): string		2104
-nim	formatSseComment	powpow/proto/http.html#formatSseComment,openArray[char]	proc formatSseComment(comment: openArray[char] = []): string		2115
-nim	feed	powpow/proto/http.html#feed,SseParser,openArray[byte]	proc feed(p: SseParser; data: openArray[byte]): seq[SseEvent]		2139
-nim	parseAcceptsGzip	powpow/proto/http.html#parseAcceptsGzip,openArray[char]	proc parseAcceptsGzip(v: openArray[char]): bool		2219
-nim	feed	powpow/proto/http.html#feed,SseParser,string	proc feed(p: SseParser; data: string): seq[SseEvent]		2283
-nimgrp	getcontentlength	powpow/proto/http.html#getContentLength-procs-all	proc		1758
-nimgrp	getheadervalue	powpow/proto/http.html#getHeaderValue-procs-all	proc		1526
-nimgrp	getheaders	powpow/proto/http.html#getHeaders-procs-all	proc		1691
-nimgrp	gettrailer	powpow/proto/http.html#getTrailer-procs-all	proc		1714
-nimgrp	feed	powpow/proto/http.html#feed-procs-all	proc		1275
-nimgrp	formatsseevent	powpow/proto/http.html#formatSseEvent-procs-all	proc		2061
-nimgrp	getconnectionclose	powpow/proto/http.html#getConnectionClose-procs-all	proc		1761
-nimgrp	gettrailers	powpow/proto/http.html#getTrailers-procs-all	proc		1708
-nimgrp	getbody	powpow/proto/http.html#getBody-procs-all	proc		1764
-nimgrp	hastrailers	powpow/proto/http.html#hasTrailers-procs-all	proc		1704
+nim	MaxHeaderSize	powpow/proto/http.html#MaxHeaderSize	const MaxHeaderSize		30
+nim	MaxRequestLine	powpow/proto/http.html#MaxRequestLine	const MaxRequestLine		31
+nim	MaxHeaders	powpow/proto/http.html#MaxHeaders	const MaxHeaders		32
+nim	DefaultBodyBuf	powpow/proto/http.html#DefaultBodyBuf	const DefaultBodyBuf		33
+nim	MaxStreamBodySize	powpow/proto/http.html#MaxStreamBodySize	const MaxStreamBodySize		37
+nim	MinStreamBodySize	powpow/proto/http.html#MinStreamBodySize	const MinStreamBodySize		40
+nim	HttpBodyCallback	powpow/proto/http.html#HttpBodyCallback	type HttpBodyCallback		48
+nim	PhaseRequestLine	powpow/proto/http.html#PhaseRequestLine	ParsePhase.PhaseRequestLine		56
+nim	PhaseHeaders	powpow/proto/http.html#PhaseHeaders	ParsePhase.PhaseHeaders		56
+nim	PhaseBody	powpow/proto/http.html#PhaseBody	ParsePhase.PhaseBody		56
+nim	PhaseComplete	powpow/proto/http.html#PhaseComplete	ParsePhase.PhaseComplete		56
+nim	PhaseError	powpow/proto/http.html#PhaseError	ParsePhase.PhaseError		56
+nim	ParsePhase	powpow/proto/http.html#ParsePhase	enum ParsePhase		56
+nim	HttpParser	powpow/proto/http.html#HttpParser	type HttpParser		64
+nim	HttpRequest	powpow/proto/http.html#HttpRequest	type HttpRequest		158
+nim	BodyStream	powpow/proto/http.html#BodyStream	object BodyStream		173
+nim	newHttpParser	powpow/proto/http.html#newHttpParser,int	proc newHttpParser(initialBufSize = 4096): HttpParser		266
+nim	reset	powpow/proto/http.html#reset,HttpParser	proc reset(p: HttpParser)		305
+nim	resetForNext	powpow/proto/http.html#resetForNext,HttpParser	proc resetForNext(p: HttpParser)		357
+nim	phase	powpow/proto/http.html#phase,HttpParser	proc phase(p: HttpParser): ParsePhase		429
+nim	feed	powpow/proto/http.html#feed,HttpParser,openArray[byte]	proc feed(p: HttpParser; data: openArray[byte]): ParsePhase		1276
+nim	feed	powpow/proto/http.html#feed,HttpParser,string	proc feed(p: HttpParser; data: string): ParsePhase		1397
+nim	tryAdvance	powpow/proto/http.html#tryAdvance,HttpParser	proc tryAdvance(p: HttpParser)		1401
+nim	isComplete	powpow/proto/http.html#isComplete,HttpParser	proc isComplete(p: HttpParser): bool		1435
+nim	isError	powpow/proto/http.html#isError,HttpParser	proc isError(p: HttpParser): bool		1438
+nim	setError	powpow/proto/http.html#setError,HttpParser,HttpCode	proc setError(p: HttpParser; code: HttpCode)		1441
+nim	error	powpow/proto/http.html#error,HttpParser	proc error(p: HttpParser): HttpCode		1446
+nim	peekMethod	powpow/proto/http.html#peekMethod,HttpParser	proc peekMethod(p: HttpParser): HttpMethod		1451
+nim	peekPath	powpow/proto/http.html#peekPath,HttpParser	proc peekPath(p: HttpParser): lent string		1454
+nim	peekContentType	powpow/proto/http.html#peekContentType,HttpParser	proc peekContentType(p: HttpParser): lent string		1462
+nim	getHeaderValues	powpow/proto/http.html#getHeaderValues,HttpParser,string	proc getHeaderValues(p: HttpParser; name: string): seq[string]		1469
+nim	getHeaderValue	powpow/proto/http.html#getHeaderValue,HttpParser,string	proc getHeaderValue(p: HttpParser; name: string): lent string		1527
+nim	getRequest	powpow/proto/http.html#getRequest,HttpParser	proc getRequest(p: HttpParser): HttpRequest		1593
+nim	getMethod	powpow/proto/http.html#getMethod,HttpRequest	proc getMethod(req: HttpRequest): HttpMethod		1602
+nim	getPath	powpow/proto/http.html#getPath,HttpRequest	proc getPath(req: HttpRequest): lent string		1605
+nim	getQuery	powpow/proto/http.html#getQuery,HttpRequest	proc getQuery(req: HttpRequest): lent string		1614
+nim	getUrl	powpow/proto/http.html#getUrl,HttpRequest	proc getUrl(req: HttpRequest): lent string		1623
+nim	getHeaders	powpow/proto/http.html#getHeaders,HttpRequest	proc getHeaders(req: HttpRequest): HttpHeaders		1692
+nim	getHeaderValue	powpow/proto/http.html#getHeaderValue,HttpRequest,string	proc getHeaderValue(req: HttpRequest; name: string): lent string		1700
+nim	hasTrailers	powpow/proto/http.html#hasTrailers,HttpParser	proc hasTrailers(p: HttpParser): bool		1705
+nim	getTrailers	powpow/proto/http.html#getTrailers,HttpParser	proc getTrailers(p: HttpParser): lent seq[(string, string)]		1709
+nim	getTrailer	powpow/proto/http.html#getTrailer,HttpParser,string	proc getTrailer(p: HttpParser; name: string): string		1715
+nim	getTrailers	powpow/proto/http.html#getTrailers,HttpRequest	proc getTrailers(req: HttpRequest): lent seq[(string, string)]		1722
+nim	hasTrailers	powpow/proto/http.html#hasTrailers,HttpRequest	proc hasTrailers(req: HttpRequest): bool		1725
+nim	getTrailer	powpow/proto/http.html#getTrailer,HttpRequest,string	proc getTrailer(req: HttpRequest; name: string): string		1728
+nim	getHeaders	powpow/proto/http.html#getHeaders,HttpParser	proc getHeaders(p: HttpParser): HttpHeaders		1731
+nim	getStatusCode	powpow/proto/http.html#getStatusCode,HttpParser	proc getStatusCode(p: HttpParser): HttpCode		1740
+nim	getHttpMinor	powpow/proto/http.html#getHttpMinor,HttpParser	proc getHttpMinor(p: HttpParser): int		1743
+nim	isChunked	powpow/proto/http.html#isChunked,HttpParser	proc isChunked(p: HttpParser): bool		1746
+nim	headersDone	powpow/proto/http.html#headersDone,HttpParser	proc headersDone(p: HttpParser): bool		1749
+nim	getStatusText	powpow/proto/http.html#getStatusText,HttpParser	proc getStatusText(p: HttpParser): lent string		1752
+nim	getContentLength	powpow/proto/http.html#getContentLength,HttpParser	proc getContentLength(p: HttpParser): int		1759
+nim	getConnectionClose	powpow/proto/http.html#getConnectionClose,HttpParser	proc getConnectionClose(p: HttpParser): bool		1762
+nim	getBody	powpow/proto/http.html#getBody,HttpParser	proc getBody(p: HttpParser): seq[byte]		1765
+nim	finalizeCloseDelimited	powpow/proto/http.html#finalizeCloseDelimited,HttpParser	proc finalizeCloseDelimited(p: HttpParser)		1779
+nim	getContentLength	powpow/proto/http.html#getContentLength,HttpRequest	proc getContentLength(req: HttpRequest): int		1792
+nim	getConnectionClose	powpow/proto/http.html#getConnectionClose,HttpRequest	proc getConnectionClose(req: HttpRequest): bool		1795
+nim	getClientIp	powpow/proto/http.html#getClientIp,HttpRequest	proc getClientIp(req: HttpRequest): string		1798
+nim	getBody	powpow/proto/http.html#getBody,HttpRequest	proc getBody(req: HttpRequest): seq[byte]		1801
+nim	getBodyString	powpow/proto/http.html#getBodyString,HttpRequest	proc getBodyString(req: HttpRequest): string		1820
+nim	getBodyStream	powpow/proto/http.html#getBodyStream,HttpRequest	proc getBodyStream(req: HttpRequest): BodyStream		1834
+nim	readChunk	powpow/proto/http.html#readChunk,BodyStream,Natural	proc readChunk(stream: var BodyStream; maxLen: Natural): seq[byte]		1839
+nim	readChunkString	powpow/proto/http.html#readChunkString,BodyStream,Natural	proc readChunkString(stream: var BodyStream; maxLen: Natural): string		1853
+nim	peekChunk	powpow/proto/http.html#peekChunk,BodyStream,Natural	proc peekChunk(stream: var BodyStream; maxLen: Natural): tuple[\n    data: ptr UncheckedArray[byte], len: int]		1866
+nim	drainChunk	powpow/proto/http.html#drainChunk,BodyStream,Natural	proc drainChunk(stream: var BodyStream; len: Natural)		1876
+nim	readChunkInto	powpow/proto/http.html#readChunkInto,BodyStream,seq[byte],Natural	proc readChunkInto(stream: var BodyStream; buf: var seq[byte]; maxLen: Natural): int		1882
+nim	peekAll	powpow/proto/http.html#peekAll,BodyStream	proc peekAll(stream: BodyStream): tuple[data: ptr UncheckedArray[byte], len: int]		1898
+nim	getBodyView	powpow/proto/http.html#getBodyView,HttpParser	proc getBodyView(p: HttpParser): tuple[data: ptr UncheckedArray[byte], len: int]		1909
+nim	bodyView	powpow/proto/http.html#bodyView,HttpRequest	proc bodyView(req: HttpRequest): tuple[data: ptr UncheckedArray[byte], len: int]		1923
+nim	getMultipart	powpow/proto/http.html#getMultipart,HttpRequest,string	proc getMultipart(req: HttpRequest; tmpDir = ""): MultipartStreamerRef		1930
+nim	streamToFile	powpow/proto/http.html#streamToFile,HttpRequest,string	proc streamToFile(req: HttpRequest; tmpDir = ""): string		1979
+nim	headerBytes	powpow/proto/http.html#headerBytes,HttpRequest	proc headerBytes(req: HttpRequest): int		2024
+nim	getRemainingData	powpow/proto/http.html#getRemainingData,HttpParser	proc getRemainingData(p: HttpParser): seq[byte]		2027
+nim	SseEvent	powpow/proto/http.html#SseEvent	object SseEvent		2044
+nim	SseParser	powpow/proto/http.html#SseParser	type SseParser		2051
+nim	newSseParser	powpow/proto/http.html#newSseParser	proc newSseParser(): SseParser		2058
+nim	formatSseEvent	powpow/proto/http.html#formatSseEvent,openArray[byte],openArray[char],openArray[char],int	proc formatSseEvent(data: openArray[byte]; event: openArray[char] = [];\n               id: openArray[char] = []; retry = 0): string		2062
+nim	formatSseEvent	powpow/proto/http.html#formatSseEvent,string,string,string,int	proc formatSseEvent(data: string; event = ""; id = ""; retry = 0): string		2105
+nim	formatSseComment	powpow/proto/http.html#formatSseComment,openArray[char]	proc formatSseComment(comment: openArray[char] = []): string		2116
+nim	feed	powpow/proto/http.html#feed,SseParser,openArray[byte]	proc feed(p: SseParser; data: openArray[byte]): seq[SseEvent]		2140
+nim	parseAcceptsGzip	powpow/proto/http.html#parseAcceptsGzip,openArray[char]	proc parseAcceptsGzip(v: openArray[char]): bool		2220
+nim	proxyNeedMore	powpow/proto/http.html#proxyNeedMore	ProxyParseResult.proxyNeedMore		2286
+nim	proxyOk	powpow/proto/http.html#proxyOk	ProxyParseResult.proxyOk		2286
+nim	proxyIgnored	powpow/proto/http.html#proxyIgnored	ProxyParseResult.proxyIgnored		2286
+nim	proxyBad	powpow/proto/http.html#proxyBad	ProxyParseResult.proxyBad		2286
+nim	ProxyParseResult	powpow/proto/http.html#ProxyParseResult	enum ProxyParseResult		2286
+nim	ProxyHoldCap	powpow/proto/http.html#ProxyHoldCap	const ProxyHoldCap		2296
+nim	parseProxyHeader	powpow/proto/http.html#parseProxyHeader,openArray[byte]	proc parseProxyHeader(data: openArray[byte]): tuple[status: ProxyParseResult,\n    consumed: int, srcIp: string]		2498
+nim	feed	powpow/proto/http.html#feed,SseParser,string	proc feed(p: SseParser; data: string): seq[SseEvent]		2517
+nimgrp	getcontentlength	powpow/proto/http.html#getContentLength-procs-all	proc		1759
+nimgrp	getheadervalue	powpow/proto/http.html#getHeaderValue-procs-all	proc		1527
+nimgrp	getheaders	powpow/proto/http.html#getHeaders-procs-all	proc		1692
+nimgrp	gettrailer	powpow/proto/http.html#getTrailer-procs-all	proc		1715
+nimgrp	feed	powpow/proto/http.html#feed-procs-all	proc		1276
+nimgrp	formatsseevent	powpow/proto/http.html#formatSseEvent-procs-all	proc		2062
+nimgrp	getconnectionclose	powpow/proto/http.html#getConnectionClose-procs-all	proc		1762
+nimgrp	gettrailers	powpow/proto/http.html#getTrailers-procs-all	proc		1709
+nimgrp	getbody	powpow/proto/http.html#getBody-procs-all	proc		1765
+nimgrp	hastrailers	powpow/proto/http.html#hasTrailers-procs-all	proc		1705
