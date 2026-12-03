@@ -25,7 +25,7 @@
 ## responses stream via `sendHeaders`/`sendChunk`/`finish`; per-stream
 ## inactivity timeouts are opt-in (`streamTimeoutMs`).
 
-import std/[tables, strutils, sequtils, base64, os, oids]
+import std/[tables, strutils, sequtils, base64, os, oids, asyncdispatch]
 import pkg/multipart
 
 import ../net/tcp
@@ -94,6 +94,17 @@ type
   OnH2RequestCallback* = proc(req: H2Request,
                               res: H2Response) {.closure, gcsafe.}
 
+  OnAsyncH2RequestCallback* = proc(req: H2Request,
+                                   res: H2Response): Future[void] {.closure.}
+    ## Async H2 handler, awaited via `asyncdispatch`. Set as
+    ## `H2Server.asyncHandler` and drive with `runAsync`/`startAsync`.
+    ## `H2Request` is a value type and `H2Response` a fresh ref per stream,
+    ## so nothing is pooled under the handler and sibling streams multiplex
+    ## unaffected while one awaits. Late completions are safe: every send
+    ## guards on the stream still being open. Deliberately NOT `gcsafe`
+    ## (same rationale as H1's async handler): the handler always runs on
+    ## the loop thread.
+
   H2PendingWrite = object
     sid: int32
     data: seq[byte]
@@ -135,6 +146,9 @@ type
     goawaySent*: bool
     pending*: seq[H2PendingWrite]
     onRequest*: OnH2RequestCallback
+    onRequestAsync*: OnAsyncH2RequestCallback
+      ## Per-connection snapshot of `H2Server.asyncHandler` at accept time
+      ## (mirrors `onRequest`). When set, `dispatchStream` routes through it.
     onSettingsApplied*: proc(h2: H2Conn) {.closure.}
     onConnDeath*: proc(h2: H2Conn) {.closure.}
       ## Fired by `flushStagedH2` when the socket dies under a turn-end
@@ -159,6 +173,9 @@ type
     ownsLoop*: bool
     tcp*: TcpServer
     handler*: OnH2RequestCallback
+    asyncHandler*: OnAsyncH2RequestCallback
+      ## Per-server async handler (see `OnAsyncH2RequestCallback`). When set,
+      ## every stream is dispatched through it; `handler` is ignored.
     sslCtx*: SslContext
     conns*: Table[int, H2Conn]
     maxConcurrent*: int
@@ -297,9 +314,16 @@ proc digitCount(v: int): int =
 const emptyH2Body*: seq[byte] = @[]
   ## Typed empty body for header-only responses (no allocation).
 
-proc discardStreamBody(stream: H2Stream)
+proc discardStreamBody(stream: H2Stream) {.gcsafe.}
   ## Forward declaration: drop a stream's spilled upload (defined below,
   ## next to handleData). Called by every stream teardown path.
+
+{.push gcsafe.}
+## Frame staging, teardown and response serializers run on the loop thread
+## only (sync dispatch, async completion via the cooperative pump), like
+## H1's send path — hence the shared `gcsafe` marking, which also lets
+## `{.async.}` handlers call the response API without tripping the
+## closure-conversion GC-safety proof.
 
 # ── Connection / stream teardown ────────────────────────────────────
 
@@ -378,6 +402,7 @@ proc topUpRecv(h2: H2Conn, sid: int32, stream: H2Stream) =
     stream.recvWindow = stream.windowBase
     h2.sendWindowUpdate(sid, inc)
 
+{.pop.}
 # ── SETTINGS ──────────────────────────────────────────────────────────
 
 proc applyPeerSettings(h2: H2Conn, settings: seq[H2Setting]) =
@@ -435,6 +460,7 @@ proc handleSettings(h2: H2Conn, f: H2Frame) =
     h2.onSettingsApplied(h2)
 
 # ── Response path ─────────────────────────────────────────────────────
+{.push gcsafe.}
 
 proc flushPending(h2: H2Conn) =
   ## Drain queued DATA while connection and stream windows allow.
@@ -751,6 +777,7 @@ proc sendFile*(res: H2Response, path: string) =
     discard
   if not res.sent and h2.streams.hasKey(res.streamId):
     res.finish()
+{.pop.}
 
 # ── H2Request accessors (H1-handler surface parity) ───────────────────────
 
@@ -854,6 +881,41 @@ proc splitRequestHeaders(hs: seq[HpackHeader]): tuple[ok: bool, req: H2Request] 
     return (false, req)
   (true, req)
 
+proc dispatchStreamAsync(h2: H2Conn, stream: H2Stream, req: H2Request,
+                           res: H2Response) =
+  ## Dispatch one stream through `onRequestAsync`, holding `req`/`res` across
+  ## the await. Needs no finalize/resume machinery (unlike H1): `H2Request`
+  ## is a value and `H2Response` a fresh ref, and stream ids are never reused
+  ## within a connection, so `streams.hasKey(sid)` unambiguously identifies
+  ## our stream — stale completions (peer RST, timeout sweep, GOAWAY) simply
+  ## find it gone and every send already guards the same way.
+  stream.lastActiveMs = monoMs()
+  var fut: Future[void]
+  try:
+    fut = h2.onRequestAsync(req, res)
+  except CatchableError:
+    if not res.sent and h2.streams.hasKey(stream.id):
+      res.sendError(500, "Internal Server Error")
+    elif h2.streams.hasKey(stream.id):
+      h2.streamError(stream.id, H2InternalError)
+    return
+  if fut == nil:
+    # Completed synchronously without returning a Future.
+    if not res.sent and not res.headersSent and h2.streams.hasKey(stream.id):
+      res.sendError(500, "No response sent")
+    return
+  let sid = stream.id
+  fut.addCallback(proc(f: Future[void]) {.closure, gcsafe.} =
+    {.cast(gcsafe).}:
+      if f.failed:
+        if not res.sent and h2.streams.hasKey(sid):
+          res.sendError(500, "Internal Server Error")
+      elif not res.sent and not res.headersSent and h2.streams.hasKey(sid):
+        # Returned cleanly but never responded (and did not stream):
+        # fail closed rather than hanging the stream.
+        res.sendError(500, "No response sent")
+  )
+
 proc dispatchStream(h2: H2Conn, stream: H2Stream, hs: seq[HpackHeader]) =
   ## `hs` is the complete header list: passed straight through for
   ## single-block requests (no intermediate copy), or `stream.reqHeaders`
@@ -891,6 +953,9 @@ proc dispatchStream(h2: H2Conn, stream: H2Stream, hs: seq[HpackHeader]) =
     return
   let res = H2Response(h2: h2, streamId: stream.id, status: 200,
                        headers: @[], sent: false)
+  if h2.onRequestAsync != nil:
+    h2.dispatchStreamAsync(stream, req, res)
+    return
   try:
     h2.onRequest(req, res)
   except CatchableError:
@@ -1093,6 +1158,8 @@ proc discardStreamBody(stream: H2Stream) =
   ## Drop a stream's spilled upload (close + unlink). No-op for buffered
   ## streams. Ownership transfers to the handler at dispatch (streamPath),
   ## so teardown after a transfer never deletes the handler's file.
+  ## Explicitly `gcsafe` (loop thread only): the teardown/response regions
+  ## above call it from inside `push gcsafe`.
   if stream.bodyPath.len > 0:
     try:
       stream.bodyFile.close()
@@ -1286,8 +1353,8 @@ proc openClientStream*(h2: H2Conn, headers: seq[HpackHeader],
     stream.state = HsHalfClosedLocal
   sid
 
-proc failClientStream(h2: H2Conn, sid: int32, err: string,
-                      code = H2Cancelled) =
+proc failClientStream*(h2: H2Conn, sid: int32, err: string,
+                       code = H2Cancelled) =
   ## RST the stream and deliver exactly one error to its callback.
   if not h2.streams.hasKey(sid):
     return
@@ -1849,6 +1916,7 @@ proc newH2Server*(loop: Loop, handler: OnH2RequestCallback,
       let h2 = newH2Conn(conn, H2ServerRole, s.handler, s.maxConcurrent,
                          s.maxHeaderList, s.maxBody, s.streamThreshold,
                          s.enableConnectProtocol)
+      h2.onRequestAsync = s.asyncHandler
       s.conns[conn.fd.int] = h2
     ,
     onData = proc(conn: Connection, data: openArray[byte]) =
@@ -2024,6 +2092,43 @@ proc newH2Server*(handler: OnH2RequestCallback,
     loop.close()
     raise
 
+proc newAsyncH2Server*(loop: Loop, handler: OnAsyncH2RequestCallback,
+                       maxConcurrent = H2DefaultMaxConcurrent,
+                       maxHeaderList = H2DefaultMaxHeaderList,
+                       maxBody = H2DefaultMaxBody,
+                       sslCtx: SslContext = nil,
+                       streamTimeoutMs = 0,
+                       streamThreshold = H2DefaultStreamThreshold,
+                       enableConnectProtocol = true): H2Server =
+  ## Create an H2 server on the given loop, intended for async handlers.
+  ## Same type as `newH2Server` — async is a serving mode, not a distinct
+  ## type (mirrors `newHttpServer` / `newAsyncHttpServer`).
+  result = newH2Server(loop, nil, maxConcurrent,
+                       maxHeaderList, maxBody, sslCtx, streamTimeoutMs,
+                       streamThreshold, enableConnectProtocol)
+  result.asyncHandler = handler
+
+proc newAsyncH2Server*(handler: OnAsyncH2RequestCallback,
+                       maxConcurrent = H2DefaultMaxConcurrent,
+                       maxHeaderList = H2DefaultMaxHeaderList,
+                       maxBody = H2DefaultMaxBody,
+                       sslCtx: SslContext = nil,
+                       streamTimeoutMs = 0,
+                       streamThreshold = H2DefaultStreamThreshold,
+                       enableConnectProtocol = true): H2Server =
+  ## Owned-loop variant of `newAsyncH2Server`: `runAsync`/`startAsync`
+  ## drive it and `close` frees the loop on exit, mirroring `run`.
+  let loop = newLoop()
+  try:
+    result = newAsyncH2Server(loop, handler, maxConcurrent,
+                              maxHeaderList, maxBody, sslCtx,
+                              streamTimeoutMs, streamThreshold,
+                              enableConnectProtocol)
+    result.ownsLoop = true
+  except CatchableError:
+    loop.close()
+    raise
+
 proc getLoop*(s: H2Server): Loop {.inline.} =
   ## The event loop driving this server (owned or borrowed).
   s.loop
@@ -2040,8 +2145,38 @@ proc stop*(s: H2Server) {.inline.} =
   ## via `close` semantics once `run` returns.
   s.close()
 
+proc runAsync*(s: H2Server): Future[void] {.async.} =
+  ## Serve cooperatively with the `asyncdispatch` dispatcher until
+  ## `stop`/`close`: `poll(0)` + `sleepAsync(1)` (same pattern as the H1
+  ## `runAsync`, `AsyncHttpClient` and `resolve*Async`). Handlers set via
+  ## `asyncHandler` / `newAsyncH2Server` / `startAsync` may `await` directly.
+  ## When the server owns its loop it is closed on exit, mirroring `run`.
+  ## Note: with a borrowed loop, exit `runAsync` by stopping the loop itself
+  ## (`getLoop(s).stop()`) — `stop(s)` leaves a borrowed loop alive.
+  s.loop.beginRun()
+  try:
+    while not s.loop.stopped():
+      s.loop.poll(0)
+      if s.loop.stopped():
+        break
+      await sleepAsync(1)
+  finally:
+    s.loop.endRun()
+    if s.ownsLoop and s.loop != nil and not s.loop.closed:
+      s.close()
+
+proc startAsync*(s: H2Server, address: string, port: int): Future[void] =
+  ## Shorthand: `listen(address, port)` then `runAsync()`. The sync `handler`
+  ## (if any) is ignored while `asyncHandler` is set.
+  s.handler = nil
+  s.listen(address, port)
+  return s.runAsync()
+
 proc start*(s: H2Server, address: string, port: int) =
   ## Shorthand: `listen(address, port)` then `run()` (blocking).
+  ## Clears `asyncHandler`: blocking `run()` cannot pump `asyncdispatch`,
+  ## so an async handler would hang — use `startAsync` for those.
+  s.asyncHandler = nil
   s.listen(address, port)
   s.run()
   s.tcp.close()
