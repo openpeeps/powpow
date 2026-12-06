@@ -21,7 +21,7 @@
 ##   ```
 
 import std/httpcore except HttpMethod
-import std/[tables, options, net, strutils, os, times, oids, asyncdispatch]
+import std/[tables, options, net, strutils, os, times, oids, asyncdispatch, deques, selectors]
 
 import ../net/tcp
 import ../net/tls
@@ -2692,12 +2692,21 @@ proc runAsync*(server: HttpServer): Future[void] {.async.} =
   ## / `startAsync` may `await` directly. When the server owns its loop it is
   ## closed on exit, mirroring `run`.
   server.loop.beginRun()
+  let disp = getGlobalDispatcher()
+
+  # Register the dispatcher so asyncdispatch runs when it has things to do
+  server.loop.register(disp.getIoHandler().getFd(), {Read}) do (fd: int, events: set[EventType]):
+    asyncdispatch.poll(0)
+
   try:
     while not server.loop.stopped():
-      server.loop.poll(0)
+      server.loop.poll(-1)
       if server.loop.stopped():
         break
-      await sleepAsync(1)
+      # Run the dispatcher again if anything is left over
+      # https://github.com/ringabout/httpx/blob/47cb5e79c6070153240f7395134885a114b0f039/src/httpx.nim#L574
+      if unlikely(disp.callbacks.len > 0):
+        asyncdispatch.poll(0)
   finally:
     server.loop.endRun()
     if server.ownsLoop and server.loop != nil and not server.loop.closed:
