@@ -21,7 +21,9 @@
 ##   ```
 
 import std/httpcore except HttpMethod
-import std/[tables, options, net, strutils, os, times, oids, asyncdispatch]
+import std/[tables, options, net, strutils, os, times, monotimes, oids, asyncdispatch, deques, heapqueue]
+when defined(linux):
+  import std/selectors
 
 import ../net/tcp
 import ../net/tls
@@ -2685,20 +2687,65 @@ proc run*(server: HttpServer) =
   if server.ownsLoop and server.loop != nil and not server.loop.closed:
     server.close()
 
+proc pumpDispatcher(disp: PDispatcher) {.inline.} =
+  ## Run one non-blocking `asyncdispatch` turn. `poll` raises when the
+  ## dispatcher is completely idle (no handles, timers or callbacks),
+  ## so only pump when there is something to run.
+  if disp.callbacks.len > 0 or disp.timers.len > 0 or activeDescriptors() > 0:
+    asyncdispatch.poll(0)
+
 proc runAsync*(server: HttpServer): Future[void] {.async.} =
   ## Serve cooperatively with the `asyncdispatch` dispatcher until
-  ## `stop`/`close`: pump `poll(0)` + `sleepAsync(1)` (same pattern as
-  ## `AsyncHttpClient` and `resolve*Async`). Handlers set via `asyncHandler`
-  ## / `startAsync` may `await` directly. When the server owns its loop it is
-  ## closed on exit, mirroring `run`.
+  ## `stop`/`close`: each turn blocks in `poll` (bounded by the
+  ## dispatcher's next timer), drains `asyncdispatch`, then yields so
+  ## the calling thread keeps progressing. On Linux the dispatcher's
+  ## selector fd is additionally registered so async I/O wakes the loop
+  ## immediately (kqueue/IOCP expose no pollable equivalent, hence the
+  ## timeout cap there — same approach as httpx). Handlers set via
+  ## `asyncHandler` / `startAsync` may `await` directly. When the server
+  ## owns its loop it is closed on exit, mirroring `run`.
   server.loop.beginRun()
+  let disp = getGlobalDispatcher()
+  when defined(linux):
+    # Register the dispatcher so asyncdispatch wakes the loop on async I/O.
+    let dispFd = disp.getIoHandler().getFd()
+    server.loop.register(dispFd, {Read}) do (fd: int, events: set[EventType]):
+      pumpDispatcher(disp)
   try:
     while not server.loop.stopped():
-      server.loop.poll(0)
+      # Never enter a blocking poll with queued callbacks pending —
+      # nothing else would run them.
+      if unlikely(disp.callbacks.len > 0):
+        pumpDispatcher(disp)
+        if server.loop.stopped():
+          break
+      # Bound the block by the dispatcher's next timer so `sleepAsync`
+      # fires on time. Async I/O wakes via the selector fd on Linux,
+      # via the cap expiry elsewhere.
+      let timeout =
+        if disp.timers.len > 0:
+          let ms = (disp.timers[0].finishAt - getMonoTime()).inMilliseconds.int
+          when defined(linux):
+            clamp(ms, 0, 100)
+          else:
+            clamp(ms, 0, 20)
+        else:
+          when defined(linux):
+            -1
+          else:
+            20
+      server.loop.poll(timeout)
       if server.loop.stopped():
         break
-      await sleepAsync(1)
+      pumpDispatcher(disp)
+      # Yield so the caller (e.g. `waitFor main()`) and the dispatcher's
+      # own pump keep progressing. This `await` is also what hands the
+      # `Future` back to the caller on the first turn — without it the
+      # loop would block the thread synchronously and deadlock.
+      await sleepAsync(0)
   finally:
+    when defined(linux):
+      server.loop.unregister(dispFd)
     server.loop.endRun()
     if server.ownsLoop and server.loop != nil and not server.loop.closed:
       server.close()
