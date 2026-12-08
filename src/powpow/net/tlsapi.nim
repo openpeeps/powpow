@@ -236,3 +236,29 @@ proc SSL_get_ex_data*(ssl: SslPtr; idx: cint): pointer {.
 
 const SSL_OP_NO_QUERY_MTU* = 1'u64 shl 12
   ## Memory BIOs cannot report an MTU; pair with DTLS_set_link_mtu.
+
+# ── RSA (SSH host keys, RSASSA-PKCS1-v1_5 sign/verify) ───────────────────────
+#
+# Minimal BIGNUM/RSA entry points. Same convention as the rest of this
+# module: `{.importc.}` with no header, link `-lssl -lcrypto` at compile
+# time (see top of file), so the process uses one deterministic TLS lib.
+
+type
+  Rsa* = pointer    ## `RSA*`
+  Bignum* = pointer ## `BIGNUM*`
+
+const
+  NID_sha256* = 672 ## digest selector for RSA_sign/RSA_verify, SHA-256
+  NID_sha512* = 674 ## digest selector for RSA_sign/RSA_verify, SHA-512
+
+proc RSA_new*(): Rsa {.importc: "RSA_new".}
+proc RSA_free*(r: Rsa) {.importc: "RSA_free".}
+proc BN_bin2bn*(s: pointer; len: cint; ret: Bignum): Bignum {.
+  importc: "BN_bin2bn".}
+proc BN_free*(b: Bignum) {.importc: "BN_free".}
+proc RSA_set0_key*(r: Rsa; n, e, d: Bignum): cint {.
+  importc: "RSA_set0_key".}
+proc RSA_verify*(typ: cint; m: pointer; m_len: cuint; sigbuf: pointer;
+                 siglen: cuint; rsa: Rsa): cint {.importc: "RSA_verify".}
+proc RSA_sign*(typ: cint; m: pointer; m_len: cuint; sigret: pointer;
+               siglen: ptr cuint; rsa: Rsa): cint {.importc: "RSA_sign".}
