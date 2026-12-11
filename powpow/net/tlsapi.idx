@@ -88,3 +88,14 @@ nim	CRYPTO_get_ex_new_index	powpow/net/tlsapi.html#CRYPTO_get_ex_new_index,cint,
 nim	SSL_set_ex_data	powpow/net/tlsapi.html#SSL_set_ex_data,SslPtr,cint,pointer	proc SSL_set_ex_data(ssl: SslPtr; idx: cint; arg: pointer): cint		232
 nim	SSL_get_ex_data	powpow/net/tlsapi.html#SSL_get_ex_data,SslPtr,cint	proc SSL_get_ex_data(ssl: SslPtr; idx: cint): pointer		234
 nim	SSL_OP_NO_QUERY_MTU	powpow/net/tlsapi.html#SSL_OP_NO_QUERY_MTU	const SSL_OP_NO_QUERY_MTU		237
+nim	Rsa	powpow/net/tlsapi.html#Rsa	type Rsa		247
+nim	Bignum	powpow/net/tlsapi.html#Bignum	type Bignum		248
+nim	NID_sha256	powpow/net/tlsapi.html#NID_sha256	const NID_sha256		251
+nim	NID_sha512	powpow/net/tlsapi.html#NID_sha512	const NID_sha512		252
+nim	RSA_new	powpow/net/tlsapi.html#RSA_new	proc RSA_new(): Rsa		254
+nim	RSA_free	powpow/net/tlsapi.html#RSA_free,Rsa	proc RSA_free(r: Rsa)		255
+nim	BN_bin2bn	powpow/net/tlsapi.html#BN_bin2bn,pointer,cint,Bignum	proc BN_bin2bn(s: pointer; len: cint; ret: Bignum): Bignum		256
+nim	BN_free	powpow/net/tlsapi.html#BN_free,Bignum	proc BN_free(b: Bignum)		258
+nim	RSA_set0_key	powpow/net/tlsapi.html#RSA_set0_key,Rsa,Bignum,Bignum,Bignum	proc RSA_set0_key(r: Rsa; n, e, d: Bignum): cint		259
+nim	RSA_verify	powpow/net/tlsapi.html#RSA_verify,cint,pointer,cuint,pointer,cuint,Rsa	proc RSA_verify(typ: cint; m: pointer; m_len: cuint; sigbuf: pointer; siglen: cuint;\n           rsa: Rsa): cint		261
+nim	RSA_sign	powpow/net/tlsapi.html#RSA_sign,cint,pointer,cuint,pointer,ptr.cuint,Rsa	proc RSA_sign(typ: cint; m: pointer; m_len: cuint; sigret: pointer;\n         siglen: ptr cuint; rsa: Rsa): cint		263

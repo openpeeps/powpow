@@ -109,6 +109,10 @@
 <li><a class="reference external"
           data-doc-search-tag="loop: proc beginRun(loop: Loop)" href="powpow/loop.html#beginRun%2CLoop">loop: proc beginRun(loop: Loop)</a></li>
           </ul></dd>
+<dt><a name="Bignum" href="#Bignum"><span>Bignum:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: type Bignum" href="powpow/net/tlsapi.html#Bignum">tlsapi: type Bignum</a></li>
+          </ul></dd>
 <dt><a name="bindUdp" href="#bindUdp"><span>bindUdp:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="udp: proc bindUdp(loop: Loop; address: string; port: int; onData: OnUdpData): UdpSocket" href="powpow/net/udp.html#bindUdp%2CLoop%2Cstring%2Cint%2COnUdpData">udp: proc bindUdp(loop: Loop; address: string; port: int; onData: OnUdpData): UdpSocket</a></li>
@@ -134,6 +138,14 @@
 <dt><a name="BIO_write" href="#BIO_write"><span>BIO_write:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc BIO_write(b: BioPtr; buf: pointer; len: cint): cint" href="powpow/net/tlsapi.html#BIO_write%2CBioPtr%2Cpointer%2Ccint">tlsapi: proc BIO_write(b: BioPtr; buf: pointer; len: cint): cint</a></li>
+          </ul></dd>
+<dt><a name="BN_bin2bn" href="#BN_bin2bn"><span>BN_bin2bn:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc BN_bin2bn(s: pointer; len: cint; ret: Bignum): Bignum" href="powpow/net/tlsapi.html#BN_bin2bn%2Cpointer%2Ccint%2CBignum">tlsapi: proc BN_bin2bn(s: pointer; len: cint; ret: Bignum): Bignum</a></li>
+          </ul></dd>
+<dt><a name="BN_free" href="#BN_free"><span>BN_free:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc BN_free(b: Bignum)" href="powpow/net/tlsapi.html#BN_free%2CBignum">tlsapi: proc BN_free(b: Bignum)</a></li>
           </ul></dd>
 <dt><a name="BodyStream" href="#BodyStream"><span>BodyStream:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2317,6 +2329,14 @@
 <li><a class="reference external"
           data-doc-search-tag="httpclient: proc nextEvent(stream: StreamedResponse): Future[Option[ServerEvent]]" href="powpow/proto/httpclient.html#nextEvent%2CStreamedResponse">httpclient: proc nextEvent(stream: StreamedResponse): Future[Option[ServerEvent]]</a></li>
           </ul></dd>
+<dt><a name="NID_sha256" href="#NID_sha256"><span>NID_sha256:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const NID_sha256" href="powpow/net/tlsapi.html#NID_sha256">tlsapi: const NID_sha256</a></li>
+          </ul></dd>
+<dt><a name="NID_sha512" href="#NID_sha512"><span>NID_sha512:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const NID_sha512" href="powpow/net/tlsapi.html#NID_sha512">tlsapi: const NID_sha512</a></li>
+          </ul></dd>
 <dt><a name="O_BINARY" href="#O_BINARY"><span>O_BINARY:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="common: const O_BINARY" href="powpow/net/common.html#O_BINARY">common: const O_BINARY</a></li>
@@ -3240,6 +3260,34 @@
 <dt><a name="resumeTimer" href="#resumeTimer"><span>resumeTimer:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="loop: proc resumeTimer(loop: Loop; id: TimerId)" href="powpow/loop.html#resumeTimer%2CLoop%2CTimerId">loop: proc resumeTimer(loop: Loop; id: TimerId)</a></li>
+          </ul></dd>
+<dt><a name="Rsa" href="#Rsa"><span>Rsa:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: type Rsa" href="powpow/net/tlsapi.html#Rsa">tlsapi: type Rsa</a></li>
+          </ul></dd>
+<dt><a name="RSA_free" href="#RSA_free"><span>RSA_free:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc RSA_free(r: Rsa)" href="powpow/net/tlsapi.html#RSA_free%2CRsa">tlsapi: proc RSA_free(r: Rsa)</a></li>
+          </ul></dd>
+<dt><a name="RSA_new" href="#RSA_new"><span>RSA_new:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc RSA_new(): Rsa" href="powpow/net/tlsapi.html#RSA_new">tlsapi: proc RSA_new(): Rsa</a></li>
+          </ul></dd>
+<dt><a name="RSA_set0_key" href="#RSA_set0_key"><span>RSA_set0_key:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc RSA_set0_key(r: Rsa; n, e, d: Bignum): cint" href="powpow/net/tlsapi.html#RSA_set0_key%2CRsa%2CBignum%2CBignum%2CBignum">tlsapi: proc RSA_set0_key(r: Rsa; n, e, d: Bignum): cint</a></li>
+          </ul></dd>
+<dt><a name="RSA_sign" href="#RSA_sign"><span>RSA_sign:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc RSA_sign(typ: cint; m: pointer; m_len: cuint; sigret: pointer;
+         siglen: ptr cuint; rsa: Rsa): cint" href="powpow/net/tlsapi.html#RSA_sign%2Ccint%2Cpointer%2Ccuint%2Cpointer%2Cptr.cuint%2CRsa">tlsapi: proc RSA_sign(typ: cint; m: pointer; m_len: cuint; sigret: pointer;
+         siglen: ptr cuint; rsa: Rsa): cint</a></li>
+          </ul></dd>
+<dt><a name="RSA_verify" href="#RSA_verify"><span>RSA_verify:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc RSA_verify(typ: cint; m: pointer; m_len: cuint; sigbuf: pointer; siglen: cuint;
+           rsa: Rsa): cint" href="powpow/net/tlsapi.html#RSA_verify%2Ccint%2Cpointer%2Ccuint%2Cpointer%2Ccuint%2CRsa">tlsapi: proc RSA_verify(typ: cint; m: pointer; m_len: cuint; sigbuf: pointer; siglen: cuint;
+           rsa: Rsa): cint</a></li>
           </ul></dd>
 <dt><a name="run" href="#run"><span>run:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -4233,7 +4281,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-03 11:23:47 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-11 14:43:57 UTC</small>
       </div>
     </div>
   </div>
