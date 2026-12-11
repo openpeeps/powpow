@@ -3,8 +3,72 @@ on:
   push:
     tags: ['*.*.*']
   workflow_dispatch:
+permissions:
+  contents: write
+env:
+  nim-version: stable
+  nim-src: src/powpow.nim
+  deploy-dir: .gh-pages
 jobs:
-  release:
-    permissions:
-      contents: write
-    uses: nimbase/setup-nim-action/.github/workflows/docs.yml@main
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: nimbase/setup-nim-action@main
+        with:
+          nim-version: ${{ env.nim-version }}
+
+      - name: Install dependencies
+        shell: bash
+        run: nimble install -Y
+
+      - name: Generate docs
+        shell: bash
+        run: |
+          set -eu
+          doc_cmd="nim doc --index:on --project --path:. --out:${{ env.deploy-dir }} ${{ env.nim-src }}"
+          echo ">> Running: ${doc_cmd}"
+          eval "${doc_cmd}"
+
+      - name: Rename to index.html
+        shell: bash
+        run: |
+          set -eu
+          mv "${{ env.deploy-dir }}/powpow.html" "${{ env.deploy-dir }}/index.html"
+          sed -i 's/powpow\.html/index.html/g' "${{ env.deploy-dir }}/index.html"
+          sed -i 's/powpow\.html/index.html/g' "${{ env.deploy-dir }}/theindex.html" || true
+
+      - name: Deploy to gh-pages via gh cli
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -eu
+          DEPLOY_DIR="${{ env.deploy-dir }}"
+          test -d "${DEPLOY_DIR}" || { echo "missing ${DEPLOY_DIR}"; exit 1; }
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          TMPDIR="$(mktemp -d)"
+          if gh api "repos/${REPO}/branches/gh-pages" --silent; then
+            echo ">> cloning existing gh-pages"
+            git clone --depth 1 --branch gh-pages "https://github.com/${REPO}.git" "${TMPDIR}/gh-pages"
+          else
+            echo ">> initializing new gh-pages branch"
+            mkdir -p "${TMPDIR}/gh-pages"
+            git -C "${TMPDIR}/gh-pages" init -b gh-pages
+            git -C "${TMPDIR}/gh-pages" remote add origin "https://github.com/${REPO}.git"
+          fi
+          # clear previous site (preserve .git)
+          find "${TMPDIR}/gh-pages" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -r "${DEPLOY_DIR}/." "${TMPDIR}/gh-pages/"
+          git -C "${TMPDIR}/gh-pages" add -A
+          if git -C "${TMPDIR}/gh-pages" diff --cached --quiet; then
+            echo "No docs changes to deploy."
+          else
+            git -C "${TMPDIR}/gh-pages" commit -m "docs: ${REF_NAME}"
+            git -C "${TMPDIR}/gh-pages" push origin gh-pages
+          fi

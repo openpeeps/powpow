@@ -2706,7 +2706,9 @@ proc runAsync*(server: HttpServer): Future[void] {.async.} =
   ## owns its loop it is closed on exit, mirroring `run`.
   server.loop.beginRun()
   let disp = getGlobalDispatcher()
-  when defined(linux):
+  # nimdoc forces the Windows PDispatcher (Handle) even on Linux,
+  # so getIoHandler().getFd() only compiles on a real Linux build.
+  when defined(linux) and not defined(nimdoc):
     # Register the dispatcher so asyncdispatch wakes the loop on async I/O.
     let dispFd = disp.getIoHandler().getFd()
     server.loop.register(dispFd, {Read}) do (fd: int, events: set[EventType]):
@@ -2744,7 +2746,7 @@ proc runAsync*(server: HttpServer): Future[void] {.async.} =
       # loop would block the thread synchronously and deadlock.
       await sleepAsync(0)
   finally:
-    when defined(linux):
+    when defined(linux) and not defined(nimdoc):
       server.loop.unregister(dispFd)
     server.loop.endRun()
     if server.ownsLoop and server.loop != nil and not server.loop.closed:
