@@ -49,6 +49,25 @@ proc SSL_CTX_set_verify*(c: SslCtx; mode: cint; cb: pointer) {.
   importc: "SSL_CTX_set_verify".}
 proc SSL_CTX_set_default_verify_paths*(c: SslCtx): cint {.
   importc: "SSL_CTX_set_default_verify_paths".}
+proc SSL_CTX_load_verify_locations*(c: SslCtx; caFile, caPath: cstring): cint {.
+  importc: "SSL_CTX_load_verify_locations".}
+proc SSL_CTX_set_cipher_list*(c: SslCtx; str: cstring): cint {.
+  importc: "SSL_CTX_set_cipher_list".}
+proc SSL_CTX_set_ciphersuites*(c: SslCtx; str: cstring): cint {.
+  importc: "SSL_CTX_set_ciphersuites".}
+proc SSL_CTX_set_session_id_context*(c: SslCtx; sidCtx: pointer;
+                                      sidCtxLen: cuint): cint {.
+  importc: "SSL_CTX_set_session_id_context".}
+proc SSL_CTX_set_timeout*(c: SslCtx; t: clong): clong {.
+  importc: "SSL_CTX_set_timeout".}
+proc SSL_session_reused*(s: SslPtr): cint {.importc: "SSL_session_reused".}
+
+const
+  SSL_SESS_CACHE_OFF*    = 0.clong
+  SSL_SESS_CACHE_CLIENT* = 1.clong
+  SSL_SESS_CACHE_SERVER* = 2.clong
+  SSL_SESS_CACHE_BOTH*   = 3.clong
+  SSL_VERIFY_FAIL_IF_CLIENT_CERT* = 2.cint
 
 proc SSL_new*(c: SslCtx): SslPtr {.importc: "SSL_new".}
 proc SSL_free*(s: SslPtr) {.importc: "SSL_free".}
@@ -188,8 +207,20 @@ proc SSL_CTX_set_options*(ctx: SslCtx; options: uint64): uint64 {.
 proc SSL_set_options*(ssl: SslPtr; options: uint64): uint64 {.
   importc: "SSL_set_options".}
 
-proc SSL_CTX_ctrl*(ctx: SslCtx; cmd: cint; larg: cint;
-                   parg: pointer): cint {.importc: "SSL_CTX_ctrl".}
+proc SSL_CTX_ctrl*(ctx: SslCtx; cmd: cint; larg: clong;
+                   parg: pointer): clong {.importc: "SSL_CTX_ctrl".}
+
+const
+  SSL_CTRL_SET_SESS_CACHE_MODE* = 44.cint
+    ## `SSL_CTX_set_session_cache_mode` is a macro over `SSL_CTX_ctrl` in
+    ## OpenSSL 1.1.1+/3, so it is not linkable; use `SSL_CTX_ctrl` directly
+    ## (same pattern as `SSL_CTRL_SET_TLSEXT_HOSTNAME` above).
+  SSL_CTRL_SESS_NUMBER* = 20.cint
+    ## For `SSL_CTX_sess_number` (also a macro over `SSL_CTX_ctrl`).
+
+proc SSL_CTX_sess_number*(c: SslCtx): clong =
+  ## `SSL_CTX_sess_number` is a macro over `SSL_CTX_ctrl` — call it directly.
+  SSL_CTX_ctrl(c, SSL_CTRL_SESS_NUMBER, 0, nil)
 
 proc RAND_bytes*(buf: pointer; num: cint): cint {.importc: "RAND_bytes".}
 
@@ -203,6 +234,28 @@ proc SSL_CTX_set_cookie_generate_cb*(ctx: SslCtx;
     cb: DtlsCookieGenerateCb) {.importc: "SSL_CTX_set_cookie_generate_cb".}
 proc SSL_CTX_set_cookie_verify_cb*(ctx: SslCtx;
     cb: DtlsCookieVerifyCb) {.importc: "SSL_CTX_set_cookie_verify_cb".}
+
+# ── Session resumption (client-side auto-carry) ─────────────────────────────
+#
+# OpenSSL clients do NOT offer cached sessions automatically: `s->session`
+# for a fresh SSL is empty and `ssl_get_new_session` never consults the ctx
+# cache, so `pre_shared_key` is never sent. The application must carry the
+# session itself (`SSL_get1_session` → `SSL_set_session`), ideally via the
+# `new_session_cb` hook (see `SSL_get_session(3)` notes on late TLS 1.3
+# tickets). powpow wires that hook up in `net/tls.setSessionCache`.
+
+type
+  SslSession* = pointer  ## `SSL_SESSION*`
+
+  NewSessionCb* = proc(ssl: SslPtr; sess: SslSession): cint {.cdecl.}
+
+proc SSL_get1_session*(s: SslPtr): SslSession {.importc: "SSL_get1_session".}
+proc SSL_SESSION_free*(s: SslSession) {.importc: "SSL_SESSION_free".}
+proc SSL_SESSION_up_ref*(s: SslSession): cint {.importc: "SSL_SESSION_up_ref".}
+proc SSL_set_session*(s: SslPtr; session: SslSession): cint {.
+  importc: "SSL_set_session".}
+proc SSL_CTX_sess_set_new_cb*(ctx: SslCtx; cb: NewSessionCb) {.
+  importc: "SSL_CTX_sess_set_new_cb".}
 
 # ── HMAC (cookie integrity) ───────────────────────────────────────────────────
 

@@ -41,6 +41,14 @@ type
   TlsRole* = enum
     TlsServer, TlsClient
 
+  VerifyMode* = enum
+    ## Server/client peer-verification policy for `setVerifyMode`.
+    VerifyNone,    ## Do not verify the peer (`SSL_VERIFY_NONE`).
+    VerifyPeer,    ## Verify the peer when it presents a cert.
+    VerifyRequire  ## Verify and abort the handshake when the peer
+                  ## presents no cert (`PEER | FAIL_IF_CLIENT_CERT`).
+                  ## On a client ctx this equals `VerifyPeer`.
+
   SslContext* = ref object
     ctx:  SslCtx
     role: TlsRole
@@ -54,11 +62,35 @@ type
     ktlsZerocopySendfile*: bool
       ## Additionally set `SSL_OP_ENABLE_KTLS_TX_ZEROCOPY_SENDFILE`. Only
       ## meaningful alongside a `KtlsMode` other than `KtlsOff`.
+    resumption*: bool
+      ## Auto-carry the latest session onto the next client connection
+      ## (`setSessionCache`). Loop-affine: use a client ctx from one loop
+      ## thread when resumption is on.
+    lastSession: SslSession
+      ## Latest cached session (owned ref, freed on replace). Client side.
 
   SslError* = object of CatchableError
 
 when not defined(windows):
   var alpnProtosByCtx {.global.}: Table[pointer, seq[string]]
+  var resumptionCtxByPtr {.global.}: Table[pointer, SslContext]
+
+  proc rememberSessionCb(ssl: SslPtr; sess: SslSession): cint {.cdecl.} =
+    ## `new_session_cb`: remember the latest session on its ctx so the next
+    ## client `wrapTls` can offer it (`SSL_set_session`). Returns 1 so the
+    ## session is also added to the internal cache (`sess_number`
+    ## introspection keeps working). Same loop-thread pattern as
+    ## `alpnSelectCb` above.
+    if ssl != nil and sess != nil:
+      let ctxPtr = SSL_get_SSL_CTX(ssl)
+      if ctxPtr != nil and resumptionCtxByPtr.hasKey(ctxPtr):
+        let ctx = resumptionCtxByPtr[ctxPtr]
+        if ctx.resumption:
+          if SSL_SESSION_up_ref(sess) == 1:
+            if ctx.lastSession != nil:
+              SSL_SESSION_free(ctx.lastSession)
+            ctx.lastSession = sess
+    return 1
 
   proc alpnSelectCb(ssl: SslPtr; outProto: ptr ptr uint8;
                     outlen: ptr uint8; input: ptr uint8;
@@ -163,6 +195,145 @@ when not defined(windows):
     ## Stop requesting kTLS offload. Connections already wrapped keep the
     ## offload state they negotiated.
     ctx.configureKtls(KtlsOff)
+
+  proc setVerifyMode*(ctx: SslContext, mode: VerifyMode) =
+    ## Set the peer-verification policy. `VerifyRequire` on a server ctx
+    ## aborts handshakes from clients that present no certificate; pair
+    ## with `loadVerifyCaFile` pointing at the client-CA bundle. On a
+    ## client ctx `VerifyRequire` behaves as `VerifyPeer` (hostname checks
+    ## still only apply when `wrapTls` receives a `serverName`).
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      case mode
+      of VerifyNone:
+        SSL_CTX_set_verify(ctx.ctx, SSL_VERIFY_NONE, nil)
+      of VerifyPeer:
+        SSL_CTX_set_verify(ctx.ctx, SSL_VERIFY_PEER, nil)
+      of VerifyRequire:
+        if ctx.role == TlsServer:
+          SSL_CTX_set_verify(ctx.ctx,
+            SSL_VERIFY_PEER or SSL_VERIFY_FAIL_IF_CLIENT_CERT, nil)
+        else:
+          SSL_CTX_set_verify(ctx.ctx, SSL_VERIFY_PEER, nil)
+
+  proc loadVerifyCaFile*(ctx: SslContext, caFile: string) =
+    ## Trust anchor bundle for verifying the peer (mTLS server side, or a
+    ## client ctx instead of the system store). Raises `SslError` when the
+    ## file cannot be loaded.
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      if SSL_CTX_load_verify_locations(ctx.ctx, caFile.cstring, nil) != 1:
+        raise newException(SslError, "CA file load failed: " & opensslError())
+
+  proc loadClientCert*(ctx: SslContext, certFile, keyFile: string) =
+    ## Install a certificate/key pair on a client ctx so the peer can verify
+    ## us (mTLS). Also usable on a server ctx before any handshake. Raises
+    ## `SslError` on load or mismatch.
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      if SSL_CTX_use_certificate_file(ctx.ctx, certFile.cstring,
+                                      SSL_FILETYPE_PEM) != 1:
+        raise newException(SslError, "certificate load failed: " & opensslError())
+      if SSL_CTX_use_PrivateKey_file(ctx.ctx, keyFile.cstring,
+                                     SSL_FILETYPE_PEM) != 1:
+        raise newException(SslError, "private key load failed: " & opensslError())
+      if SSL_CTX_check_private_key(ctx.ctx) != 1:
+        raise newException(SslError,
+          "certificate/private key mismatch: " & opensslError())
+
+  proc setCiphers*(ctx: SslContext, ciphers: string) =
+    ## Restrict the TLS <= 1.2 cipher list (see `ciphers(1)`). Raises
+    ## `SslError` when OpenSSL rejects the list (e.g. unknown cipher).
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      if SSL_CTX_set_cipher_list(ctx.ctx, ciphers.cstring) != 1:
+        raise newException(SslError, "cipher list rejected: " & opensslError())
+
+  proc setCipherSuites*(ctx: SslContext, suites: string) =
+    ## Restrict the TLS 1.3 ciphersuites (see `ciphers(1)`, e.g.
+    ## `"TLS_AES_128_GCM_SHA256"`). Raises `SslError` when rejected.
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      if SSL_CTX_set_ciphersuites(ctx.ctx, suites.cstring) != 1:
+        raise newException(SslError, "ciphersuites rejected: " & opensslError())
+
+  proc setSessionCache*(ctx: SslContext, on: bool = true) =
+    ## Enable session caching for resumption across connections sharing this
+    ## ctx (client and server sides), plus automatic client-side carry-over:
+    ## the latest server session is remembered via `new_session_cb` and the
+    ## next client `wrapTls` offers it (`SSL_set_session`), so a second
+    ## connection from the same client ctx reports `tlsSessionReused()`.
+    ##
+    ## Background: OpenSSL clients never offer cached sessions on their own
+    ## (a fresh `SSL` starts session-less and nothing consults the ctx
+    ## cache), so without the carry-over `pre_shared_key` is never sent.
+    ## Loop-affine: use a resuming client ctx from one loop thread.
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      # `SSL_CTX_set_session_cache_mode` is a macro, not a linkable symbol:
+      # drive `SSL_CTX_ctrl` directly (see tlsapi).
+      if on:
+        discard SSL_CTX_ctrl(ctx.ctx, SSL_CTRL_SET_SESS_CACHE_MODE,
+                             SSL_SESS_CACHE_BOTH, nil)
+        ctx.resumption = true
+        resumptionCtxByPtr[ctx.ctx] = ctx
+        SSL_CTX_sess_set_new_cb(ctx.ctx, rememberSessionCb)
+      else:
+        discard SSL_CTX_ctrl(ctx.ctx, SSL_CTRL_SET_SESS_CACHE_MODE,
+                             SSL_SESS_CACHE_OFF, nil)
+        ctx.resumption = false
+        if ctx.lastSession != nil:
+          SSL_SESSION_free(ctx.lastSession)
+          ctx.lastSession = nil
+
+  proc setSessionTimeout*(ctx: SslContext, secs: int) =
+    ## How long cached sessions stay resumable. Raises `SslError` on
+    ## negative values.
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      if secs < 0:
+        raise newException(SslError, "session timeout must be >= 0")
+      discard SSL_CTX_set_timeout(ctx.ctx, clong(secs))
+
+  proc setSessionIdContext*(ctx: SslContext, appId: string) =
+    ## Application session-id context required for TLS <= 1.2 server-side
+    ## session-ID resumption (see `SSL_CTX_set_session_id_context(3)`).
+    ## Call once on a server ctx (e.g. `setSessionIdContext(ctx, "powpow")`)
+    ## before accepting connections when you use `setSessionCache`.
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      if appId.len == 0 or appId.len > 32:
+        raise newException(SslError, "session id context must be 1..32 bytes")
+      if SSL_CTX_set_session_id_context(ctx.ctx, appId[0].unsafeAddr,
+                                         cuint(appId.len)) != 1:
+        raise newException(SslError,
+          "set session id context failed: " & opensslError())
+
+  proc reloadCerts*(ctx: SslContext, certFile, keyFile: string) =
+    ## Hot-swap the certificate/key pair on a live server ctx without
+    ## restarting listeners: new handshakes use the new cert, existing
+    ## connections are unaffected. Raises `SslError` on load or mismatch;
+    ## on failure the previous cert stays installed.
+    when defined(windows):
+      raise newException(SslError, "TLS is not supported on Windows")
+    else:
+      if SSL_CTX_use_certificate_file(ctx.ctx, certFile.cstring,
+                                      SSL_FILETYPE_PEM) != 1:
+        raise newException(SslError, "certificate load failed: " & opensslError())
+      if SSL_CTX_use_PrivateKey_file(ctx.ctx, keyFile.cstring,
+                                     SSL_FILETYPE_PEM) != 1:
+        raise newException(SslError, "private key load failed: " & opensslError())
+      if SSL_CTX_check_private_key(ctx.ctx) != 1:
+        raise newException(SslError,
+          "certificate/private key mismatch: " & opensslError())
 
   proc ktlsSupported*(): bool =
     ## True when this kernel can attach the TLS ULP to a TCP socket, i.e.
@@ -291,6 +462,10 @@ when not defined(windows):
     let ssl = SSL_new(ctx.ctx)
     if ssl == nil:
       raise newException(SslError, "SSL_new() failed")
+    if ctx.role == TlsClient and ctx.resumption and ctx.lastSession != nil:
+      # Offer the remembered session (carried over via new_session_cb):
+      # without this the client never sends pre_shared_key.
+      discard SSL_set_session(ssl, ctx.lastSession)
     when iouEnabled:
       # io_uring backend: TLS runs over memory BIOs. Ciphertext from the ring's
       # RECV completions is fed into the read BIO (see io/tcp), and SSL output is
@@ -344,6 +519,26 @@ when not defined(windows):
     ## True once the connection's TLS handshake has completed.
     conn.tlsState == TlsActive
 
+  proc tlsSessionReused*(conn: Connection): bool {.inline.} =
+    ## True when this connection resumed a cached TLS session instead of a
+    ## full handshake. Only meaningful once `isTlsActive`; false otherwise.
+    ## Used to verify `setSessionCache` resumption in tests.
+    when defined(windows):
+      false
+    else:
+      if conn.ssl == nil or conn.tlsState != TlsActive:
+        return false
+      SSL_session_reused(cast[SslPtr](conn.ssl)) == 1
+
+  proc sessionCacheSize*(ctx: SslContext): int =
+    ## Number of sessions currently in this ctx's session cache.
+    ## Observability for resumption tests (grows after a full handshake as
+    ## a client, or as a server with `setSessionCache`). Always 0 on Windows.
+    when defined(windows):
+      0
+    else:
+      int(SSL_CTX_sess_number(ctx.ctx))
+
   proc ktlsTxActive*(conn: Connection): bool =
     ## True when the kernel encrypts this connection's transmit path. This is
     ## what unlocks the zero-copy `sendfile(2)` path: only a kernel-encrypted
@@ -387,6 +582,37 @@ else:
 
   proc disableKtls*(ctx: SslContext) =
     raise newException(SslError, "TLS is not supported on Windows")
+
+  proc setVerifyMode*(ctx: SslContext, mode: VerifyMode) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc loadVerifyCaFile*(ctx: SslContext, caFile: string) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc loadClientCert*(ctx: SslContext, certFile, keyFile: string) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc setCiphers*(ctx: SslContext, ciphers: string) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc setCipherSuites*(ctx: SslContext, suites: string) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc setSessionCache*(ctx: SslContext, on: bool = true) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc setSessionTimeout*(ctx: SslContext, secs: int) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc setSessionIdContext*(ctx: SslContext, appId: string) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc reloadCerts*(ctx: SslContext, certFile, keyFile: string) =
+    raise newException(SslError, "TLS is not supported on Windows")
+
+  proc tlsSessionReused*(conn: Connection): bool {.inline.} = false
+
+  proc sessionCacheSize*(ctx: SslContext): int {.inline.} = 0
 
   proc ktlsSupported*(): bool = false
 
