@@ -102,6 +102,8 @@
   peerAckedSettings*: bool
   goawayReceived*: bool
   goawaySent*: bool
+  autotuneCap*: int32        ## per-stream receive-window growth bound
+  initialWindow*: int32      ## per-stream initial receive window
   pending*: seq[H2PendingWrite]
   onRequest*: OnH2RequestCallback
   onRequestAsync*: OnAsyncH2RequestCallback ## Per-connection snapshot of `H2Server.asyncHandler` at accept time
@@ -156,6 +158,8 @@
   streamTimeoutMs*: int      ## per-stream inactivity timeout (0 = off)
   streamThreshold*: int      ## spill uploads past this (0 = never spill)
   enableConnectProtocol*: bool ## RFC 8441 extended CONNECT (default true)
+  autotuneCap*: int          ## per-stream receive-window growth bound
+  initialWindow*: int32      ## per-stream initial receive window
   draining*: bool            ## graceful shutdown in progress">H2Server</a></li>
 <li><a class="reference" href="#H2Stream" title="H2Stream = ref object
   id*: int32
@@ -301,36 +305,42 @@
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server">newAsyncH2Server(handler: OnAsyncH2RequestCallback;
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server">newAsyncH2Server(handler: OnAsyncH2RequestCallback;
                  maxConcurrent = H2DefaultMaxConcurrent;
                  maxHeaderList = H2DefaultMaxHeaderList;
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server</a></li>
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server</a></li>
 <li><a class="reference" href="#newAsyncH2Server%2CLoop%2COnAsyncH2RequestCallback%2CSslContext%2Cint" title="newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;
                  maxConcurrent = H2DefaultMaxConcurrent;
                  maxHeaderList = H2DefaultMaxHeaderList;
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server">newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server">newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;
                  maxConcurrent = H2DefaultMaxConcurrent;
                  maxHeaderList = H2DefaultMaxHeaderList;
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server</a></li>
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">newH2Conn
   <li><a class="reference" href="#newH2Conn%2CConnection%2CH2Role%2COnH2RequestCallback" title="newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;
           maxConcurrent = H2DefaultMaxConcurrent;
           maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
-          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true): H2Conn">newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;
+          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true;
+          autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize): H2Conn">newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;
           maxConcurrent = H2DefaultMaxConcurrent;
           maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
-          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true): H2Conn</a></li>
+          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true;
+          autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize): H2Conn</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">newH2Server
@@ -339,23 +349,27 @@
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server">newH2Server(handler: OnH2RequestCallback;
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server">newH2Server(handler: OnH2RequestCallback;
             maxConcurrent = H2DefaultMaxConcurrent;
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server</a></li>
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server</a></li>
 <li><a class="reference" href="#newH2Server%2CLoop%2COnH2RequestCallback%2CSslContext%2Cint" title="newH2Server(loop: Loop; handler: OnH2RequestCallback;
             maxConcurrent = H2DefaultMaxConcurrent;
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server">newH2Server(loop: Loop; handler: OnH2RequestCallback;
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server">newH2Server(loop: Loop; handler: OnH2RequestCallback;
             maxConcurrent = H2DefaultMaxConcurrent;
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server</a></li>
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">openClientStream
@@ -503,6 +517,8 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
   <span class="Identifier">peerAckedSettings</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
   <span class="Identifier">goawayReceived</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
   <span class="Identifier">goawaySent</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">autotuneCap</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int32</span>        <span class="Comment">## per-stream receive-window growth bound</span>
+  <span class="Identifier">initialWindow</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int32</span>      <span class="Comment">## per-stream initial receive window</span>
   <span class="Identifier">pending</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">H2PendingWrite</span><span class="Other">]</span>
   <span class="Identifier">onRequest</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnH2RequestCallback"><span class="Identifier">OnH2RequestCallback</span></a>
   <span class="Identifier">onRequestAsync</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnAsyncH2RequestCallback"><span class="Identifier">OnAsyncH2RequestCallback</span></a> <span class="Comment">## Per-connection snapshot of `H2Server.asyncHandler` at accept time</span>
@@ -592,6 +608,8 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
   <span class="Identifier">streamTimeoutMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>      <span class="Comment">## per-stream inactivity timeout (0 = off)</span>
   <span class="Identifier">streamThreshold</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>      <span class="Comment">## spill uploads past this (0 = never spill)</span>
   <span class="Identifier">enableConnectProtocol</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Comment">## RFC 8441 extended CONNECT (default true)</span>
+  <span class="Identifier">autotuneCap</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>          <span class="Comment">## per-stream receive-window growth bound</span>
+  <span class="Identifier">initialWindow</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int32</span>      <span class="Comment">## per-stream initial receive window</span>
   <span class="Identifier">draining</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>            <span class="Comment">## graceful shutdown in progress</span></pre></dt>
   <dd>
     
@@ -999,7 +1017,8 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
                       <span class="Identifier">maxBody</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxBody</span><span class="Other">;</span> <span class="Identifier">sslCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                       <span class="Identifier">streamTimeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                       <span class="Identifier">streamThreshold</span> <span class="Other">=</span> <span class="Identifier">H2DefaultStreamThreshold</span><span class="Other">;</span>
-                      <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
+                      <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">autotuneCap</span> <span class="Other">=</span> <span class="Identifier">H2AutotuneCap</span><span class="Other">;</span>
+                      <span class="Identifier">initialWindow</span> <span class="Other">=</span> <span class="Identifier">H2DefaultWindowSize</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
@@ -1015,7 +1034,8 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
                       <span class="Identifier">maxBody</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxBody</span><span class="Other">;</span> <span class="Identifier">sslCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                       <span class="Identifier">streamTimeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                       <span class="Identifier">streamThreshold</span> <span class="Other">=</span> <span class="Identifier">H2DefaultStreamThreshold</span><span class="Other">;</span>
-                      <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
+                      <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">autotuneCap</span> <span class="Other">=</span> <span class="Identifier">H2AutotuneCap</span><span class="Other">;</span>
+                      <span class="Identifier">initialWindow</span> <span class="Other">=</span> <span class="Identifier">H2DefaultWindowSize</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1032,11 +1052,12 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
                <span class="Identifier">maxHeaderList</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxHeaderList</span><span class="Other">;</span>
                <span class="Identifier">maxBody</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxBody</span><span class="Other">;</span>
                <span class="Identifier">streamThreshold</span> <span class="Other">=</span> <span class="Identifier">H2DefaultStreamThreshold</span><span class="Other">;</span>
-               <span class="Identifier">connectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Conn"><span class="Identifier">H2Conn</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+               <span class="Identifier">connectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">autotuneCap</span> <span class="Other">=</span> <span class="Identifier">H2AutotuneCap</span><span class="Other">;</span>
+               <span class="Identifier">initialWindow</span> <span class="Other">=</span> <span class="Identifier">H2DefaultWindowSize</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Conn"><span class="Identifier">H2Conn</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    
+    <tt class="docutils literal"><span class="pre"><span class="Identifier">autotuneCap</span></span></tt> bounds per-stream receive-window growth (clamped to <tt class="docutils literal"><span class="pre"><span class="Identifier">H2DefaultWindowSize</span><span class="Operator">..</span><span class="Identifier">H2MaxWindowSize</span></span></tt>); <tt class="docutils literal"><span class="pre"><span class="Identifier">initialWindow</span></span></tt> is the per-stream starting receive window (clamped to <tt class="docutils literal"><span class="pre"><span class="FloatNumber">1.</span><span class="Operator">.</span><span class="Identifier">H2MaxWindowSize</span></span></tt>).
     
   </dd>
 </div>
@@ -1050,7 +1071,8 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
                  <span class="Identifier">maxBody</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxBody</span><span class="Other">;</span> <span class="Identifier">sslCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                  <span class="Identifier">streamTimeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                  <span class="Identifier">streamThreshold</span> <span class="Other">=</span> <span class="Identifier">H2DefaultStreamThreshold</span><span class="Other">;</span>
-                 <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
+                 <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">autotuneCap</span> <span class="Other">=</span> <span class="Identifier">H2AutotuneCap</span><span class="Other">;</span>
+                 <span class="Identifier">initialWindow</span> <span class="Other">=</span> <span class="Identifier">H2DefaultWindowSize</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
@@ -1066,11 +1088,12 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
                  <span class="Identifier">maxBody</span> <span class="Other">=</span> <span class="Identifier">H2DefaultMaxBody</span><span class="Other">;</span> <span class="Identifier">sslCtx</span><span class="Other">:</span> <a href="../net/tls.html#SslContext"><span class="Identifier">SslContext</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                  <span class="Identifier">streamTimeoutMs</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
                  <span class="Identifier">streamThreshold</span> <span class="Other">=</span> <span class="Identifier">H2DefaultStreamThreshold</span><span class="Other">;</span>
-                 <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                 <span class="Identifier">enableConnectProtocol</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">autotuneCap</span> <span class="Other">=</span> <span class="Identifier">H2AutotuneCap</span><span class="Other">;</span>
+                 <span class="Identifier">initialWindow</span> <span class="Other">=</span> <span class="Identifier">H2DefaultWindowSize</span><span class="Other">)</span><span class="Other">:</span> <a href="#H2Server"><span class="Identifier">H2Server</span></a> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Create an h2c server, or an Create an h2c server, or an <tt class="docutils literal"><span class="pre"><span class="Identifier">h2</span></span></tt> (TLS) server when <tt class="docutils literal"><span class="pre"><span class="Identifier">sslCtx</span></span></tt> is given. A TLS server advertises ALPN <tt class="docutils literal"><span class="pre"><span class="Punctuation">[</span><span class="StringLit">&quot;h2&quot;</span><span class="Punctuation">]</span></span></tt> only: peers negotiating anything else are closed after the handshake (H1 fallback on the same port is future work).
+    Create an h2c server, or an Create an h2c server, or an <tt class="docutils literal"><span class="pre"><span class="Identifier">h2</span></span></tt> (TLS) server when <tt class="docutils literal"><span class="pre"><span class="Identifier">sslCtx</span></span></tt> is given. A TLS server advertises ALPN <tt class="docutils literal"><span class="pre"><span class="Punctuation">[</span><span class="StringLit">&quot;h2&quot;</span><span class="Punctuation">]</span></span></tt> only: peers negotiating anything else are closed after the handshake (H1 fallback on the same port is future work). <tt class="docutils literal"><span class="pre"><span class="Identifier">autotuneCap</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">initialWindow</span></span></tt> tune per-stream receive-window growth; see <tt class="docutils literal"><span class="pre"><span class="Identifier">newH2Conn</span></span></tt>.
     
   </dd>
 </div>
@@ -1084,7 +1107,7 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Open a client-initiated stream and send the request. Returns the stream id, or -1 when refused (closed, GOAWAY received, no capacity, id exhaustion, HPACK failure) — the callback is NOT invoked on -1.
+    Open a client-initiated stream and send the request. Returns the stream id, or -1 when refused (closed, GOAWAY received or sent, no capacity, id exhaustion, HPACK failure) — the callback is NOT invoked on -1.
     
   </dd>
 </div>
@@ -1302,7 +1325,7 @@ Frame staging, teardown and response serializers run on the loop thread only (sy
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-11 14:43:56 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:05:00 UTC</small>
       </div>
     </div>
   </div>

@@ -74,10 +74,19 @@
                       ## ignored on memory-BIO backends (io_uring) where OpenSSL never sees
                       ## the fd and so cannot offload.
   ktlsZerocopySendfile*: bool ## Additionally set `SSL_OP_ENABLE_KTLS_TX_ZEROCOPY_SENDFILE`. Only
-                              ## meaningful alongside a `KtlsMode` other than `KtlsOff`.">SslContext</a></li>
+                              ## meaningful alongside a `KtlsMode` other than `KtlsOff`.
+  resumption*: bool ## Auto-carry the latest session onto the next client connection
+                    ## (`setSessionCache`). Loop-affine: use a client ctx from one loop
+                    ## thread when resumption is on.">SslContext</a></li>
 <li><a class="reference" href="#SslError" title="SslError = object of CatchableError">SslError</a></li>
 <li><a class="reference" href="#TlsRole" title="TlsRole = enum
   TlsServer, TlsClient">TlsRole</a></li>
+<li><a class="reference" href="#VerifyMode" title="VerifyMode = enum
+  VerifyNone,               ## Do not verify the peer (`SSL_VERIFY_NONE`).
+  VerifyPeer,               ## Verify the peer when it presents a cert.
+  VerifyRequire              ## Verify and abort the handshake when the peer
+                             ## presents no cert (`PEER | FAIL_IF_CLIENT_CERT`).
+                             ## On a client ctx this equals `VerifyPeer`.">VerifyMode</a></li>
 
     </ul>
   </details>
@@ -122,6 +131,14 @@
   <li><a class="reference" href="#ktlsTxActive%2CConnection" title="ktlsTxActive(conn: Connection): bool">ktlsTxActive(conn: Connection): bool</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">loadClientCert
+  <li><a class="reference" href="#loadClientCert%2CSslContext%2Cstring%2Cstring" title="loadClientCert(ctx: SslContext; certFile, keyFile: string)">loadClientCert(ctx: SslContext; certFile, keyFile: string)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">loadVerifyCaFile
+  <li><a class="reference" href="#loadVerifyCaFile%2CSslContext%2Cstring" title="loadVerifyCaFile(ctx: SslContext; caFile: string)">loadVerifyCaFile(ctx: SslContext; caFile: string)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">newClientTlsContext
   <li><a class="reference" href="#newClientTlsContext" title="newClientTlsContext(verifyPeer = true): SslContext">newClientTlsContext(verifyPeer = true): SslContext</a></li>
 
@@ -130,8 +147,44 @@
   <li><a class="reference" href="#newServerTlsContext%2Cstring%2Cstring" title="newServerTlsContext(certFile, keyFile: string): SslContext">newServerTlsContext(certFile, keyFile: string): SslContext</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">reloadCerts
+  <li><a class="reference" href="#reloadCerts%2CSslContext%2Cstring%2Cstring" title="reloadCerts(ctx: SslContext; certFile, keyFile: string)">reloadCerts(ctx: SslContext; certFile, keyFile: string)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">sessionCacheSize
+  <li><a class="reference" href="#sessionCacheSize%2CSslContext" title="sessionCacheSize(ctx: SslContext): int">sessionCacheSize(ctx: SslContext): int</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">setAlpnProtocols
   <li><a class="reference" href="#setAlpnProtocols%2CSslContext%2CopenArray%5Bstring%5D" title="setAlpnProtocols(ctx: SslContext; protos: openArray[string])">setAlpnProtocols(ctx: SslContext; protos: openArray[string])</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setCiphers
+  <li><a class="reference" href="#setCiphers%2CSslContext%2Cstring" title="setCiphers(ctx: SslContext; ciphers: string)">setCiphers(ctx: SslContext; ciphers: string)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setCipherSuites
+  <li><a class="reference" href="#setCipherSuites%2CSslContext%2Cstring" title="setCipherSuites(ctx: SslContext; suites: string)">setCipherSuites(ctx: SslContext; suites: string)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setSessionCache
+  <li><a class="reference" href="#setSessionCache%2CSslContext%2Cbool" title="setSessionCache(ctx: SslContext; on: bool = true)">setSessionCache(ctx: SslContext; on: bool = true)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setSessionIdContext
+  <li><a class="reference" href="#setSessionIdContext%2CSslContext%2Cstring" title="setSessionIdContext(ctx: SslContext; appId: string)">setSessionIdContext(ctx: SslContext; appId: string)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setSessionTimeout
+  <li><a class="reference" href="#setSessionTimeout%2CSslContext%2Cint" title="setSessionTimeout(ctx: SslContext; secs: int)">setSessionTimeout(ctx: SslContext; secs: int)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setVerifyMode
+  <li><a class="reference" href="#setVerifyMode%2CSslContext%2CVerifyMode" title="setVerifyMode(ctx: SslContext; mode: VerifyMode)">setVerifyMode(ctx: SslContext; mode: VerifyMode)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">tlsSessionReused
+  <li><a class="reference" href="#tlsSessionReused%2CConnection" title="tlsSessionReused(conn: Connection): bool">tlsSessionReused(conn: Connection): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">wrapTls
@@ -184,7 +237,10 @@
                       <span class="Comment">## ignored on memory-BIO backends (io_uring) where OpenSSL never sees</span>
                       <span class="Comment">## the fd and so cannot offload.</span>
   <span class="Identifier">ktlsZerocopySendfile</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Comment">## Additionally set `SSL_OP_ENABLE_KTLS_TX_ZEROCOPY_SENDFILE`. Only</span>
-                              <span class="Comment">## meaningful alongside a `KtlsMode` other than `KtlsOff`.</span></pre></dt>
+                              <span class="Comment">## meaningful alongside a `KtlsMode` other than `KtlsOff`.</span>
+  <span class="Identifier">resumption</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Comment">## Auto-carry the latest session onto the next client connection</span>
+                    <span class="Comment">## (`setSessionCache`). Loop-affine: use a client ctx from one loop</span>
+                    <span class="Comment">## thread when resumption is on.</span></pre></dt>
   <dd>
     
     
@@ -205,6 +261,19 @@
   <dd>
     
     
+    
+  </dd>
+</div>
+<div id="VerifyMode">
+  <dt><pre><a href="#VerifyMode"><span class="Identifier">VerifyMode</span></a> <span class="Other">=</span> <span class="Keyword">enum</span>
+  <span class="Identifier">VerifyNone</span><span class="Other">,</span>               <span class="Comment">## Do not verify the peer (`SSL_VERIFY_NONE`).</span>
+  <span class="Identifier">VerifyPeer</span><span class="Other">,</span>               <span class="Comment">## Verify the peer when it presents a cert.</span>
+  <span class="Identifier">VerifyRequire</span>              <span class="Comment">## Verify and abort the handshake when the peer</span>
+                             <span class="Comment">## presents no cert (`PEER | FAIL_IF_CLIENT_CERT`).</span>
+                             <span class="Comment">## On a client ctx this equals `VerifyPeer`.</span></pre></dt>
+  <dd>
+    
+    Server/client peer-verification policy for <tt class="docutils literal"><span class="pre"><span class="Identifier">setVerifyMode</span></span></tt>.
     
   </dd>
 </div>
@@ -324,6 +393,30 @@
 </div>
 
 </div>
+<div id="loadClientCert-procs-all">
+  <div id="loadClientCert,SslContext,string,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#loadClientCert%2CSslContext%2Cstring%2Cstring"><span class="Identifier">loadClientCert</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">certFile</span><span class="Other">,</span> <span class="Identifier">keyFile</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Install a certificate/key pair on a client ctx so the peer can verify us (mTLS). Also usable on a server ctx before any handshake. Raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt> on load or mismatch.
+    
+  </dd>
+</div>
+
+</div>
+<div id="loadVerifyCaFile-procs-all">
+  <div id="loadVerifyCaFile,SslContext,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#loadVerifyCaFile%2CSslContext%2Cstring"><span class="Identifier">loadVerifyCaFile</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">caFile</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Trust anchor bundle for verifying the peer (mTLS server side, or a client ctx instead of the system store). Raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt> when the file cannot be loaded.
+    
+  </dd>
+</div>
+
+</div>
 <div id="newClientTlsContext-procs-all">
   <div id="newClientTlsContext">
   <dt><pre><span class="Keyword">proc</span> <a href="#newClientTlsContext"><span class="Identifier">newClientTlsContext</span></a><span class="Other">(</span><span class="Identifier">verifyPeer</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span>
@@ -348,6 +441,29 @@
 </div>
 
 </div>
+<div id="reloadCerts-procs-all">
+  <div id="reloadCerts,SslContext,string,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#reloadCerts%2CSslContext%2Cstring%2Cstring"><span class="Identifier">reloadCerts</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">certFile</span><span class="Other">,</span> <span class="Identifier">keyFile</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Hot-swap the certificate/key pair on a live server ctx without restarting listeners: new handshakes use the new cert, existing connections are unaffected. Raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt> on load or mismatch; on failure the previous cert stays installed.
+    
+  </dd>
+</div>
+
+</div>
+<div id="sessionCacheSize-procs-all">
+  <div id="sessionCacheSize,SslContext">
+  <dt><pre><span class="Keyword">proc</span> <a href="#sessionCacheSize%2CSslContext"><span class="Identifier">sessionCacheSize</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Number of sessions currently in this ctx's session cache. Observability for resumption tests (grows after a full handshake as a client, or as a server with <tt class="docutils literal"><span class="pre"><span class="Identifier">setSessionCache</span></span></tt>). Always 0 on Windows.
+    
+  </dd>
+</div>
+
+</div>
 <div id="setAlpnProtocols-procs-all">
   <div id="setAlpnProtocols,SslContext,openArray[string]">
   <dt><pre><span class="Keyword">proc</span> <a href="#setAlpnProtocols%2CSslContext%2CopenArray%5Bstring%5D"><span class="Identifier">setAlpnProtocols</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">protos</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span><span class="Other">)</span> {.
@@ -355,6 +471,92 @@
   <dd>
     
     Advertise ALPN protocols (e.g. <tt class="docutils literal"><span class="pre"><span class="Punctuation">[</span><span class="StringLit">&quot;h2&quot;</span><span class="Punctuation">,</span> <span class="StringLit">&quot;http/1.1&quot;</span><span class="Punctuation">]</span></span></tt>). For servers this also installs the select callback preferring server order; for clients the list is applied per-<tt class="docutils literal"><span class="pre"><span class="Identifier">SSL</span><span class="Operator">*</span></span></tt> in <tt class="docutils literal"><span class="pre"><span class="Identifier">wrapTls</span></span></tt>.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setCiphers-procs-all">
+  <div id="setCiphers,SslContext,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setCiphers%2CSslContext%2Cstring"><span class="Identifier">setCiphers</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">ciphers</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Restrict the TLS &lt;= 1.2 cipher list (see <tt class="docutils literal"><span class="pre"><span class="Identifier">ciphers</span><span class="Punctuation">(</span><span class="DecNumber">1</span><span class="Punctuation">)</span></span></tt>). Raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt> when OpenSSL rejects the list (e.g. unknown cipher).
+    
+  </dd>
+</div>
+
+</div>
+<div id="setCipherSuites-procs-all">
+  <div id="setCipherSuites,SslContext,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setCipherSuites%2CSslContext%2Cstring"><span class="Identifier">setCipherSuites</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">suites</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Restrict the TLS 1.3 ciphersuites (see <tt class="docutils literal"><span class="pre"><span class="Identifier">ciphers</span><span class="Punctuation">(</span><span class="DecNumber">1</span><span class="Punctuation">)</span></span></tt>, e.g. <tt class="docutils literal"><span class="pre"><span class="StringLit">&quot;TLS_AES_128_GCM_SHA256&quot;</span></span></tt>). Raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt> when rejected.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setSessionCache-procs-all">
+  <div id="setSessionCache,SslContext,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setSessionCache%2CSslContext%2Cbool"><span class="Identifier">setSessionCache</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">on</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    <p>Enable session caching for resumption across connections sharing this ctx (client and server sides), plus automatic client-side carry-over: the latest server session is remembered via <tt class="docutils literal"><span class="pre"><span class="Identifier">new_session_cb</span></span></tt> and the next client <tt class="docutils literal"><span class="pre"><span class="Identifier">wrapTls</span></span></tt> offers it (<tt class="docutils literal"><span class="pre"><span class="Identifier">SSL_set_session</span></span></tt>), so a second connection from the same client ctx reports <tt class="docutils literal"><span class="pre"><span class="Identifier">tlsSessionReused</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>.</p>
+<p>Background: OpenSSL clients never offer cached sessions on their own (a fresh <tt class="docutils literal"><span class="pre"><span class="Identifier">SSL</span></span></tt> starts session-less and nothing consults the ctx cache), so without the carry-over <tt class="docutils literal"><span class="pre"><span class="Identifier">pre_shared_key</span></span></tt> is never sent. Loop-affine: use a resuming client ctx from one loop thread.</p>
+
+    
+  </dd>
+</div>
+
+</div>
+<div id="setSessionIdContext-procs-all">
+  <div id="setSessionIdContext,SslContext,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setSessionIdContext%2CSslContext%2Cstring"><span class="Identifier">setSessionIdContext</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">appId</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Application session-id context required for TLS &lt;= 1.2 server-side session-ID resumption (see <tt class="docutils literal"><span class="pre"><span class="Identifier">SSL_CTX_set_session_id_context</span><span class="Punctuation">(</span><span class="DecNumber">3</span><span class="Punctuation">)</span></span></tt>). Call once on a server ctx (e.g. <tt class="docutils literal"><span class="pre"><span class="Identifier">setSessionIdContext</span><span class="Punctuation">(</span><span class="Identifier">ctx</span><span class="Punctuation">,</span> <span class="StringLit">&quot;powpow&quot;</span><span class="Punctuation">)</span></span></tt>) before accepting connections when you use <tt class="docutils literal"><span class="pre"><span class="Identifier">setSessionCache</span></span></tt>.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setSessionTimeout-procs-all">
+  <div id="setSessionTimeout,SslContext,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setSessionTimeout%2CSslContext%2Cint"><span class="Identifier">setSessionTimeout</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">secs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    How long cached sessions stay resumable. Raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt> on negative values.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setVerifyMode-procs-all">
+  <div id="setVerifyMode,SslContext,VerifyMode">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setVerifyMode%2CSslContext%2CVerifyMode"><span class="Identifier">setVerifyMode</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">mode</span><span class="Other">:</span> <a href="#VerifyMode"><span class="Identifier">VerifyMode</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Set the peer-verification policy. <tt class="docutils literal"><span class="pre"><span class="Identifier">VerifyRequire</span></span></tt> on a server ctx aborts handshakes from clients that present no certificate; pair with <tt class="docutils literal"><span class="pre"><span class="Identifier">loadVerifyCaFile</span></span></tt> pointing at the client-CA bundle. On a client ctx <tt class="docutils literal"><span class="pre"><span class="Identifier">VerifyRequire</span></span></tt> behaves as <tt class="docutils literal"><span class="pre"><span class="Identifier">VerifyPeer</span></span></tt> (hostname checks still only apply when <tt class="docutils literal"><span class="pre"><span class="Identifier">wrapTls</span></span></tt> receives a <tt class="docutils literal"><span class="pre"><span class="Identifier">serverName</span></span></tt>).
+    
+  </dd>
+</div>
+
+</div>
+<div id="tlsSessionReused-procs-all">
+  <div id="tlsSessionReused,Connection">
+  <dt><pre><span class="Keyword">proc</span> <a href="#tlsSessionReused%2CConnection"><span class="Identifier">tlsSessionReused</span></a><span class="Other">(</span><span class="Identifier">conn</span><span class="Other">:</span> <a href="tcp.html#Connection"><span class="Identifier">Connection</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    True when this connection resumed a cached TLS session instead of a full handshake. Only meaningful once <tt class="docutils literal"><span class="pre"><span class="Identifier">isTlsActive</span></span></tt>; false otherwise. Used to verify <tt class="docutils literal"><span class="pre"><span class="Identifier">setSessionCache</span></span></tt> resumption in tests.
     
   </dd>
 </div>
@@ -386,7 +588,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-11 14:43:55 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:04:59 UTC</small>
       </div>
     </div>
   </div>

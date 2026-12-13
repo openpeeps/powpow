@@ -71,6 +71,11 @@
                ## not engage, so a silent regression to userspace crypto
                ## cannot masquerade as a working deployment.">KtlsMode</a></li>
 <li><a class="reference" href="#NetError" title="NetError = object of CatchableError">NetError</a></li>
+<li><a class="reference" href="#TcpInfo" title="TcpInfo = object
+  ok*: bool
+  rttUs*: uint32
+  cwnd*: uint32
+  retransmits*: uint32">TcpInfo</a></li>
 
     </ul>
   </details>
@@ -106,6 +111,10 @@
 </ul>
 <ul class="simple nested-toc-section">getSockLen
   <li><a class="reference" href="#getSockLen%2Cptr.Sockaddr_storage" title="getSockLen(addrBuf: ptr Sockaddr_storage): SockLen">getSockLen(addrBuf: ptr Sockaddr_storage): SockLen</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">getTcpInfo
+  <li><a class="reference" href="#getTcpInfo%2CSocketHandle" title="getTcpInfo(fd: SocketHandle): TcpInfo">getTcpInfo(fd: SocketHandle): TcpInfo</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">initNet
@@ -164,6 +173,12 @@
   <li><a class="reference" href="#setIpv6Only%2CSocketHandle" title="setIpv6Only(fd: SocketHandle)">setIpv6Only(fd: SocketHandle)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">setKeepAlive
+  <li><a class="reference" href="#setKeepAlive%2CSocketHandle%2Cbool%2Cint%2Cint%2Cint" title="setKeepAlive(fd: SocketHandle; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)">setKeepAlive(fd: SocketHandle; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">setNonBlocking
   <li><a class="reference" href="#setNonBlocking%2CSocketHandle" title="setNonBlocking(fd: SocketHandle)">setNonBlocking(fd: SocketHandle)</a></li>
 
@@ -188,8 +203,12 @@
   <li><a class="reference" href="#setTcpCork%2CSocketHandle%2Cbool" title="setTcpCork(fd: SocketHandle; enable: bool)">setTcpCork(fd: SocketHandle; enable: bool)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">setTcpFastOpen
+  <li><a class="reference" href="#setTcpFastOpen%2CSocketHandle%2Cint" title="setTcpFastOpen(fd: SocketHandle; queueLen: int = 5)">setTcpFastOpen(fd: SocketHandle; queueLen: int = 5)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">setTcpNoDelay
-  <li><a class="reference" href="#setTcpNoDelay%2CSocketHandle" title="setTcpNoDelay(fd: SocketHandle)">setTcpNoDelay(fd: SocketHandle)</a></li>
+  <li><a class="reference" href="#setTcpNoDelay%2CSocketHandle%2Cbool" title="setTcpNoDelay(fd: SocketHandle; on: bool = true)">setTcpNoDelay(fd: SocketHandle; on: bool = true)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">sockaddrFromIp
@@ -262,6 +281,18 @@
   <dd>
     
     
+    
+  </dd>
+</div>
+<div id="TcpInfo">
+  <dt><pre><a href="#TcpInfo"><span class="Identifier">TcpInfo</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <span class="Identifier">ok</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">rttUs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint32</span>
+  <span class="Identifier">cwnd</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint32</span>
+  <span class="Identifier">retransmits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint32</span></pre></dt>
+  <dd>
+    
+    Portable subset of kernel TCP introspection. <tt class="docutils literal"><span class="pre"><span class="Identifier">ok</span></span></tt> is false when the platform has no usable readout (e.g. non-Linux today) — all other fields are then zero. Linux fills rtt/cwnd/retransmits from <tt class="docutils literal"><span class="pre"><span class="Identifier">TCP_INFO</span></span></tt>; other OSes are documented gaps, not silent zeroes.
     
   </dd>
 </div>
@@ -378,6 +409,17 @@
   <dd>
     
     Return the correct socklen for the address family.
+    
+  </dd>
+</div>
+
+</div>
+<div id="getTcpInfo-procs-all">
+  <div id="getTcpInfo,SocketHandle">
+  <dt><pre><span class="Keyword">proc</span> <a href="#getTcpInfo%2CSocketHandle"><span class="Identifier">getTcpInfo</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span><span class="Other">:</span> <a href="#TcpInfo"><span class="Identifier">TcpInfo</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Read-only TCP introspection for observability (RTT, cwnd, retransmits). Linux: parsed from <tt class="docutils literal"><span class="pre"><span class="Identifier">TCP_INFO</span></span></tt> at stable ABI offsets (see below). Elsewhere: returns <tt class="docutils literal"><span class="pre"><span class="Identifier">ok</span> <span class="Operator">==</span> <span class="Identifier">false</span></span></tt>. Never raises.
     
   </dd>
 </div>
@@ -537,6 +579,19 @@
 </div>
 
 </div>
+<div id="setKeepAlive-procs-all">
+  <div id="setKeepAlive,SocketHandle,bool,int,int,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setKeepAlive%2CSocketHandle%2Cbool%2Cint%2Cint%2Cint"><span class="Identifier">setKeepAlive</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">on</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">idleSec</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">7200</span><span class="Other">;</span>
+                  <span class="Identifier">intervalSec</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">75</span><span class="Other">;</span> <span class="Identifier">count</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">9</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Toggle SO_KEEPALIVE and, where supported, tune idle/interval/probe-count. Tuning is best-effort per OS: Linux uses TCP_KEEPIDLE/TCP_KEEPINTVL/ TCP_KEEPCNT; macOS/BSD use TCP_KEEPALIVE/TCP_KEEPINTVL/TCP_KEEPCNT where present; Windows applies SO_KEEPALIVE only (use SIO_KEEPALIVE_VALS via WSAIoctl for fine tuning, out of scope here). Silently ignores errors.
+    
+  </dd>
+</div>
+
+</div>
 <div id="setNonBlocking-procs-all">
   <div id="setNonBlocking,SocketHandle">
   <dt><pre><span class="Keyword">proc</span> <a href="#setNonBlocking%2CSocketHandle"><span class="Identifier">setNonBlocking</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -609,12 +664,25 @@
 </div>
 
 </div>
-<div id="setTcpNoDelay-procs-all">
-  <div id="setTcpNoDelay,SocketHandle">
-  <dt><pre><span class="Keyword">proc</span> <a href="#setTcpNoDelay%2CSocketHandle"><span class="Identifier">setTcpNoDelay</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+<div id="setTcpFastOpen-procs-all">
+  <div id="setTcpFastOpen,SocketHandle,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setTcpFastOpen%2CSocketHandle%2Cint"><span class="Identifier">setTcpFastOpen</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">queueLen</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">5</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Disable Nagle's algorithm for lower latency. Silently ignores errors (e.g. on AF_UNIX sockets where TCP_NODELAY is not applicable).
+    Opt-in TCP_FASTOPEN (RFC 7413) where the kernel supports it. Best-effort: silently ignores errors (unsupported platform, non-TCP socket, missing privileges). No-op on Windows.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setTcpNoDelay-procs-all">
+  <div id="setTcpNoDelay,SocketHandle,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setTcpNoDelay%2CSocketHandle%2Cbool"><span class="Identifier">setTcpNoDelay</span></a><span class="Other">(</span><span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">;</span> <span class="Identifier">on</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Disable (or re-enable) Nagle's algorithm for lower latency. Silently ignores errors (e.g. on AF_UNIX sockets where TCP_NODELAY is not applicable).
     
   </dd>
 </div>
@@ -734,7 +802,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-11 14:43:55 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:04:59 UTC</small>
       </div>
     </div>
   </div>

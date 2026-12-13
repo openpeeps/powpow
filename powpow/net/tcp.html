@@ -243,6 +243,10 @@
 <li><a class="reference" href="#getLoop%2CTcpServer" title="getLoop(server: TcpServer): Loop">getLoop(server: TcpServer): Loop</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">getTcpInfo
+  <li><a class="reference" href="#getTcpInfo%2CConnection" title="getTcpInfo(conn: Connection): TcpInfo">getTcpInfo(conn: Connection): TcpInfo</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">injectFd
   <li><a class="reference" href="#injectFd%2CTcpServer%2CSocketHandle" title="injectFd(server: TcpServer; clientFd: SocketHandle)">injectFd(server: TcpServer; clientFd: SocketHandle)</a></li>
 
@@ -316,12 +320,26 @@
   <li><a class="reference" href="#setBatching%2CConnection%2Cbool" title="setBatching(conn: Connection; on: bool)">setBatching(conn: Connection; on: bool)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">setKeepAlive
+  <li><a class="reference" href="#setKeepAlive%2CConnection%2Cbool%2Cint%2Cint%2Cint" title="setKeepAlive(conn: Connection; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)">setKeepAlive(conn: Connection; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setNoDelay
+  <li><a class="reference" href="#setNoDelay%2CConnection%2Cbool" title="setNoDelay(conn: Connection; on: bool = true)">setNoDelay(conn: Connection; on: bool = true)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">setRecvBufferSize
   <li><a class="reference" href="#setRecvBufferSize%2CConnection%2Cint" title="setRecvBufferSize(conn: Connection; bytes: int)">setRecvBufferSize(conn: Connection; bytes: int)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">setSendBufferSize
   <li><a class="reference" href="#setSendBufferSize%2CConnection%2Cint" title="setSendBufferSize(conn: Connection; bytes: int)">setSendBufferSize(conn: Connection; bytes: int)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setTcpFastOpen
+  <li><a class="reference" href="#setTcpFastOpen%2CConnection%2Cint" title="setTcpFastOpen(conn: Connection; queueLen: int = 5)">setTcpFastOpen(conn: Connection; queueLen: int = 5)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">shutdown
@@ -824,6 +842,17 @@
 </div>
 
 </div>
+<div id="getTcpInfo-procs-all">
+  <div id="getTcpInfo,Connection">
+  <dt><pre><span class="Keyword">proc</span> <a href="#getTcpInfo%2CConnection"><span class="Identifier">getTcpInfo</span></a><span class="Other">(</span><span class="Identifier">conn</span><span class="Other">:</span> <a href="#Connection"><span class="Identifier">Connection</span></a><span class="Other">)</span><span class="Other">:</span> <a href="common.html#TcpInfo"><span class="Identifier">TcpInfo</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Read-only TCP introspection (RTT/cwnd/retransmits). Returns <tt class="docutils literal"><span class="pre"><span class="Identifier">ok</span> <span class="Operator">==</span> <span class="Identifier">false</span></span></tt> off Linux or when not connected. Never raises.
+    
+  </dd>
+</div>
+
+</div>
 <div id="injectFd-procs-all">
   <div id="injectFd,TcpServer,SocketHandle">
   <dt><pre><span class="Keyword">proc</span> <a href="#injectFd%2CTcpServer%2CSocketHandle"><span class="Identifier">injectFd</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#TcpServer"><span class="Identifier">TcpServer</span></a><span class="Other">;</span> <span class="Identifier">clientFd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.
@@ -1045,6 +1074,31 @@
 </div>
 
 </div>
+<div id="setKeepAlive-procs-all">
+  <div id="setKeepAlive,Connection,bool,int,int,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setKeepAlive%2CConnection%2Cbool%2Cint%2Cint%2Cint"><span class="Identifier">setKeepAlive</span></a><span class="Other">(</span><span class="Identifier">conn</span><span class="Other">:</span> <a href="#Connection"><span class="Identifier">Connection</span></a><span class="Other">;</span> <span class="Identifier">on</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">idleSec</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">7200</span><span class="Other">;</span>
+                  <span class="Identifier">intervalSec</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">75</span><span class="Other">;</span> <span class="Identifier">count</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">9</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Toggle TCP keepalive with optional idle/interval/count tuning. Best-effort per OS (see <tt class="docutils literal"><span class="pre"><span class="Identifier">setKeepAlive</span></span></tt> in net/common). No-op when not connected.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setNoDelay-procs-all">
+  <div id="setNoDelay,Connection,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setNoDelay%2CConnection%2Cbool"><span class="Identifier">setNoDelay</span></a><span class="Other">(</span><span class="Identifier">conn</span><span class="Other">:</span> <a href="#Connection"><span class="Identifier">Connection</span></a><span class="Other">;</span> <span class="Identifier">on</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Toggle Nagle's algorithm on a live connection. No-op when not connected.
+    
+  </dd>
+</div>
+
+</div>
 <div id="setRecvBufferSize-procs-all">
   <div id="setRecvBufferSize,Connection,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#setRecvBufferSize%2CConnection%2Cint"><span class="Identifier">setRecvBufferSize</span></a><span class="Other">(</span><span class="Identifier">conn</span><span class="Other">:</span> <a href="#Connection"><span class="Identifier">Connection</span></a><span class="Other">;</span> <span class="Identifier">bytes</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -1064,6 +1118,18 @@
   <dd>
     
     Hint the kernel send-buffer size for this connection (see <tt class="docutils literal"><span class="pre"><span class="Identifier">setSendBufferSize</span></span></tt> in net/common). Prefer modest values; an explicit size can cap autotuning. No-op when not connected.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setTcpFastOpen-procs-all">
+  <div id="setTcpFastOpen,Connection,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setTcpFastOpen%2CConnection%2Cint"><span class="Identifier">setTcpFastOpen</span></a><span class="Other">(</span><span class="Identifier">conn</span><span class="Other">:</span> <a href="#Connection"><span class="Identifier">Connection</span></a><span class="Other">;</span> <span class="Identifier">queueLen</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">5</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Opt-in TCP_FASTOPEN on a live connection. Best-effort, silently ignores unsupported platforms. No-op when not connected.
     
   </dd>
 </div>
@@ -1179,7 +1245,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-11 14:43:55 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:04:59 UTC</small>
       </div>
     </div>
   </div>

@@ -21,57 +21,61 @@ nim	getClientIp	powpow/net/tcp.html#getClientIp,Connection	proc getClientIp(conn
 nim	getClientSockAddr	powpow/net/tcp.html#getClientSockAddr,Connection	proc getClientSockAddr(conn: Connection): Sockaddr_storage		333
 nim	setSendBufferSize	powpow/net/tcp.html#setSendBufferSize,Connection,int	proc setSendBufferSize(conn: Connection; bytes: int)		337
 nim	setRecvBufferSize	powpow/net/tcp.html#setRecvBufferSize,Connection,int	proc setRecvBufferSize(conn: Connection; bytes: int)		344
-nim	driveHandshake	powpow/net/tcp.html#driveHandshake,Connection	proc driveHandshake(conn: Connection): bool		2454
-nim	tlsRead	powpow/net/tcp.html#tlsRead,Connection,pointer,int	proc tlsRead(conn: Connection; buf: pointer; count: int): int		2455
-nim	tlsWrite	powpow/net/tcp.html#tlsWrite,Connection,pointer,int	proc tlsWrite(conn: Connection; buf: pointer; count: int): int		2456
-nim	tlsFree	powpow/net/tcp.html#tlsFree,Connection	proc tlsFree(conn: Connection)		2457
-nim	close	powpow/net/tcp.html#close,Connection	proc close(conn: Connection)		2461
-nim	flushWriteBuffer	powpow/net/tcp.html#flushWriteBuffer,Connection	proc flushWriteBuffer(conn: Connection): bool		2507
-nim	pendingBytes	powpow/net/tcp.html#pendingBytes,Connection	proc pendingBytes(conn: Connection): int		2533
-nim	refreshKtlsState	powpow/net/tcp.html#refreshKtlsState,Connection	proc refreshKtlsState(conn: Connection)		2558
-nim	ktlsTxOffloaded	powpow/net/tcp.html#ktlsTxOffloaded,Connection	proc ktlsTxOffloaded(conn: Connection): bool		2595
-nim	ktlsRxOffloaded	powpow/net/tcp.html#ktlsRxOffloaded,Connection	proc ktlsRxOffloaded(conn: Connection): bool		2602
-nim	setBatching	powpow/net/tcp.html#setBatching,Connection,bool	proc setBatching(conn: Connection; on: bool)		2725
-nim	send	powpow/net/tcp.html#send,Connection,openArray[byte]	proc send(conn: Connection; data: openArray[byte]): int		2739
-nim	send	powpow/net/tcp.html#send,Connection,string	proc send(conn: Connection; data: string): int		2824
-nim	sendv	powpow/net/tcp.html#sendv,Connection,openArray[tuple[ptr.UncheckedArray[byte],int]]	proc sendv(conn: Connection;\n      parts: openArray[tuple[data: ptr UncheckedArray[byte], len: int]]): int		2827
-nim	shutdown	powpow/net/tcp.html#shutdown,Connection	proc shutdown(conn: Connection)		3022
-nim	finCloseNow	powpow/net/tcp.html#finCloseNow,Connection	proc finCloseNow(conn: Connection)		3033
-nim	closeAfterDrain	powpow/net/tcp.html#closeAfterDrain,Connection	proc closeAfterDrain(conn: Connection)		3067
-nim	closeAfterSend	powpow/net/tcp.html#closeAfterSend,Connection	proc closeAfterSend(conn: Connection)		3100
-nim	closeAndRelease	powpow/net/tcp.html#closeAndRelease,Connection	proc closeAndRelease(conn: Connection)		3112
-nim	continueSendFile	powpow/net/tcp.html#continueSendFile,Connection	proc continueSendFile(conn: Connection): bool		3138
-nim	sendFileActive	powpow/net/tcp.html#sendFileActive,Connection	proc sendFileActive(conn: Connection): bool		3173
-nim	cancelSendFile	powpow/net/tcp.html#cancelSendFile,Connection	proc cancelSendFile(conn: Connection)		3177
-nim	sendFile	powpow/net/tcp.html#sendFile,Connection,cint,int64,int64,proc),proc(string)	proc sendFile(conn: Connection; fd: cint; offset: int64; length: int64;\n         keepOpen = false; onComplete: proc () {.closure, gcsafe.} = nil;\n         onError: proc (msg: string) {.closure, gcsafe.} = nil): bool		3188
-nim	createListenSocket	powpow/net/tcp.html#createListenSocket,string,int	proc createListenSocket(address: string; port: int): SocketHandle		3415
-nim	adoptListenFd	powpow/net/tcp.html#adoptListenFd,TcpServer,SocketHandle	proc adoptListenFd(server: TcpServer; fd: SocketHandle)		3443
-nim	listen	powpow/net/tcp.html#listen,TcpServer,string,int	proc listen(server: TcpServer; address: string; port: int)		3460
-nim	listenUnix	powpow/net/tcp.html#listenUnix,TcpServer,string,int	proc listenUnix(server: TcpServer; path: string; mode: int = 0o000000000660)		3470
-nim	close	powpow/net/tcp.html#close,TcpServer	proc close(server: TcpServer)		3507
-nim	injectFd	powpow/net/tcp.html#injectFd,TcpServer,SocketHandle	proc injectFd(server: TcpServer; clientFd: SocketHandle)		3534
-nim	newTcpServer	powpow/net/tcp.html#newTcpServer,Loop,OnData,OnAccept,OnClose	proc newTcpServer(loop: Loop; onData: OnData; onAccept: OnAccept = nil;\n             onClose: OnClose = nil): TcpServer		3546
-nim	connect	powpow/net/tcp.html#connect,Loop,string,int,proc(Connection),OnData,OnClose,OnError	proc connect(loop: Loop; address: string; port: int;\n        onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n        onClose: OnClose = nil; onError: OnError = nil)		3604
-nim	connectHe	powpow/net/tcp.html#connectHe,Loop,string,int,proc(Connection),OnData,OnClose,OnError	proc connectHe(loop: Loop; address: string; port: int;\n          onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n          onClose: OnClose = nil; onError: OnError = nil)		3765
-nim	connectUnix	powpow/net/tcp.html#connectUnix,Loop,string,proc(Connection),OnData,OnClose	proc connectUnix(loop: Loop; path: string;\n            onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n            onClose: OnClose = nil)		3984
-nim	newTcpServer	powpow/net/tcp.html#newTcpServer,OnData,OnAccept,OnClose	proc newTcpServer(onData: OnData; onAccept: OnAccept = nil; onClose: OnClose = nil): TcpServer		4094
-nim	getLoop	powpow/net/tcp.html#getLoop,TcpServer	proc getLoop(server: TcpServer): Loop		4104
-nim	getLoop	powpow/net/tcp.html#getLoop,Connection	proc getLoop(conn: Connection): Loop		4108
-nim	run	powpow/net/tcp.html#run,TcpServer	proc run(server: TcpServer)		4112
-nim	run	powpow/net/tcp.html#run,Connection	proc run(conn: Connection)		4119
-nim	stop	powpow/net/tcp.html#stop,TcpServer	proc stop(server: TcpServer)		4126
-nim	stop	powpow/net/tcp.html#stop,Connection	proc stop(conn: Connection)		4131
-nim	start	powpow/net/tcp.html#start,TcpServer,string,int	proc start(server: TcpServer; address: string; port: int)		4135
-nim	startUnix	powpow/net/tcp.html#startUnix,TcpServer,string,int	proc startUnix(server: TcpServer; path: string; mode: int = 0o000000000660)		4141
-nim	connect	powpow/net/tcp.html#connect,string,int,proc(Connection),OnData,OnClose,OnError	proc connect(address: string; port: int;\n        onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n        onClose: OnClose = nil; onError: OnError = nil)		4146
-nim	connectHe	powpow/net/tcp.html#connectHe,string,int,proc(Connection),OnData,OnClose,OnError	proc connectHe(address: string; port: int;\n          onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n          onClose: OnClose = nil; onError: OnError = nil)		4184
-nim	connectUnix	powpow/net/tcp.html#connectUnix,string,proc(Connection),OnData,OnClose	proc connectUnix(path: string; onConnect: proc (conn: Connection) {.closure.};\n            onData: OnData; onClose: OnClose = nil)		4221
-nimgrp	getloop	powpow/net/tcp.html#getLoop-procs-all	proc		4104
-nimgrp	close	powpow/net/tcp.html#close-procs-all	proc		2461
-nimgrp	connect	powpow/net/tcp.html#connect-procs-all	proc		3604
-nimgrp	newtcpserver	powpow/net/tcp.html#newTcpServer-procs-all	proc		3546
-nimgrp	send	powpow/net/tcp.html#send-procs-all	proc		2739
-nimgrp	stop	powpow/net/tcp.html#stop-procs-all	proc		4126
-nimgrp	run	powpow/net/tcp.html#run-procs-all	proc		4112
-nimgrp	connectunix	powpow/net/tcp.html#connectUnix-procs-all	proc		3984
-nimgrp	connecthe	powpow/net/tcp.html#connectHe-procs-all	proc		3765
+nim	setNoDelay	powpow/net/tcp.html#setNoDelay,Connection,bool	proc setNoDelay(conn: Connection; on: bool = true)		349
+nim	setKeepAlive	powpow/net/tcp.html#setKeepAlive,Connection,bool,int,int,int	proc setKeepAlive(conn: Connection; on: bool = true; idleSec: int = 7200;\n             intervalSec: int = 75; count: int = 9)		354
+nim	setTcpFastOpen	powpow/net/tcp.html#setTcpFastOpen,Connection,int	proc setTcpFastOpen(conn: Connection; queueLen: int = 5)		362
+nim	getTcpInfo	powpow/net/tcp.html#getTcpInfo,Connection	proc getTcpInfo(conn: Connection): TcpInfo		368
+nim	driveHandshake	powpow/net/tcp.html#driveHandshake,Connection	proc driveHandshake(conn: Connection): bool		2481
+nim	tlsRead	powpow/net/tcp.html#tlsRead,Connection,pointer,int	proc tlsRead(conn: Connection; buf: pointer; count: int): int		2482
+nim	tlsWrite	powpow/net/tcp.html#tlsWrite,Connection,pointer,int	proc tlsWrite(conn: Connection; buf: pointer; count: int): int		2483
+nim	tlsFree	powpow/net/tcp.html#tlsFree,Connection	proc tlsFree(conn: Connection)		2484
+nim	close	powpow/net/tcp.html#close,Connection	proc close(conn: Connection)		2488
+nim	flushWriteBuffer	powpow/net/tcp.html#flushWriteBuffer,Connection	proc flushWriteBuffer(conn: Connection): bool		2534
+nim	pendingBytes	powpow/net/tcp.html#pendingBytes,Connection	proc pendingBytes(conn: Connection): int		2560
+nim	refreshKtlsState	powpow/net/tcp.html#refreshKtlsState,Connection	proc refreshKtlsState(conn: Connection)		2585
+nim	ktlsTxOffloaded	powpow/net/tcp.html#ktlsTxOffloaded,Connection	proc ktlsTxOffloaded(conn: Connection): bool		2622
+nim	ktlsRxOffloaded	powpow/net/tcp.html#ktlsRxOffloaded,Connection	proc ktlsRxOffloaded(conn: Connection): bool		2629
+nim	setBatching	powpow/net/tcp.html#setBatching,Connection,bool	proc setBatching(conn: Connection; on: bool)		2752
+nim	send	powpow/net/tcp.html#send,Connection,openArray[byte]	proc send(conn: Connection; data: openArray[byte]): int		2766
+nim	send	powpow/net/tcp.html#send,Connection,string	proc send(conn: Connection; data: string): int		2851
+nim	sendv	powpow/net/tcp.html#sendv,Connection,openArray[tuple[ptr.UncheckedArray[byte],int]]	proc sendv(conn: Connection;\n      parts: openArray[tuple[data: ptr UncheckedArray[byte], len: int]]): int		2854
+nim	shutdown	powpow/net/tcp.html#shutdown,Connection	proc shutdown(conn: Connection)		3049
+nim	finCloseNow	powpow/net/tcp.html#finCloseNow,Connection	proc finCloseNow(conn: Connection)		3060
+nim	closeAfterDrain	powpow/net/tcp.html#closeAfterDrain,Connection	proc closeAfterDrain(conn: Connection)		3094
+nim	closeAfterSend	powpow/net/tcp.html#closeAfterSend,Connection	proc closeAfterSend(conn: Connection)		3127
+nim	closeAndRelease	powpow/net/tcp.html#closeAndRelease,Connection	proc closeAndRelease(conn: Connection)		3139
+nim	continueSendFile	powpow/net/tcp.html#continueSendFile,Connection	proc continueSendFile(conn: Connection): bool		3165
+nim	sendFileActive	powpow/net/tcp.html#sendFileActive,Connection	proc sendFileActive(conn: Connection): bool		3200
+nim	cancelSendFile	powpow/net/tcp.html#cancelSendFile,Connection	proc cancelSendFile(conn: Connection)		3204
+nim	sendFile	powpow/net/tcp.html#sendFile,Connection,cint,int64,int64,proc),proc(string)	proc sendFile(conn: Connection; fd: cint; offset: int64; length: int64;\n         keepOpen = false; onComplete: proc () {.closure, gcsafe.} = nil;\n         onError: proc (msg: string) {.closure, gcsafe.} = nil): bool		3215
+nim	createListenSocket	powpow/net/tcp.html#createListenSocket,string,int	proc createListenSocket(address: string; port: int): SocketHandle		3442
+nim	adoptListenFd	powpow/net/tcp.html#adoptListenFd,TcpServer,SocketHandle	proc adoptListenFd(server: TcpServer; fd: SocketHandle)		3470
+nim	listen	powpow/net/tcp.html#listen,TcpServer,string,int	proc listen(server: TcpServer; address: string; port: int)		3487
+nim	listenUnix	powpow/net/tcp.html#listenUnix,TcpServer,string,int	proc listenUnix(server: TcpServer; path: string; mode: int = 0o000000000660)		3497
+nim	close	powpow/net/tcp.html#close,TcpServer	proc close(server: TcpServer)		3534
+nim	injectFd	powpow/net/tcp.html#injectFd,TcpServer,SocketHandle	proc injectFd(server: TcpServer; clientFd: SocketHandle)		3561
+nim	newTcpServer	powpow/net/tcp.html#newTcpServer,Loop,OnData,OnAccept,OnClose	proc newTcpServer(loop: Loop; onData: OnData; onAccept: OnAccept = nil;\n             onClose: OnClose = nil): TcpServer		3573
+nim	connect	powpow/net/tcp.html#connect,Loop,string,int,proc(Connection),OnData,OnClose,OnError	proc connect(loop: Loop; address: string; port: int;\n        onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n        onClose: OnClose = nil; onError: OnError = nil)		3631
+nim	connectHe	powpow/net/tcp.html#connectHe,Loop,string,int,proc(Connection),OnData,OnClose,OnError	proc connectHe(loop: Loop; address: string; port: int;\n          onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n          onClose: OnClose = nil; onError: OnError = nil)		3792
+nim	connectUnix	powpow/net/tcp.html#connectUnix,Loop,string,proc(Connection),OnData,OnClose	proc connectUnix(loop: Loop; path: string;\n            onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n            onClose: OnClose = nil)		4011
+nim	newTcpServer	powpow/net/tcp.html#newTcpServer,OnData,OnAccept,OnClose	proc newTcpServer(onData: OnData; onAccept: OnAccept = nil; onClose: OnClose = nil): TcpServer		4121
+nim	getLoop	powpow/net/tcp.html#getLoop,TcpServer	proc getLoop(server: TcpServer): Loop		4131
+nim	getLoop	powpow/net/tcp.html#getLoop,Connection	proc getLoop(conn: Connection): Loop		4135
+nim	run	powpow/net/tcp.html#run,TcpServer	proc run(server: TcpServer)		4139
+nim	run	powpow/net/tcp.html#run,Connection	proc run(conn: Connection)		4146
+nim	stop	powpow/net/tcp.html#stop,TcpServer	proc stop(server: TcpServer)		4153
+nim	stop	powpow/net/tcp.html#stop,Connection	proc stop(conn: Connection)		4158
+nim	start	powpow/net/tcp.html#start,TcpServer,string,int	proc start(server: TcpServer; address: string; port: int)		4162
+nim	startUnix	powpow/net/tcp.html#startUnix,TcpServer,string,int	proc startUnix(server: TcpServer; path: string; mode: int = 0o000000000660)		4168
+nim	connect	powpow/net/tcp.html#connect,string,int,proc(Connection),OnData,OnClose,OnError	proc connect(address: string; port: int;\n        onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n        onClose: OnClose = nil; onError: OnError = nil)		4173
+nim	connectHe	powpow/net/tcp.html#connectHe,string,int,proc(Connection),OnData,OnClose,OnError	proc connectHe(address: string; port: int;\n          onConnect: proc (conn: Connection) {.closure.}; onData: OnData;\n          onClose: OnClose = nil; onError: OnError = nil)		4211
+nim	connectUnix	powpow/net/tcp.html#connectUnix,string,proc(Connection),OnData,OnClose	proc connectUnix(path: string; onConnect: proc (conn: Connection) {.closure.};\n            onData: OnData; onClose: OnClose = nil)		4248
+nimgrp	getloop	powpow/net/tcp.html#getLoop-procs-all	proc		4131
+nimgrp	close	powpow/net/tcp.html#close-procs-all	proc		2488
+nimgrp	newtcpserver	powpow/net/tcp.html#newTcpServer-procs-all	proc		3573
+nimgrp	connecthe	powpow/net/tcp.html#connectHe-procs-all	proc		3792
+nimgrp	connect	powpow/net/tcp.html#connect-procs-all	proc		3631
+nimgrp	send	powpow/net/tcp.html#send-procs-all	proc		2766
+nimgrp	stop	powpow/net/tcp.html#stop-procs-all	proc		4153
+nimgrp	run	powpow/net/tcp.html#run-procs-all	proc		4139
+nimgrp	connectunix	powpow/net/tcp.html#connectUnix-procs-all	proc		4011

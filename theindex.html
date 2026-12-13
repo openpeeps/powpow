@@ -159,6 +159,10 @@
 <li><a class="reference external"
           data-doc-search-tag="ws: proc buildHandshakeResponse(acceptKey: string; extensions: string = &quot;&quot;): string" href="powpow/proto/ws.html#buildHandshakeResponse%2Cstring%2Cstring">ws: proc buildHandshakeResponse(acceptKey: string; extensions: string = &quot;&quot;): string</a></li>
           </ul></dd>
+<dt><a name="bumpStat" href="#bumpStat"><span>bumpStat:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="loop: template bumpStat(loop, field: untyped)" href="powpow/loop.html#bumpStat.t%2Cuntyped%2Cuntyped">loop: template bumpStat(loop, field: untyped)</a></li>
+          </ul></dd>
 <dt><a name="Callback" href="#Callback"><span>Callback:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="types: type Callback" href="powpow/types.html#Callback">types: type Callback</a></li>
@@ -320,14 +324,18 @@
 <dt><a name="connectH2" href="#connectH2"><span>connectH2:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="http2client: proc connectH2(loop: Loop; host: string; port: int;
-          onConn: proc (c: H2ClientConn; err: string) {.closure.})" href="powpow/proto/http2client.html#connectH2%2CLoop%2Cstring%2Cint%2Cproc%28H2ClientConn%2Cstring%29">http2client: proc connectH2(loop: Loop; host: string; port: int;
-          onConn: proc (c: H2ClientConn; err: string) {.closure.})</a></li>
+          onConn: proc (c: H2ClientConn; err: string) {.closure.};
+          autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize)" href="powpow/proto/http2client.html#connectH2%2CLoop%2Cstring%2Cint%2Cproc%28H2ClientConn%2Cstring%29">http2client: proc connectH2(loop: Loop; host: string; port: int;
+          onConn: proc (c: H2ClientConn; err: string) {.closure.};
+          autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize)</a></li>
           </ul></dd>
 <dt><a name="connectH2Tls" href="#connectH2Tls"><span>connectH2Tls:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="http2client: proc connectH2Tls(loop: Loop; host: string; port: int; tlsCtx: SslContext;
-             onConn: proc (c: H2ClientConn; err: string) {.closure.})" href="powpow/proto/http2client.html#connectH2Tls%2CLoop%2Cstring%2Cint%2CSslContext%2Cproc%28H2ClientConn%2Cstring%29">http2client: proc connectH2Tls(loop: Loop; host: string; port: int; tlsCtx: SslContext;
-             onConn: proc (c: H2ClientConn; err: string) {.closure.})</a></li>
+             onConn: proc (c: H2ClientConn; err: string) {.closure.};
+             autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize)" href="powpow/proto/http2client.html#connectH2Tls%2CLoop%2Cstring%2Cint%2CSslContext%2Cproc%28H2ClientConn%2Cstring%29">http2client: proc connectH2Tls(loop: Loop; host: string; port: int; tlsCtx: SslContext;
+             onConn: proc (c: H2ClientConn; err: string) {.closure.};
+             autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize)</a></li>
           </ul></dd>
 <dt><a name="connectHe" href="#connectHe"><span>connectHe:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -545,23 +553,23 @@
           </ul></dd>
 <dt><a name="delete" href="#delete"><span>delete:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc delete(client`gensym113: AsyncH2Client; host`gensym113: string;
-       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
-       headers`gensym113: openArray[(string, string)] = [];
-       timeoutMs`gensym113 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc delete(client`gensym113: AsyncH2Client; host`gensym113: string;
-       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
-       headers`gensym113: openArray[(string, string)] = [];
-       timeoutMs`gensym113 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc delete(client`gensym129: AsyncH2Client; host`gensym129: string;
+       port`gensym129: int; tls`gensym129: bool; path`gensym129: string;
+       headers`gensym129: openArray[(string, string)] = [];
+       timeoutMs`gensym129 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc delete(client`gensym129: AsyncH2Client; host`gensym129: string;
+       port`gensym129: int; tls`gensym129: bool; path`gensym129: string;
+       headers`gensym129: openArray[(string, string)] = [];
+       timeoutMs`gensym129 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
-          data-doc-search-tag="http2client: proc delete(client`gensym113: AsyncH2Client; host`gensym113: string;
-       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
-       body`gensym113: string;
-       headers`gensym113: openArray[(string, string)] = [];
-       timeoutMs`gensym113 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc delete(client`gensym113: AsyncH2Client; host`gensym113: string;
-       port`gensym113: int; tls`gensym113: bool; path`gensym113: string;
-       body`gensym113: string;
-       headers`gensym113: openArray[(string, string)] = [];
-       timeoutMs`gensym113 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc delete(client`gensym129: AsyncH2Client; host`gensym129: string;
+       port`gensym129: int; tls`gensym129: bool; path`gensym129: string;
+       body`gensym129: string;
+       headers`gensym129: openArray[(string, string)] = [];
+       timeoutMs`gensym129 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#delete%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc delete(client`gensym129: AsyncH2Client; host`gensym129: string;
+       port`gensym129: int; tls`gensym129: bool; path`gensym129: string;
+       body`gensym129: string;
+       headers`gensym129: openArray[(string, string)] = [];
+       timeoutMs`gensym129 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpclient: proc delete(client`gensym289: AsyncHttpClient; url`gensym289: string;
        headers`gensym289: openArray[(string, string)] = [];
@@ -645,6 +653,10 @@
           </ul></dd>
 <dt><a name="drain" href="#drain"><span>drain:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
+          data-doc-search-tag="http2client: proc drain(pool: H2ClientPool; timeoutMs = 30000;
+      onDrained: proc () {.closure, gcsafe.} = nil)" href="powpow/proto/http2client.html#drain%2CH2ClientPool%2Cint%2Cproc%29">http2client: proc drain(pool: H2ClientPool; timeoutMs = 30000;
+      onDrained: proc () {.closure, gcsafe.} = nil)</a></li>
+          <li><a class="reference external"
           data-doc-search-tag="http2conn: proc drain(s: H2Server; timeoutMs = 30000; onDrained: H2DrainCallback = nil)" href="powpow/proto/http2conn.html#drain%2CH2Server%2Cint%2CH2DrainCallback">http2conn: proc drain(s: H2Server; timeoutMs = 30000; onDrained: H2DrainCallback = nil)</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpserver: proc drain(server: HttpServer; timeoutMs = 30000; onDrained: DrainCallback = nil)" href="powpow/proto/httpserver.html#drain%2CHttpServer%2Cint%2CDrainCallback">httpserver: proc drain(server: HttpServer; timeoutMs = 30000; onDrained: DrainCallback = nil)</a></li>
@@ -1013,23 +1025,23 @@
           </ul></dd>
 <dt><a name="get" href="#get"><span>get:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc get(client`gensym110: AsyncH2Client; host`gensym110: string;
-    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
-    headers`gensym110: openArray[(string, string)] = [];
-    timeoutMs`gensym110 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc get(client`gensym110: AsyncH2Client; host`gensym110: string;
-    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
-    headers`gensym110: openArray[(string, string)] = [];
-    timeoutMs`gensym110 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc get(client`gensym126: AsyncH2Client; host`gensym126: string;
+    port`gensym126: int; tls`gensym126: bool; path`gensym126: string;
+    headers`gensym126: openArray[(string, string)] = [];
+    timeoutMs`gensym126 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc get(client`gensym126: AsyncH2Client; host`gensym126: string;
+    port`gensym126: int; tls`gensym126: bool; path`gensym126: string;
+    headers`gensym126: openArray[(string, string)] = [];
+    timeoutMs`gensym126 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
-          data-doc-search-tag="http2client: proc get(client`gensym110: AsyncH2Client; host`gensym110: string;
-    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
-    body`gensym110: string;
-    headers`gensym110: openArray[(string, string)] = [];
-    timeoutMs`gensym110 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc get(client`gensym110: AsyncH2Client; host`gensym110: string;
-    port`gensym110: int; tls`gensym110: bool; path`gensym110: string;
-    body`gensym110: string;
-    headers`gensym110: openArray[(string, string)] = [];
-    timeoutMs`gensym110 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc get(client`gensym126: AsyncH2Client; host`gensym126: string;
+    port`gensym126: int; tls`gensym126: bool; path`gensym126: string;
+    body`gensym126: string;
+    headers`gensym126: openArray[(string, string)] = [];
+    timeoutMs`gensym126 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#get%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc get(client`gensym126: AsyncH2Client; host`gensym126: string;
+    port`gensym126: int; tls`gensym126: bool; path`gensym126: string;
+    body`gensym126: string;
+    headers`gensym126: openArray[(string, string)] = [];
+    timeoutMs`gensym126 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpclient: proc get(client`gensym286: AsyncHttpClient; url`gensym286: string;
     headers`gensym286: openArray[(string, string)] = [];
@@ -1270,6 +1282,12 @@
           unixSocket`gensym354: string = &quot;&quot;;
           maxQueueBytes`gensym354: int = DefaultMaxStreamQueue;
           inactivityTimeoutMs`gensym354: int = -1): Future[StreamedResponse]</a></li>
+          </ul></dd>
+<dt><a name="getTcpInfo" href="#getTcpInfo"><span>getTcpInfo:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="common: proc getTcpInfo(fd: SocketHandle): TcpInfo" href="powpow/net/common.html#getTcpInfo%2CSocketHandle">common: proc getTcpInfo(fd: SocketHandle): TcpInfo</a></li>
+          <li><a class="reference external"
+          data-doc-search-tag="tcp: proc getTcpInfo(conn: Connection): TcpInfo" href="powpow/net/tcp.html#getTcpInfo%2CConnection">tcp: proc getTcpInfo(conn: Connection): TcpInfo</a></li>
           </ul></dd>
 <dt><a name="getTrailer" href="#getTrailer"><span>getTrailer:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -1595,23 +1613,23 @@
           </ul></dd>
 <dt><a name="head" href="#head"><span>head:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc head(client`gensym114: AsyncH2Client; host`gensym114: string;
-     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
-     headers`gensym114: openArray[(string, string)] = [];
-     timeoutMs`gensym114 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc head(client`gensym114: AsyncH2Client; host`gensym114: string;
-     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
-     headers`gensym114: openArray[(string, string)] = [];
-     timeoutMs`gensym114 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc head(client`gensym130: AsyncH2Client; host`gensym130: string;
+     port`gensym130: int; tls`gensym130: bool; path`gensym130: string;
+     headers`gensym130: openArray[(string, string)] = [];
+     timeoutMs`gensym130 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc head(client`gensym130: AsyncH2Client; host`gensym130: string;
+     port`gensym130: int; tls`gensym130: bool; path`gensym130: string;
+     headers`gensym130: openArray[(string, string)] = [];
+     timeoutMs`gensym130 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
-          data-doc-search-tag="http2client: proc head(client`gensym114: AsyncH2Client; host`gensym114: string;
-     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
-     body`gensym114: string;
-     headers`gensym114: openArray[(string, string)] = [];
-     timeoutMs`gensym114 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc head(client`gensym114: AsyncH2Client; host`gensym114: string;
-     port`gensym114: int; tls`gensym114: bool; path`gensym114: string;
-     body`gensym114: string;
-     headers`gensym114: openArray[(string, string)] = [];
-     timeoutMs`gensym114 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc head(client`gensym130: AsyncH2Client; host`gensym130: string;
+     port`gensym130: int; tls`gensym130: bool; path`gensym130: string;
+     body`gensym130: string;
+     headers`gensym130: openArray[(string, string)] = [];
+     timeoutMs`gensym130 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#head%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc head(client`gensym130: AsyncH2Client; host`gensym130: string;
+     port`gensym130: int; tls`gensym130: bool; path`gensym130: string;
+     body`gensym130: string;
+     headers`gensym130: openArray[(string, string)] = [];
+     timeoutMs`gensym130 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpclient: proc head(client`gensym290: AsyncHttpClient; url`gensym290: string;
      headers`gensym290: openArray[(string, string)] = [];
@@ -1965,9 +1983,21 @@
           <li><a class="reference external"
           data-doc-search-tag="proxyserver: proc listenUnix(server: ProxyServer; path: string; mode: int = 0o000000000660)" href="powpow/proto/proxyserver.html#listenUnix%2CProxyServer%2Cstring%2Cint">proxyserver: proc listenUnix(server: ProxyServer; path: string; mode: int = 0o000000000660)</a></li>
           </ul></dd>
+<dt><a name="loadClientCert" href="#loadClientCert"><span>loadClientCert:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc loadClientCert(ctx: SslContext; certFile, keyFile: string)" href="powpow/net/tls.html#loadClientCert%2CSslContext%2Cstring%2Cstring">tls: proc loadClientCert(ctx: SslContext; certFile, keyFile: string)</a></li>
+          </ul></dd>
+<dt><a name="loadVerifyCaFile" href="#loadVerifyCaFile"><span>loadVerifyCaFile:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc loadVerifyCaFile(ctx: SslContext; caFile: string)" href="powpow/net/tls.html#loadVerifyCaFile%2CSslContext%2Cstring">tls: proc loadVerifyCaFile(ctx: SslContext; caFile: string)</a></li>
+          </ul></dd>
 <dt><a name="Loop" href="#Loop"><span>Loop:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="loop: type Loop" href="powpow/loop.html#Loop">loop: type Loop</a></li>
+          </ul></dd>
+<dt><a name="LoopStats" href="#LoopStats"><span>LoopStats:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="loop: object LoopStats" href="powpow/loop.html#LoopStats">loop: object LoopStats</a></li>
           </ul></dd>
 <dt><a name="markSent" href="#markSent"><span>markSent:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2062,8 +2092,10 @@
 <dt><a name="newAsyncH2Client" href="#newAsyncH2Client"><span>newAsyncH2Client:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="http2client: proc newAsyncH2Client(tlsCtx: SslContext = nil; maxPerOrigin = 4; timeoutMs = 0;
-                 connectTimeoutMs = 0): AsyncH2Client" href="powpow/proto/http2client.html#newAsyncH2Client%2CSslContext%2Cint%2Cint%2Cint">http2client: proc newAsyncH2Client(tlsCtx: SslContext = nil; maxPerOrigin = 4; timeoutMs = 0;
-                 connectTimeoutMs = 0): AsyncH2Client</a></li>
+                 connectTimeoutMs = 0; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): AsyncH2Client" href="powpow/proto/http2client.html#newAsyncH2Client%2CSslContext%2Cint%2Cint%2Cint">http2client: proc newAsyncH2Client(tlsCtx: SslContext = nil; maxPerOrigin = 4; timeoutMs = 0;
+                 connectTimeoutMs = 0; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): AsyncH2Client</a></li>
           </ul></dd>
 <dt><a name="newAsyncH2Server" href="#newAsyncH2Server"><span>newAsyncH2Server:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2073,13 +2105,15 @@
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server" href="powpow/proto/http2conn.html#newAsyncH2Server%2CLoop%2COnAsyncH2RequestCallback%2CSslContext%2Cint">http2conn: proc newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server" href="powpow/proto/http2conn.html#newAsyncH2Server%2CLoop%2COnAsyncH2RequestCallback%2CSslContext%2Cint">http2conn: proc newAsyncH2Server(loop: Loop; handler: OnAsyncH2RequestCallback;
                  maxConcurrent = H2DefaultMaxConcurrent;
                  maxHeaderList = H2DefaultMaxHeaderList;
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server</a></li>
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server</a></li>
           <li><a class="reference external"
           data-doc-search-tag="http2conn: proc newAsyncH2Server(handler: OnAsyncH2RequestCallback;
                  maxConcurrent = H2DefaultMaxConcurrent;
@@ -2087,13 +2121,15 @@
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server" href="powpow/proto/http2conn.html#newAsyncH2Server%2COnAsyncH2RequestCallback%2CSslContext%2Cint">http2conn: proc newAsyncH2Server(handler: OnAsyncH2RequestCallback;
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server" href="powpow/proto/http2conn.html#newAsyncH2Server%2COnAsyncH2RequestCallback%2CSslContext%2Cint">http2conn: proc newAsyncH2Server(handler: OnAsyncH2RequestCallback;
                  maxConcurrent = H2DefaultMaxConcurrent;
                  maxHeaderList = H2DefaultMaxHeaderList;
                  maxBody = H2DefaultMaxBody; sslCtx: SslContext = nil;
                  streamTimeoutMs = 0;
                  streamThreshold = H2DefaultStreamThreshold;
-                 enableConnectProtocol = true): H2Server</a></li>
+                 enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+                 initialWindow = H2DefaultWindowSize): H2Server</a></li>
           </ul></dd>
 <dt><a name="newAsyncHttpClient" href="#newAsyncHttpClient"><span>newAsyncHttpClient:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2153,17 +2189,21 @@
           </ul></dd>
 <dt><a name="newH2ClientPool" href="#newH2ClientPool"><span>newH2ClientPool:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc newH2ClientPool(loop: Loop; tlsCtx: SslContext = nil; maxPerOrigin = 4): H2ClientPool" href="powpow/proto/http2client.html#newH2ClientPool%2CLoop%2CSslContext%2Cint">http2client: proc newH2ClientPool(loop: Loop; tlsCtx: SslContext = nil; maxPerOrigin = 4): H2ClientPool</a></li>
+          data-doc-search-tag="http2client: proc newH2ClientPool(loop: Loop; tlsCtx: SslContext = nil; maxPerOrigin = 4;
+                autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize): H2ClientPool" href="powpow/proto/http2client.html#newH2ClientPool%2CLoop%2CSslContext%2Cint">http2client: proc newH2ClientPool(loop: Loop; tlsCtx: SslContext = nil; maxPerOrigin = 4;
+                autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize): H2ClientPool</a></li>
           </ul></dd>
 <dt><a name="newH2Conn" href="#newH2Conn"><span>newH2Conn:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="http2conn: proc newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;
           maxConcurrent = H2DefaultMaxConcurrent;
           maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
-          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true): H2Conn" href="powpow/proto/http2conn.html#newH2Conn%2CConnection%2CH2Role%2COnH2RequestCallback">http2conn: proc newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;
+          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true;
+          autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize): H2Conn" href="powpow/proto/http2conn.html#newH2Conn%2CConnection%2CH2Role%2COnH2RequestCallback">http2conn: proc newH2Conn(conn: Connection; role: H2Role; onRequest: OnH2RequestCallback;
           maxConcurrent = H2DefaultMaxConcurrent;
           maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
-          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true): H2Conn</a></li>
+          streamThreshold = H2DefaultStreamThreshold; connectProtocol = true;
+          autotuneCap = H2AutotuneCap; initialWindow = H2DefaultWindowSize): H2Conn</a></li>
           </ul></dd>
 <dt><a name="newH2FrameParser" href="#newH2FrameParser"><span>newH2FrameParser:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2176,24 +2216,28 @@
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server" href="powpow/proto/http2conn.html#newH2Server%2CLoop%2COnH2RequestCallback%2CSslContext%2Cint">http2conn: proc newH2Server(loop: Loop; handler: OnH2RequestCallback;
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server" href="powpow/proto/http2conn.html#newH2Server%2CLoop%2COnH2RequestCallback%2CSslContext%2Cint">http2conn: proc newH2Server(loop: Loop; handler: OnH2RequestCallback;
             maxConcurrent = H2DefaultMaxConcurrent;
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server</a></li>
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server</a></li>
           <li><a class="reference external"
           data-doc-search-tag="http2conn: proc newH2Server(handler: OnH2RequestCallback;
             maxConcurrent = H2DefaultMaxConcurrent;
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server" href="powpow/proto/http2conn.html#newH2Server%2COnH2RequestCallback%2CSslContext%2Cint">http2conn: proc newH2Server(handler: OnH2RequestCallback;
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server" href="powpow/proto/http2conn.html#newH2Server%2COnH2RequestCallback%2CSslContext%2Cint">http2conn: proc newH2Server(handler: OnH2RequestCallback;
             maxConcurrent = H2DefaultMaxConcurrent;
             maxHeaderList = H2DefaultMaxHeaderList; maxBody = H2DefaultMaxBody;
             sslCtx: SslContext = nil; streamTimeoutMs = 0;
             streamThreshold = H2DefaultStreamThreshold;
-            enableConnectProtocol = true): H2Server</a></li>
+            enableConnectProtocol = true; autotuneCap = H2AutotuneCap;
+            initialWindow = H2DefaultWindowSize): H2Server</a></li>
           </ul></dd>
 <dt><a name="newHpackContext" href="#newHpackContext"><span>newHpackContext:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2270,6 +2314,10 @@
 <dt><a name="newServerTlsContext" href="#newServerTlsContext"><span>newServerTlsContext:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tls: proc newServerTlsContext(certFile, keyFile: string): SslContext" href="powpow/net/tls.html#newServerTlsContext%2Cstring%2Cstring">tls: proc newServerTlsContext(certFile, keyFile: string): SslContext</a></li>
+          </ul></dd>
+<dt><a name="NewSessionCb" href="#NewSessionCb"><span>NewSessionCb:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: type NewSessionCb" href="powpow/net/tlsapi.html#NewSessionCb">tlsapi: type NewSessionCb</a></li>
           </ul></dd>
 <dt><a name="newSseParser" href="#newSseParser"><span>newSseParser:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -2495,23 +2543,23 @@
           </ul></dd>
 <dt><a name="options" href="#options"><span>options:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc options(client`gensym116: AsyncH2Client; host`gensym116: string;
-        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
-        headers`gensym116: openArray[(string, string)] = [];
-        timeoutMs`gensym116 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc options(client`gensym116: AsyncH2Client; host`gensym116: string;
-        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
-        headers`gensym116: openArray[(string, string)] = [];
-        timeoutMs`gensym116 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc options(client`gensym132: AsyncH2Client; host`gensym132: string;
+        port`gensym132: int; tls`gensym132: bool; path`gensym132: string;
+        headers`gensym132: openArray[(string, string)] = [];
+        timeoutMs`gensym132 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc options(client`gensym132: AsyncH2Client; host`gensym132: string;
+        port`gensym132: int; tls`gensym132: bool; path`gensym132: string;
+        headers`gensym132: openArray[(string, string)] = [];
+        timeoutMs`gensym132 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
-          data-doc-search-tag="http2client: proc options(client`gensym116: AsyncH2Client; host`gensym116: string;
-        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
-        body`gensym116: string;
-        headers`gensym116: openArray[(string, string)] = [];
-        timeoutMs`gensym116 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc options(client`gensym116: AsyncH2Client; host`gensym116: string;
-        port`gensym116: int; tls`gensym116: bool; path`gensym116: string;
-        body`gensym116: string;
-        headers`gensym116: openArray[(string, string)] = [];
-        timeoutMs`gensym116 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc options(client`gensym132: AsyncH2Client; host`gensym132: string;
+        port`gensym132: int; tls`gensym132: bool; path`gensym132: string;
+        body`gensym132: string;
+        headers`gensym132: openArray[(string, string)] = [];
+        timeoutMs`gensym132 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#options%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc options(client`gensym132: AsyncH2Client; host`gensym132: string;
+        port`gensym132: int; tls`gensym132: bool; path`gensym132: string;
+        body`gensym132: string;
+        headers`gensym132: openArray[(string, string)] = [];
+        timeoutMs`gensym132 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpclient: proc options(client`gensym292: AsyncHttpClient; url`gensym292: string;
         headers`gensym292: openArray[(string, string)] = [];
@@ -2617,23 +2665,23 @@
           </ul></dd>
 <dt><a name="patch" href="#patch"><span>patch:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc patch(client`gensym115: AsyncH2Client; host`gensym115: string;
-      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
-      headers`gensym115: openArray[(string, string)] = [];
-      timeoutMs`gensym115 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc patch(client`gensym115: AsyncH2Client; host`gensym115: string;
-      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
-      headers`gensym115: openArray[(string, string)] = [];
-      timeoutMs`gensym115 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc patch(client`gensym131: AsyncH2Client; host`gensym131: string;
+      port`gensym131: int; tls`gensym131: bool; path`gensym131: string;
+      headers`gensym131: openArray[(string, string)] = [];
+      timeoutMs`gensym131 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc patch(client`gensym131: AsyncH2Client; host`gensym131: string;
+      port`gensym131: int; tls`gensym131: bool; path`gensym131: string;
+      headers`gensym131: openArray[(string, string)] = [];
+      timeoutMs`gensym131 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
-          data-doc-search-tag="http2client: proc patch(client`gensym115: AsyncH2Client; host`gensym115: string;
-      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
-      body`gensym115: string;
-      headers`gensym115: openArray[(string, string)] = [];
-      timeoutMs`gensym115 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc patch(client`gensym115: AsyncH2Client; host`gensym115: string;
-      port`gensym115: int; tls`gensym115: bool; path`gensym115: string;
-      body`gensym115: string;
-      headers`gensym115: openArray[(string, string)] = [];
-      timeoutMs`gensym115 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc patch(client`gensym131: AsyncH2Client; host`gensym131: string;
+      port`gensym131: int; tls`gensym131: bool; path`gensym131: string;
+      body`gensym131: string;
+      headers`gensym131: openArray[(string, string)] = [];
+      timeoutMs`gensym131 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#patch%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc patch(client`gensym131: AsyncH2Client; host`gensym131: string;
+      port`gensym131: int; tls`gensym131: bool; path`gensym131: string;
+      body`gensym131: string;
+      headers`gensym131: openArray[(string, string)] = [];
+      timeoutMs`gensym131 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpclient: proc patch(client`gensym291: AsyncHttpClient; url`gensym291: string;
       headers`gensym291: openArray[(string, string)] = [];
@@ -2803,23 +2851,23 @@
           </ul></dd>
 <dt><a name="post" href="#post"><span>post:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc post(client`gensym111: AsyncH2Client; host`gensym111: string;
-     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
-     headers`gensym111: openArray[(string, string)] = [];
-     timeoutMs`gensym111 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc post(client`gensym111: AsyncH2Client; host`gensym111: string;
-     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
-     headers`gensym111: openArray[(string, string)] = [];
-     timeoutMs`gensym111 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc post(client`gensym127: AsyncH2Client; host`gensym127: string;
+     port`gensym127: int; tls`gensym127: bool; path`gensym127: string;
+     headers`gensym127: openArray[(string, string)] = [];
+     timeoutMs`gensym127 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc post(client`gensym127: AsyncH2Client; host`gensym127: string;
+     port`gensym127: int; tls`gensym127: bool; path`gensym127: string;
+     headers`gensym127: openArray[(string, string)] = [];
+     timeoutMs`gensym127 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
-          data-doc-search-tag="http2client: proc post(client`gensym111: AsyncH2Client; host`gensym111: string;
-     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
-     body`gensym111: string;
-     headers`gensym111: openArray[(string, string)] = [];
-     timeoutMs`gensym111 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc post(client`gensym111: AsyncH2Client; host`gensym111: string;
-     port`gensym111: int; tls`gensym111: bool; path`gensym111: string;
-     body`gensym111: string;
-     headers`gensym111: openArray[(string, string)] = [];
-     timeoutMs`gensym111 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc post(client`gensym127: AsyncH2Client; host`gensym127: string;
+     port`gensym127: int; tls`gensym127: bool; path`gensym127: string;
+     body`gensym127: string;
+     headers`gensym127: openArray[(string, string)] = [];
+     timeoutMs`gensym127 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#post%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc post(client`gensym127: AsyncH2Client; host`gensym127: string;
+     port`gensym127: int; tls`gensym127: bool; path`gensym127: string;
+     body`gensym127: string;
+     headers`gensym127: openArray[(string, string)] = [];
+     timeoutMs`gensym127 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpclient: proc post(client`gensym287: AsyncHttpClient; url`gensym287: string;
      headers`gensym287: openArray[(string, string)] = [];
@@ -2923,23 +2971,23 @@
           </ul></dd>
 <dt><a name="put" href="#put"><span>put:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="http2client: proc put(client`gensym112: AsyncH2Client; host`gensym112: string;
-    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
-    headers`gensym112: openArray[(string, string)] = [];
-    timeoutMs`gensym112 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc put(client`gensym112: AsyncH2Client; host`gensym112: string;
-    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
-    headers`gensym112: openArray[(string, string)] = [];
-    timeoutMs`gensym112 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc put(client`gensym128: AsyncH2Client; host`gensym128: string;
+    port`gensym128: int; tls`gensym128: bool; path`gensym128: string;
+    headers`gensym128: openArray[(string, string)] = [];
+    timeoutMs`gensym128 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cint">http2client: proc put(client`gensym128: AsyncH2Client; host`gensym128: string;
+    port`gensym128: int; tls`gensym128: bool; path`gensym128: string;
+    headers`gensym128: openArray[(string, string)] = [];
+    timeoutMs`gensym128 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
-          data-doc-search-tag="http2client: proc put(client`gensym112: AsyncH2Client; host`gensym112: string;
-    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
-    body`gensym112: string;
-    headers`gensym112: openArray[(string, string)] = [];
-    timeoutMs`gensym112 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc put(client`gensym112: AsyncH2Client; host`gensym112: string;
-    port`gensym112: int; tls`gensym112: bool; path`gensym112: string;
-    body`gensym112: string;
-    headers`gensym112: openArray[(string, string)] = [];
-    timeoutMs`gensym112 = -1): Future[H2ClientResponse]</a></li>
+          data-doc-search-tag="http2client: proc put(client`gensym128: AsyncH2Client; host`gensym128: string;
+    port`gensym128: int; tls`gensym128: bool; path`gensym128: string;
+    body`gensym128: string;
+    headers`gensym128: openArray[(string, string)] = [];
+    timeoutMs`gensym128 = -1): Future[H2ClientResponse]" href="powpow/proto/http2client.html#put%2CAsyncH2Client%2Cstring%2Cint%2Cbool%2Cstring%2Cstring%2Cint">http2client: proc put(client`gensym128: AsyncH2Client; host`gensym128: string;
+    port`gensym128: int; tls`gensym128: bool; path`gensym128: string;
+    body`gensym128: string;
+    headers`gensym128: openArray[(string, string)] = [];
+    timeoutMs`gensym128 = -1): Future[H2ClientResponse]</a></li>
           <li><a class="reference external"
           data-doc-search-tag="httpclient: proc put(client`gensym288: AsyncHttpClient; url`gensym288: string;
     headers`gensym288: openArray[(string, string)] = [];
@@ -3036,6 +3084,10 @@
 <dt><a name="releaseBuf" href="#releaseBuf"><span>releaseBuf:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="loop: proc releaseBuf(loop: Loop; buf: ptr UncheckedArray[byte])" href="powpow/loop.html#releaseBuf%2CLoop%2Cptr.UncheckedArray%5Bbyte%5D">loop: proc releaseBuf(loop: Loop; buf: ptr UncheckedArray[byte])</a></li>
+          </ul></dd>
+<dt><a name="reloadCerts" href="#reloadCerts"><span>reloadCerts:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc reloadCerts(ctx: SslContext; certFile, keyFile: string)" href="powpow/net/tls.html#reloadCerts%2CSslContext%2Cstring%2Cstring">tls: proc reloadCerts(ctx: SslContext; certFile, keyFile: string)</a></li>
           </ul></dd>
 <dt><a name="remove" href="#remove"><span>remove:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3487,6 +3539,10 @@
             fsRoot: string;
             indexFiles: openArray[string] = [&quot;index.html&quot;, &quot;index.htm&quot;]): bool</a></li>
           </ul></dd>
+<dt><a name="sessionCacheSize" href="#sessionCacheSize"><span>sessionCacheSize:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc sessionCacheSize(ctx: SslContext): int" href="powpow/net/tls.html#sessionCacheSize%2CSslContext">tls: proc sessionCacheSize(ctx: SslContext): int</a></li>
+          </ul></dd>
 <dt><a name="sessionCount" href="#sessionCount"><span>sessionCount:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="dtls: proc sessionCount(srv: DtlsServer): int" href="powpow/net/dtls.html#sessionCount%2CDtlsServer">dtls: proc sessionCount(srv: DtlsServer): int</a></li>
@@ -3499,6 +3555,14 @@
 <li><a class="reference external"
           data-doc-search-tag="tcp: proc setBatching(conn: Connection; on: bool)" href="powpow/net/tcp.html#setBatching%2CConnection%2Cbool">tcp: proc setBatching(conn: Connection; on: bool)</a></li>
           </ul></dd>
+<dt><a name="setCiphers" href="#setCiphers"><span>setCiphers:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc setCiphers(ctx: SslContext; ciphers: string)" href="powpow/net/tls.html#setCiphers%2CSslContext%2Cstring">tls: proc setCiphers(ctx: SslContext; ciphers: string)</a></li>
+          </ul></dd>
+<dt><a name="setCipherSuites" href="#setCipherSuites"><span>setCipherSuites:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc setCipherSuites(ctx: SslContext; suites: string)" href="powpow/net/tls.html#setCipherSuites%2CSslContext%2Cstring">tls: proc setCipherSuites(ctx: SslContext; suites: string)</a></li>
+          </ul></dd>
 <dt><a name="setDnsServers" href="#setDnsServers"><span>setDnsServers:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="dns: proc setDnsServers(loop: Loop; servers: openArray[(string, int)])" href="powpow/net/dns.html#setDnsServers%2CLoop%2CopenArray%5B%5D">dns: proc setDnsServers(loop: Loop; servers: openArray[(string, int)])</a></li>
@@ -3510,6 +3574,16 @@
 <dt><a name="setIpv6Only" href="#setIpv6Only"><span>setIpv6Only:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="common: proc setIpv6Only(fd: SocketHandle)" href="powpow/net/common.html#setIpv6Only%2CSocketHandle">common: proc setIpv6Only(fd: SocketHandle)</a></li>
+          </ul></dd>
+<dt><a name="setKeepAlive" href="#setKeepAlive"><span>setKeepAlive:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="common: proc setKeepAlive(fd: SocketHandle; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)" href="powpow/net/common.html#setKeepAlive%2CSocketHandle%2Cbool%2Cint%2Cint%2Cint">common: proc setKeepAlive(fd: SocketHandle; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)</a></li>
+          <li><a class="reference external"
+          data-doc-search-tag="tcp: proc setKeepAlive(conn: Connection; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)" href="powpow/net/tcp.html#setKeepAlive%2CConnection%2Cbool%2Cint%2Cint%2Cint">tcp: proc setKeepAlive(conn: Connection; on: bool = true; idleSec: int = 7200;
+             intervalSec: int = 75; count: int = 9)</a></li>
           </ul></dd>
 <dt><a name="setKeepAliveTimeout" href="#setKeepAliveTimeout"><span>setKeepAliveTimeout:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3530,6 +3604,10 @@
 <dt><a name="setNdots" href="#setNdots"><span>setNdots:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="dns: proc setNdots(loop: Loop; n: int)" href="powpow/net/dns.html#setNdots%2CLoop%2Cint">dns: proc setNdots(loop: Loop; n: int)</a></li>
+          </ul></dd>
+<dt><a name="setNoDelay" href="#setNoDelay"><span>setNoDelay:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tcp: proc setNoDelay(conn: Connection; on: bool = true)" href="powpow/net/tcp.html#setNoDelay%2CConnection%2Cbool">tcp: proc setNoDelay(conn: Connection; on: bool = true)</a></li>
           </ul></dd>
 <dt><a name="setNonBlocking" href="#setNonBlocking"><span>setNonBlocking:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3559,13 +3637,31 @@
           <li><a class="reference external"
           data-doc-search-tag="tcp: proc setSendBufferSize(conn: Connection; bytes: int)" href="powpow/net/tcp.html#setSendBufferSize%2CConnection%2Cint">tcp: proc setSendBufferSize(conn: Connection; bytes: int)</a></li>
           </ul></dd>
+<dt><a name="setSessionCache" href="#setSessionCache"><span>setSessionCache:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc setSessionCache(ctx: SslContext; on: bool = true)" href="powpow/net/tls.html#setSessionCache%2CSslContext%2Cbool">tls: proc setSessionCache(ctx: SslContext; on: bool = true)</a></li>
+          </ul></dd>
+<dt><a name="setSessionIdContext" href="#setSessionIdContext"><span>setSessionIdContext:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc setSessionIdContext(ctx: SslContext; appId: string)" href="powpow/net/tls.html#setSessionIdContext%2CSslContext%2Cstring">tls: proc setSessionIdContext(ctx: SslContext; appId: string)</a></li>
+          </ul></dd>
+<dt><a name="setSessionTimeout" href="#setSessionTimeout"><span>setSessionTimeout:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc setSessionTimeout(ctx: SslContext; secs: int)" href="powpow/net/tls.html#setSessionTimeout%2CSslContext%2Cint">tls: proc setSessionTimeout(ctx: SslContext; secs: int)</a></li>
+          </ul></dd>
 <dt><a name="setTcpCork" href="#setTcpCork"><span>setTcpCork:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="common: proc setTcpCork(fd: SocketHandle; enable: bool)" href="powpow/net/common.html#setTcpCork%2CSocketHandle%2Cbool">common: proc setTcpCork(fd: SocketHandle; enable: bool)</a></li>
           </ul></dd>
+<dt><a name="setTcpFastOpen" href="#setTcpFastOpen"><span>setTcpFastOpen:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="common: proc setTcpFastOpen(fd: SocketHandle; queueLen: int = 5)" href="powpow/net/common.html#setTcpFastOpen%2CSocketHandle%2Cint">common: proc setTcpFastOpen(fd: SocketHandle; queueLen: int = 5)</a></li>
+          <li><a class="reference external"
+          data-doc-search-tag="tcp: proc setTcpFastOpen(conn: Connection; queueLen: int = 5)" href="powpow/net/tcp.html#setTcpFastOpen%2CConnection%2Cint">tcp: proc setTcpFastOpen(conn: Connection; queueLen: int = 5)</a></li>
+          </ul></dd>
 <dt><a name="setTcpNoDelay" href="#setTcpNoDelay"><span>setTcpNoDelay:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="common: proc setTcpNoDelay(fd: SocketHandle)" href="powpow/net/common.html#setTcpNoDelay%2CSocketHandle">common: proc setTcpNoDelay(fd: SocketHandle)</a></li>
+          data-doc-search-tag="common: proc setTcpNoDelay(fd: SocketHandle; on: bool = true)" href="powpow/net/common.html#setTcpNoDelay%2CSocketHandle%2Cbool">common: proc setTcpNoDelay(fd: SocketHandle; on: bool = true)</a></li>
           </ul></dd>
 <dt><a name="setUpstream" href="#setUpstream"><span>setUpstream:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3574,6 +3670,10 @@
 <dt><a name="setUpstreamUnix" href="#setUpstreamUnix"><span>setUpstreamUnix:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="proxyserver: proc setUpstreamUnix(server: ProxyServer; path: string)" href="powpow/proto/proxyserver.html#setUpstreamUnix%2CProxyServer%2Cstring">proxyserver: proc setUpstreamUnix(server: ProxyServer; path: string)</a></li>
+          </ul></dd>
+<dt><a name="setVerifyMode" href="#setVerifyMode"><span>setVerifyMode:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc setVerifyMode(ctx: SslContext; mode: VerifyMode)" href="powpow/net/tls.html#setVerifyMode%2CSslContext%2CVerifyMode">tls: proc setVerifyMode(ctx: SslContext; mode: VerifyMode)</a></li>
           </ul></dd>
 <dt><a name="shutdown" href="#shutdown"><span>shutdown:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3635,6 +3735,10 @@
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_ctrl(s: SslPtr; cmd: cint; larg: clong; parg: pointer): cint" href="powpow/net/tlsapi.html#SSL_ctrl%2CSslPtr%2Ccint%2Cclong%2Cpointer">tlsapi: proc SSL_ctrl(s: SslPtr; cmd: cint; larg: clong; parg: pointer): cint</a></li>
           </ul></dd>
+<dt><a name="SSL_CTRL_SESS_NUMBER" href="#SSL_CTRL_SESS_NUMBER"><span>SSL_CTRL_SESS_NUMBER:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const SSL_CTRL_SESS_NUMBER" href="powpow/net/tlsapi.html#SSL_CTRL_SESS_NUMBER">tlsapi: const SSL_CTRL_SESS_NUMBER</a></li>
+          </ul></dd>
 <dt><a name="SSL_CTRL_SET_MAX_PROTO_VERSION" href="#SSL_CTRL_SET_MAX_PROTO_VERSION"><span>SSL_CTRL_SET_MAX_PROTO_VERSION:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: const SSL_CTRL_SET_MAX_PROTO_VERSION" href="powpow/net/tlsapi.html#SSL_CTRL_SET_MAX_PROTO_VERSION">tlsapi: const SSL_CTRL_SET_MAX_PROTO_VERSION</a></li>
@@ -3646,6 +3750,10 @@
 <dt><a name="SSL_CTRL_SET_MTU" href="#SSL_CTRL_SET_MTU"><span>SSL_CTRL_SET_MTU:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: const SSL_CTRL_SET_MTU" href="powpow/net/tlsapi.html#SSL_CTRL_SET_MTU">tlsapi: const SSL_CTRL_SET_MTU</a></li>
+          </ul></dd>
+<dt><a name="SSL_CTRL_SET_SESS_CACHE_MODE" href="#SSL_CTRL_SET_SESS_CACHE_MODE"><span>SSL_CTRL_SET_SESS_CACHE_MODE:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const SSL_CTRL_SET_SESS_CACHE_MODE" href="powpow/net/tlsapi.html#SSL_CTRL_SET_SESS_CACHE_MODE">tlsapi: const SSL_CTRL_SET_SESS_CACHE_MODE</a></li>
           </ul></dd>
 <dt><a name="SSL_CTRL_SET_TLSEXT_HOSTNAME" href="#SSL_CTRL_SET_TLSEXT_HOSTNAME"><span>SSL_CTRL_SET_TLSEXT_HOSTNAME:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3661,15 +3769,27 @@
           </ul></dd>
 <dt><a name="SSL_CTX_ctrl" href="#SSL_CTX_ctrl"><span>SSL_CTX_ctrl:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
-          data-doc-search-tag="tlsapi: proc SSL_CTX_ctrl(ctx: SslCtx; cmd: cint; larg: cint; parg: pointer): cint" href="powpow/net/tlsapi.html#SSL_CTX_ctrl%2CSslCtx%2Ccint%2Ccint%2Cpointer">tlsapi: proc SSL_CTX_ctrl(ctx: SslCtx; cmd: cint; larg: cint; parg: pointer): cint</a></li>
+          data-doc-search-tag="tlsapi: proc SSL_CTX_ctrl(ctx: SslCtx; cmd: cint; larg: clong; parg: pointer): clong" href="powpow/net/tlsapi.html#SSL_CTX_ctrl%2CSslCtx%2Ccint%2Cclong%2Cpointer">tlsapi: proc SSL_CTX_ctrl(ctx: SslCtx; cmd: cint; larg: clong; parg: pointer): clong</a></li>
           </ul></dd>
 <dt><a name="SSL_CTX_free" href="#SSL_CTX_free"><span>SSL_CTX_free:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_CTX_free(c: SslCtx)" href="powpow/net/tlsapi.html#SSL_CTX_free%2CSslCtx">tlsapi: proc SSL_CTX_free(c: SslCtx)</a></li>
           </ul></dd>
+<dt><a name="SSL_CTX_load_verify_locations" href="#SSL_CTX_load_verify_locations"><span>SSL_CTX_load_verify_locations:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_CTX_load_verify_locations(c: SslCtx; caFile, caPath: cstring): cint" href="powpow/net/tlsapi.html#SSL_CTX_load_verify_locations%2CSslCtx%2Ccstring%2Ccstring">tlsapi: proc SSL_CTX_load_verify_locations(c: SslCtx; caFile, caPath: cstring): cint</a></li>
+          </ul></dd>
 <dt><a name="SSL_CTX_new" href="#SSL_CTX_new"><span>SSL_CTX_new:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_CTX_new(m: pointer): SslCtx" href="powpow/net/tlsapi.html#SSL_CTX_new%2Cpointer">tlsapi: proc SSL_CTX_new(m: pointer): SslCtx</a></li>
+          </ul></dd>
+<dt><a name="SSL_CTX_sess_number" href="#SSL_CTX_sess_number"><span>SSL_CTX_sess_number:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_CTX_sess_number(c: SslCtx): clong" href="powpow/net/tlsapi.html#SSL_CTX_sess_number%2CSslCtx">tlsapi: proc SSL_CTX_sess_number(c: SslCtx): clong</a></li>
+          </ul></dd>
+<dt><a name="SSL_CTX_sess_set_new_cb" href="#SSL_CTX_sess_set_new_cb"><span>SSL_CTX_sess_set_new_cb:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_CTX_sess_set_new_cb(ctx: SslCtx; cb: NewSessionCb)" href="powpow/net/tlsapi.html#SSL_CTX_sess_set_new_cb%2CSslCtx%2CNewSessionCb">tlsapi: proc SSL_CTX_sess_set_new_cb(ctx: SslCtx; cb: NewSessionCb)</a></li>
           </ul></dd>
 <dt><a name="SSL_CTX_set_alpn_protos" href="#SSL_CTX_set_alpn_protos"><span>SSL_CTX_set_alpn_protos:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3678,6 +3798,14 @@
 <dt><a name="SSL_CTX_set_alpn_select_cb" href="#SSL_CTX_set_alpn_select_cb"><span>SSL_CTX_set_alpn_select_cb:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_CTX_set_alpn_select_cb(ctx: SslCtx; cb: AlpnSelectCb; arg: pointer): cint" href="powpow/net/tlsapi.html#SSL_CTX_set_alpn_select_cb%2CSslCtx%2CAlpnSelectCb%2Cpointer">tlsapi: proc SSL_CTX_set_alpn_select_cb(ctx: SslCtx; cb: AlpnSelectCb; arg: pointer): cint</a></li>
+          </ul></dd>
+<dt><a name="SSL_CTX_set_cipher_list" href="#SSL_CTX_set_cipher_list"><span>SSL_CTX_set_cipher_list:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_CTX_set_cipher_list(c: SslCtx; str: cstring): cint" href="powpow/net/tlsapi.html#SSL_CTX_set_cipher_list%2CSslCtx%2Ccstring">tlsapi: proc SSL_CTX_set_cipher_list(c: SslCtx; str: cstring): cint</a></li>
+          </ul></dd>
+<dt><a name="SSL_CTX_set_ciphersuites" href="#SSL_CTX_set_ciphersuites"><span>SSL_CTX_set_ciphersuites:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_CTX_set_ciphersuites(c: SslCtx; str: cstring): cint" href="powpow/net/tlsapi.html#SSL_CTX_set_ciphersuites%2CSslCtx%2Ccstring">tlsapi: proc SSL_CTX_set_ciphersuites(c: SslCtx; str: cstring): cint</a></li>
           </ul></dd>
 <dt><a name="SSL_CTX_set_cookie_generate_cb" href="#SSL_CTX_set_cookie_generate_cb"><span>SSL_CTX_set_cookie_generate_cb:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3694,6 +3822,14 @@
 <dt><a name="SSL_CTX_set_options" href="#SSL_CTX_set_options"><span>SSL_CTX_set_options:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_CTX_set_options(ctx: SslCtx; options: uint64): uint64" href="powpow/net/tlsapi.html#SSL_CTX_set_options%2CSslCtx%2Cuint64">tlsapi: proc SSL_CTX_set_options(ctx: SslCtx; options: uint64): uint64</a></li>
+          </ul></dd>
+<dt><a name="SSL_CTX_set_session_id_context" href="#SSL_CTX_set_session_id_context"><span>SSL_CTX_set_session_id_context:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_CTX_set_session_id_context(c: SslCtx; sidCtx: pointer; sidCtxLen: cuint): cint" href="powpow/net/tlsapi.html#SSL_CTX_set_session_id_context%2CSslCtx%2Cpointer%2Ccuint">tlsapi: proc SSL_CTX_set_session_id_context(c: SslCtx; sidCtx: pointer; sidCtxLen: cuint): cint</a></li>
+          </ul></dd>
+<dt><a name="SSL_CTX_set_timeout" href="#SSL_CTX_set_timeout"><span>SSL_CTX_set_timeout:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_CTX_set_timeout(c: SslCtx; t: clong): clong" href="powpow/net/tlsapi.html#SSL_CTX_set_timeout%2CSslCtx%2Cclong">tlsapi: proc SSL_CTX_set_timeout(c: SslCtx; t: clong): clong</a></li>
           </ul></dd>
 <dt><a name="SSL_CTX_set_verify" href="#SSL_CTX_set_verify"><span>SSL_CTX_set_verify:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3750,6 +3886,10 @@
 <dt><a name="SSL_get0_alpn_selected" href="#SSL_get0_alpn_selected"><span>SSL_get0_alpn_selected:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_get0_alpn_selected(ssl: SslPtr; data: ptr ptr uint8; len: ptr cuint)" href="powpow/net/tlsapi.html#SSL_get0_alpn_selected%2CSslPtr%2Cptr.ptr.uint8%2Cptr.cuint">tlsapi: proc SSL_get0_alpn_selected(ssl: SslPtr; data: ptr ptr uint8; len: ptr cuint)</a></li>
+          </ul></dd>
+<dt><a name="SSL_get1_session" href="#SSL_get1_session"><span>SSL_get1_session:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_get1_session(s: SslPtr): SslSession" href="powpow/net/tlsapi.html#SSL_get1_session%2CSslPtr">tlsapi: proc SSL_get1_session(s: SslPtr): SslSession</a></li>
           </ul></dd>
 <dt><a name="SSL_get_error" href="#SSL_get_error"><span>SSL_get_error:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3811,6 +3951,38 @@
                       server: ptr uint8; serverLen: cuint; client: ptr uint8;
                       clientLen: cuint): cint</a></li>
           </ul></dd>
+<dt><a name="SSL_SESS_CACHE_BOTH" href="#SSL_SESS_CACHE_BOTH"><span>SSL_SESS_CACHE_BOTH:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const SSL_SESS_CACHE_BOTH" href="powpow/net/tlsapi.html#SSL_SESS_CACHE_BOTH">tlsapi: const SSL_SESS_CACHE_BOTH</a></li>
+          </ul></dd>
+<dt><a name="SSL_SESS_CACHE_CLIENT" href="#SSL_SESS_CACHE_CLIENT"><span>SSL_SESS_CACHE_CLIENT:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const SSL_SESS_CACHE_CLIENT" href="powpow/net/tlsapi.html#SSL_SESS_CACHE_CLIENT">tlsapi: const SSL_SESS_CACHE_CLIENT</a></li>
+          </ul></dd>
+<dt><a name="SSL_SESS_CACHE_OFF" href="#SSL_SESS_CACHE_OFF"><span>SSL_SESS_CACHE_OFF:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const SSL_SESS_CACHE_OFF" href="powpow/net/tlsapi.html#SSL_SESS_CACHE_OFF">tlsapi: const SSL_SESS_CACHE_OFF</a></li>
+          </ul></dd>
+<dt><a name="SSL_SESS_CACHE_SERVER" href="#SSL_SESS_CACHE_SERVER"><span>SSL_SESS_CACHE_SERVER:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const SSL_SESS_CACHE_SERVER" href="powpow/net/tlsapi.html#SSL_SESS_CACHE_SERVER">tlsapi: const SSL_SESS_CACHE_SERVER</a></li>
+          </ul></dd>
+<dt><a name="SslSession" href="#SslSession"><span>SslSession:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: type SslSession" href="powpow/net/tlsapi.html#SslSession">tlsapi: type SslSession</a></li>
+          </ul></dd>
+<dt><a name="SSL_SESSION_free" href="#SSL_SESSION_free"><span>SSL_SESSION_free:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_SESSION_free(s: SslSession)" href="powpow/net/tlsapi.html#SSL_SESSION_free%2CSslSession">tlsapi: proc SSL_SESSION_free(s: SslSession)</a></li>
+          </ul></dd>
+<dt><a name="SSL_session_reused" href="#SSL_session_reused"><span>SSL_session_reused:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_session_reused(s: SslPtr): cint" href="powpow/net/tlsapi.html#SSL_session_reused%2CSslPtr">tlsapi: proc SSL_session_reused(s: SslPtr): cint</a></li>
+          </ul></dd>
+<dt><a name="SSL_SESSION_up_ref" href="#SSL_SESSION_up_ref"><span>SSL_SESSION_up_ref:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_SESSION_up_ref(s: SslSession): cint" href="powpow/net/tlsapi.html#SSL_SESSION_up_ref%2CSslSession">tlsapi: proc SSL_SESSION_up_ref(s: SslSession): cint</a></li>
+          </ul></dd>
 <dt><a name="SSL_set1_host" href="#SSL_set1_host"><span>SSL_set1_host:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_set1_host(s: SslPtr; hostname: cstring): cint" href="powpow/net/tlsapi.html#SSL_set1_host%2CSslPtr%2Ccstring">tlsapi: proc SSL_set1_host(s: SslPtr; hostname: cstring): cint</a></li>
@@ -3843,6 +4015,10 @@
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_set_options(ssl: SslPtr; options: uint64): uint64" href="powpow/net/tlsapi.html#SSL_set_options%2CSslPtr%2Cuint64">tlsapi: proc SSL_set_options(ssl: SslPtr; options: uint64): uint64</a></li>
           </ul></dd>
+<dt><a name="SSL_set_session" href="#SSL_set_session"><span>SSL_set_session:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: proc SSL_set_session(s: SslPtr; session: SslSession): cint" href="powpow/net/tlsapi.html#SSL_set_session%2CSslPtr%2CSslSession">tlsapi: proc SSL_set_session(s: SslPtr; session: SslSession): cint</a></li>
+          </ul></dd>
 <dt><a name="SSL_shutdown" href="#SSL_shutdown"><span>SSL_shutdown:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc SSL_shutdown(s: SslPtr): cint" href="powpow/net/tlsapi.html#SSL_shutdown%2CSslPtr">tlsapi: proc SSL_shutdown(s: SslPtr): cint</a></li>
@@ -3862,6 +4038,10 @@
 <dt><a name="SSL_TLSEXT_ERR_OK" href="#SSL_TLSEXT_ERR_OK"><span>SSL_TLSEXT_ERR_OK:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: const SSL_TLSEXT_ERR_OK" href="powpow/net/tlsapi.html#SSL_TLSEXT_ERR_OK">tlsapi: const SSL_TLSEXT_ERR_OK</a></li>
+          </ul></dd>
+<dt><a name="SSL_VERIFY_FAIL_IF_CLIENT_CERT" href="#SSL_VERIFY_FAIL_IF_CLIENT_CERT"><span>SSL_VERIFY_FAIL_IF_CLIENT_CERT:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tlsapi: const SSL_VERIFY_FAIL_IF_CLIENT_CERT" href="powpow/net/tlsapi.html#SSL_VERIFY_FAIL_IF_CLIENT_CERT">tlsapi: const SSL_VERIFY_FAIL_IF_CLIENT_CERT</a></li>
           </ul></dd>
 <dt><a name="SSL_VERIFY_NONE" href="#SSL_VERIFY_NONE"><span>SSL_VERIFY_NONE:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -3955,6 +4135,10 @@
 <li><a class="reference external"
           data-doc-search-tag="tcp: proc startUnix(server: TcpServer; path: string; mode: int = 0o000000000660)" href="powpow/net/tcp.html#startUnix%2CTcpServer%2Cstring%2Cint">tcp: proc startUnix(server: TcpServer; path: string; mode: int = 0o000000000660)</a></li>
           </ul></dd>
+<dt><a name="stats" href="#stats"><span>stats:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="loop: proc stats(loop: Loop): LoopStats" href="powpow/loop.html#stats%2CLoop">loop: proc stats(loop: Loop): LoopStats</a></li>
+          </ul></dd>
 <dt><a name="status" href="#status"><span>status:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="http2conn: proc status(res: H2Response; code: uint16): H2Response" href="powpow/proto/http2conn.html#status%2CH2Response%2Cuint16">http2conn: proc status(res: H2Response; code: uint16): H2Response</a></li>
@@ -4010,6 +4194,10 @@
 <dt><a name="streamToFile" href="#streamToFile"><span>streamToFile:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="http: proc streamToFile(req: HttpRequest; tmpDir = &quot;&quot;): string" href="powpow/proto/http.html#streamToFile%2CHttpRequest%2Cstring">http: proc streamToFile(req: HttpRequest; tmpDir = &quot;&quot;): string</a></li>
+          </ul></dd>
+<dt><a name="TcpInfo" href="#TcpInfo"><span>TcpInfo:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="common: object TcpInfo" href="powpow/net/common.html#TcpInfo">common: object TcpInfo</a></li>
           </ul></dd>
 <dt><a name="TcpServer" href="#TcpServer"><span>TcpServer:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -4079,6 +4267,10 @@
 <li><a class="reference external"
           data-doc-search-tag="tlsapi: proc TLS_server_method(): pointer" href="powpow/net/tlsapi.html#TLS_server_method">tlsapi: proc TLS_server_method(): pointer</a></li>
           </ul></dd>
+<dt><a name="tlsSessionReused" href="#tlsSessionReused"><span>tlsSessionReused:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: proc tlsSessionReused(conn: Connection): bool" href="powpow/net/tls.html#tlsSessionReused%2CConnection">tls: proc tlsSessionReused(conn: Connection): bool</a></li>
+          </ul></dd>
 <dt><a name="TlsState" href="#TlsState"><span>TlsState:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
           data-doc-search-tag="types: enum TlsState" href="powpow/types.html#TlsState">types: enum TlsState</a></li>
@@ -4132,6 +4324,22 @@
             extraHeaders: openArray[(string, string)] = [];
             protocols: openArray[string] = []; pingIntervalMs: int = 0;
             idleTimeoutMs: int = 0; permessageDeflate: bool = false): WsConnection</a></li>
+          </ul></dd>
+<dt><a name="VerifyMode" href="#VerifyMode"><span>VerifyMode:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: enum VerifyMode" href="powpow/net/tls.html#VerifyMode">tls: enum VerifyMode</a></li>
+          </ul></dd>
+<dt><a name="VerifyNone" href="#VerifyNone"><span>VerifyNone:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: VerifyMode.VerifyNone" href="powpow/net/tls.html#VerifyNone">tls: VerifyMode.VerifyNone</a></li>
+          </ul></dd>
+<dt><a name="VerifyPeer" href="#VerifyPeer"><span>VerifyPeer:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: VerifyMode.VerifyPeer" href="powpow/net/tls.html#VerifyPeer">tls: VerifyMode.VerifyPeer</a></li>
+          </ul></dd>
+<dt><a name="VerifyRequire" href="#VerifyRequire"><span>VerifyRequire:</span></a></dt><dd><ul class="simple">
+<li><a class="reference external"
+          data-doc-search-tag="tls: VerifyMode.VerifyRequire" href="powpow/net/tls.html#VerifyRequire">tls: VerifyMode.VerifyRequire</a></li>
           </ul></dd>
 <dt><a name="wake" href="#wake"><span>wake:</span></a></dt><dd><ul class="simple">
 <li><a class="reference external"
@@ -4281,7 +4489,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-11 14:43:57 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:05:00 UTC</small>
       </div>
     </div>
   </div>

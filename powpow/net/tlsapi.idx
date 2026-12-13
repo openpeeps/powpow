@@ -20,82 +20,103 @@ nim	SSL_CTX_use_PrivateKey_file	powpow/net/tlsapi.html#SSL_CTX_use_PrivateKey_fi
 nim	SSL_CTX_check_private_key	powpow/net/tlsapi.html#SSL_CTX_check_private_key,SslCtx	proc SSL_CTX_check_private_key(c: SslCtx): cint		46
 nim	SSL_CTX_set_verify	powpow/net/tlsapi.html#SSL_CTX_set_verify,SslCtx,cint,pointer	proc SSL_CTX_set_verify(c: SslCtx; mode: cint; cb: pointer)		48
 nim	SSL_CTX_set_default_verify_paths	powpow/net/tlsapi.html#SSL_CTX_set_default_verify_paths,SslCtx	proc SSL_CTX_set_default_verify_paths(c: SslCtx): cint		50
-nim	SSL_new	powpow/net/tlsapi.html#SSL_new,SslCtx	proc SSL_new(c: SslCtx): SslPtr		53
-nim	SSL_free	powpow/net/tlsapi.html#SSL_free,SslPtr	proc SSL_free(s: SslPtr)		54
-nim	SSL_set_fd	powpow/net/tlsapi.html#SSL_set_fd,SslPtr,cint	proc SSL_set_fd(s: SslPtr; fd: cint): cint		55
-nim	SSL_set_bio	powpow/net/tlsapi.html#SSL_set_bio,SslPtr,BioPtr,BioPtr	proc SSL_set_bio(s: SslPtr; rbio, wbio: BioPtr)		56
-nim	SSL_get_rbio	powpow/net/tlsapi.html#SSL_get_rbio,SslPtr	proc SSL_get_rbio(s: SslPtr): BioPtr		57
-nim	SSL_get_wbio	powpow/net/tlsapi.html#SSL_get_wbio,SslPtr	proc SSL_get_wbio(s: SslPtr): BioPtr		58
-nim	SSL_get_pending_write	powpow/net/tlsapi.html#SSL_get_pending_write,SslPtr	proc SSL_get_pending_write(s: SslPtr): cint		59
-nim	BIO_new	powpow/net/tlsapi.html#BIO_new,BioPtr	proc BIO_new(b: BioPtr): BioPtr		60
-nim	BIO_s_mem	powpow/net/tlsapi.html#BIO_s_mem	proc BIO_s_mem(): BioPtr		61
-nim	BIO_write	powpow/net/tlsapi.html#BIO_write,BioPtr,pointer,cint	proc BIO_write(b: BioPtr; buf: pointer; len: cint): cint		62
-nim	BIO_read	powpow/net/tlsapi.html#BIO_read,BioPtr,pointer,cint	proc BIO_read(b: BioPtr; buf: pointer; len: cint): cint		63
-nim	SSL_set_accept_state	powpow/net/tlsapi.html#SSL_set_accept_state,SslPtr	proc SSL_set_accept_state(s: SslPtr)		64
-nim	SSL_set_connect_state	powpow/net/tlsapi.html#SSL_set_connect_state,SslPtr	proc SSL_set_connect_state(s: SslPtr)		65
-nim	SSL_do_handshake	powpow/net/tlsapi.html#SSL_do_handshake,SslPtr	proc SSL_do_handshake(s: SslPtr): cint		66
-nim	SSL_read	powpow/net/tlsapi.html#SSL_read,SslPtr,pointer,cint	proc SSL_read(s: SslPtr; buf: pointer; num: cint): cint		67
-nim	SSL_write	powpow/net/tlsapi.html#SSL_write,SslPtr,pointer,cint	proc SSL_write(s: SslPtr; buf: pointer; num: cint): cint		68
-nim	SSL_shutdown	powpow/net/tlsapi.html#SSL_shutdown,SslPtr	proc SSL_shutdown(s: SslPtr): cint		69
-nim	SSL_get_error	powpow/net/tlsapi.html#SSL_get_error,SslPtr,cint	proc SSL_get_error(s: SslPtr; ret: cint): cint		70
-nim	SSL_ctrl	powpow/net/tlsapi.html#SSL_ctrl,SslPtr,cint,clong,pointer	proc SSL_ctrl(s: SslPtr; cmd: cint; larg: clong; parg: pointer): cint		71
-nim	SSL_set1_host	powpow/net/tlsapi.html#SSL_set1_host,SslPtr,cstring	proc SSL_set1_host(s: SslPtr; hostname: cstring): cint		73
-nim	SSL_CTRL_SET_TLSEXT_HOSTNAME	powpow/net/tlsapi.html#SSL_CTRL_SET_TLSEXT_HOSTNAME	const SSL_CTRL_SET_TLSEXT_HOSTNAME		76
-nim	SslOpEnableKtls	powpow/net/tlsapi.html#SslOpEnableKtls	const SslOpEnableKtls		92
-nim	SslOpEnableKtlsTxZerocopySendfile	powpow/net/tlsapi.html#SslOpEnableKtlsTxZerocopySendfile	const SslOpEnableKtlsTxZerocopySendfile		94
-nim	OPENSSL_NPN_UNSUPPORTED	powpow/net/tlsapi.html#OPENSSL_NPN_UNSUPPORTED	const OPENSSL_NPN_UNSUPPORTED		110
-nim	OPENSSL_NPN_NEGOTIATED	powpow/net/tlsapi.html#OPENSSL_NPN_NEGOTIATED	const OPENSSL_NPN_NEGOTIATED		111
-nim	OPENSSL_NPN_NO_OVERLAP	powpow/net/tlsapi.html#OPENSSL_NPN_NO_OVERLAP	const OPENSSL_NPN_NO_OVERLAP		112
-nim	SSL_TLSEXT_ERR_OK	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_OK	const SSL_TLSEXT_ERR_OK		114
-nim	SSL_TLSEXT_ERR_ALERT_WARNING	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_ALERT_WARNING	const SSL_TLSEXT_ERR_ALERT_WARNING		115
-nim	SSL_TLSEXT_ERR_ALERT_FATAL	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_ALERT_FATAL	const SSL_TLSEXT_ERR_ALERT_FATAL		116
-nim	SSL_TLSEXT_ERR_NOACK	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_NOACK	const SSL_TLSEXT_ERR_NOACK		117
-nim	AlpnSelectCb	powpow/net/tlsapi.html#AlpnSelectCb	type AlpnSelectCb		120
-nim	SSL_CTX_set_alpn_protos	powpow/net/tlsapi.html#SSL_CTX_set_alpn_protos,SslCtx,ptr.uint8,cuint	proc SSL_CTX_set_alpn_protos(ctx: SslCtx; protos: ptr uint8; protosLen: cuint): cint		124
-nim	SSL_set_alpn_protos	powpow/net/tlsapi.html#SSL_set_alpn_protos,SslPtr,ptr.uint8,cuint	proc SSL_set_alpn_protos(ssl: SslPtr; protos: ptr uint8; protosLen: cuint): cint		127
-nim	SSL_get0_alpn_selected	powpow/net/tlsapi.html#SSL_get0_alpn_selected,SslPtr,ptr.ptr.uint8,ptr.cuint	proc SSL_get0_alpn_selected(ssl: SslPtr; data: ptr ptr uint8; len: ptr cuint)		130
-nim	SSL_CTX_set_alpn_select_cb	powpow/net/tlsapi.html#SSL_CTX_set_alpn_select_cb,SslCtx,AlpnSelectCb,pointer	proc SSL_CTX_set_alpn_select_cb(ctx: SslCtx; cb: AlpnSelectCb; arg: pointer): cint		133
-nim	SSL_select_next_proto	powpow/net/tlsapi.html#SSL_select_next_proto,ptr.ptr.uint8,ptr.uint8,ptr.uint8,cuint,ptr.uint8,cuint	proc SSL_select_next_proto(outProto: ptr ptr uint8; outlen: ptr uint8;\n                      server: ptr uint8; serverLen: cuint; client: ptr uint8;\n                      clientLen: cuint): cint		136
-nim	SSL_get_SSL_CTX	powpow/net/tlsapi.html#SSL_get_SSL_CTX,SslPtr	proc SSL_get_SSL_CTX(ssl: SslPtr): SslCtx		140
-nim	ERR_get_error	powpow/net/tlsapi.html#ERR_get_error	proc ERR_get_error(): culong		142
-nim	ERR_error_string_n	powpow/net/tlsapi.html#ERR_error_string_n,culong,cstring,csize_t	proc ERR_error_string_n(e: culong; buf: cstring; len: csize_t)		143
-nim	opensslError	powpow/net/tlsapi.html#opensslError	proc opensslError(): string		146
-nim	DTLS1_2_VERSION	powpow/net/tlsapi.html#DTLS1_2_VERSION	const DTLS1_2_VERSION		167
-nim	SSL_CTRL_SET_MIN_PROTO_VERSION	powpow/net/tlsapi.html#SSL_CTRL_SET_MIN_PROTO_VERSION	const SSL_CTRL_SET_MIN_PROTO_VERSION		170
-nim	SSL_CTRL_SET_MAX_PROTO_VERSION	powpow/net/tlsapi.html#SSL_CTRL_SET_MAX_PROTO_VERSION	const SSL_CTRL_SET_MAX_PROTO_VERSION		171
-nim	SSL_CTRL_SET_MTU	powpow/net/tlsapi.html#SSL_CTRL_SET_MTU	const SSL_CTRL_SET_MTU		172
-nim	DTLS_CTRL_GET_TIMEOUT	powpow/net/tlsapi.html#DTLS_CTRL_GET_TIMEOUT	const DTLS_CTRL_GET_TIMEOUT		174
-nim	DTLS_CTRL_HANDLE_TIMEOUT	powpow/net/tlsapi.html#DTLS_CTRL_HANDLE_TIMEOUT	const DTLS_CTRL_HANDLE_TIMEOUT		175
-nim	DTLS_CTRL_SET_LINK_MTU	powpow/net/tlsapi.html#DTLS_CTRL_SET_LINK_MTU	const DTLS_CTRL_SET_LINK_MTU		176
-nim	SSL_OP_COOKIE_EXCHANGE	powpow/net/tlsapi.html#SSL_OP_COOKIE_EXCHANGE	const SSL_OP_COOKIE_EXCHANGE		178
-nim	DTLS_server_method	powpow/net/tlsapi.html#DTLS_server_method	proc DTLS_server_method(): pointer		183
-nim	DTLS_client_method	powpow/net/tlsapi.html#DTLS_client_method	proc DTLS_client_method(): pointer		184
-nim	SSL_CTX_set_options	powpow/net/tlsapi.html#SSL_CTX_set_options,SslCtx,uint64	proc SSL_CTX_set_options(ctx: SslCtx; options: uint64): uint64		186
-nim	SSL_set_options	powpow/net/tlsapi.html#SSL_set_options,SslPtr,uint64	proc SSL_set_options(ssl: SslPtr; options: uint64): uint64		188
-nim	SSL_CTX_ctrl	powpow/net/tlsapi.html#SSL_CTX_ctrl,SslCtx,cint,cint,pointer	proc SSL_CTX_ctrl(ctx: SslCtx; cmd: cint; larg: cint; parg: pointer): cint		191
-nim	RAND_bytes	powpow/net/tlsapi.html#RAND_bytes,pointer,cint	proc RAND_bytes(buf: pointer; num: cint): cint		194
-nim	DtlsCookieGenerateCb	powpow/net/tlsapi.html#DtlsCookieGenerateCb	type DtlsCookieGenerateCb		197
-nim	DtlsCookieVerifyCb	powpow/net/tlsapi.html#DtlsCookieVerifyCb	type DtlsCookieVerifyCb		199
-nim	SSL_CTX_set_cookie_generate_cb	powpow/net/tlsapi.html#SSL_CTX_set_cookie_generate_cb,SslCtx,DtlsCookieGenerateCb	proc SSL_CTX_set_cookie_generate_cb(ctx: SslCtx; cb: DtlsCookieGenerateCb)		202
-nim	SSL_CTX_set_cookie_verify_cb	powpow/net/tlsapi.html#SSL_CTX_set_cookie_verify_cb,SslCtx,DtlsCookieVerifyCb	proc SSL_CTX_set_cookie_verify_cb(ctx: SslCtx; cb: DtlsCookieVerifyCb)		204
-nim	EvpMdPtr	powpow/net/tlsapi.html#EvpMdPtr	type EvpMdPtr		209
-nim	EVP_sha256	powpow/net/tlsapi.html#EVP_sha256	proc EVP_sha256(): EvpMdPtr		211
-nim	HMAC	powpow/net/tlsapi.html#HMAC,EvpMdPtr,pointer,cint,pointer,cint,ptr.UncheckedArray[byte],ptr.cuint	proc HMAC(evp_md: EvpMdPtr; key: pointer; key_len: cint; data: pointer;\n     data_len: cint; md: ptr UncheckedArray[byte]; md_len: ptr cuint): pointer		213
-nim	CookieSecretLen	powpow/net/tlsapi.html#CookieSecretLen	const CookieSecretLen		219
-nim	CookieMacLen	powpow/net/tlsapi.html#CookieMacLen	const CookieMacLen		220
-nim	CRYPTO_EX_INDEX_SSL	powpow/net/tlsapi.html#CRYPTO_EX_INDEX_SSL	const CRYPTO_EX_INDEX_SSL		227
-nim	CRYPTO_get_ex_new_index	powpow/net/tlsapi.html#CRYPTO_get_ex_new_index,cint,clong,pointer,pointer,pointer,pointer	proc CRYPTO_get_ex_new_index(cls: cint; argl: clong; argp: pointer;\n                        newCb, dupCb, freeCb: pointer): cint		229
-nim	SSL_set_ex_data	powpow/net/tlsapi.html#SSL_set_ex_data,SslPtr,cint,pointer	proc SSL_set_ex_data(ssl: SslPtr; idx: cint; arg: pointer): cint		232
-nim	SSL_get_ex_data	powpow/net/tlsapi.html#SSL_get_ex_data,SslPtr,cint	proc SSL_get_ex_data(ssl: SslPtr; idx: cint): pointer		234
-nim	SSL_OP_NO_QUERY_MTU	powpow/net/tlsapi.html#SSL_OP_NO_QUERY_MTU	const SSL_OP_NO_QUERY_MTU		237
-nim	Rsa	powpow/net/tlsapi.html#Rsa	type Rsa		247
-nim	Bignum	powpow/net/tlsapi.html#Bignum	type Bignum		248
-nim	NID_sha256	powpow/net/tlsapi.html#NID_sha256	const NID_sha256		251
-nim	NID_sha512	powpow/net/tlsapi.html#NID_sha512	const NID_sha512		252
-nim	RSA_new	powpow/net/tlsapi.html#RSA_new	proc RSA_new(): Rsa		254
-nim	RSA_free	powpow/net/tlsapi.html#RSA_free,Rsa	proc RSA_free(r: Rsa)		255
-nim	BN_bin2bn	powpow/net/tlsapi.html#BN_bin2bn,pointer,cint,Bignum	proc BN_bin2bn(s: pointer; len: cint; ret: Bignum): Bignum		256
-nim	BN_free	powpow/net/tlsapi.html#BN_free,Bignum	proc BN_free(b: Bignum)		258
-nim	RSA_set0_key	powpow/net/tlsapi.html#RSA_set0_key,Rsa,Bignum,Bignum,Bignum	proc RSA_set0_key(r: Rsa; n, e, d: Bignum): cint		259
-nim	RSA_verify	powpow/net/tlsapi.html#RSA_verify,cint,pointer,cuint,pointer,cuint,Rsa	proc RSA_verify(typ: cint; m: pointer; m_len: cuint; sigbuf: pointer; siglen: cuint;\n           rsa: Rsa): cint		261
-nim	RSA_sign	powpow/net/tlsapi.html#RSA_sign,cint,pointer,cuint,pointer,ptr.cuint,Rsa	proc RSA_sign(typ: cint; m: pointer; m_len: cuint; sigret: pointer;\n         siglen: ptr cuint; rsa: Rsa): cint		263
+nim	SSL_CTX_load_verify_locations	powpow/net/tlsapi.html#SSL_CTX_load_verify_locations,SslCtx,cstring,cstring	proc SSL_CTX_load_verify_locations(c: SslCtx; caFile, caPath: cstring): cint		52
+nim	SSL_CTX_set_cipher_list	powpow/net/tlsapi.html#SSL_CTX_set_cipher_list,SslCtx,cstring	proc SSL_CTX_set_cipher_list(c: SslCtx; str: cstring): cint		54
+nim	SSL_CTX_set_ciphersuites	powpow/net/tlsapi.html#SSL_CTX_set_ciphersuites,SslCtx,cstring	proc SSL_CTX_set_ciphersuites(c: SslCtx; str: cstring): cint		56
+nim	SSL_CTX_set_session_id_context	powpow/net/tlsapi.html#SSL_CTX_set_session_id_context,SslCtx,pointer,cuint	proc SSL_CTX_set_session_id_context(c: SslCtx; sidCtx: pointer; sidCtxLen: cuint): cint		58
+nim	SSL_CTX_set_timeout	powpow/net/tlsapi.html#SSL_CTX_set_timeout,SslCtx,clong	proc SSL_CTX_set_timeout(c: SslCtx; t: clong): clong		61
+nim	SSL_session_reused	powpow/net/tlsapi.html#SSL_session_reused,SslPtr	proc SSL_session_reused(s: SslPtr): cint		63
+nim	SSL_SESS_CACHE_OFF	powpow/net/tlsapi.html#SSL_SESS_CACHE_OFF	const SSL_SESS_CACHE_OFF		66
+nim	SSL_SESS_CACHE_CLIENT	powpow/net/tlsapi.html#SSL_SESS_CACHE_CLIENT	const SSL_SESS_CACHE_CLIENT		67
+nim	SSL_SESS_CACHE_SERVER	powpow/net/tlsapi.html#SSL_SESS_CACHE_SERVER	const SSL_SESS_CACHE_SERVER		68
+nim	SSL_SESS_CACHE_BOTH	powpow/net/tlsapi.html#SSL_SESS_CACHE_BOTH	const SSL_SESS_CACHE_BOTH		69
+nim	SSL_VERIFY_FAIL_IF_CLIENT_CERT	powpow/net/tlsapi.html#SSL_VERIFY_FAIL_IF_CLIENT_CERT	const SSL_VERIFY_FAIL_IF_CLIENT_CERT		70
+nim	SSL_new	powpow/net/tlsapi.html#SSL_new,SslCtx	proc SSL_new(c: SslCtx): SslPtr		72
+nim	SSL_free	powpow/net/tlsapi.html#SSL_free,SslPtr	proc SSL_free(s: SslPtr)		73
+nim	SSL_set_fd	powpow/net/tlsapi.html#SSL_set_fd,SslPtr,cint	proc SSL_set_fd(s: SslPtr; fd: cint): cint		74
+nim	SSL_set_bio	powpow/net/tlsapi.html#SSL_set_bio,SslPtr,BioPtr,BioPtr	proc SSL_set_bio(s: SslPtr; rbio, wbio: BioPtr)		75
+nim	SSL_get_rbio	powpow/net/tlsapi.html#SSL_get_rbio,SslPtr	proc SSL_get_rbio(s: SslPtr): BioPtr		76
+nim	SSL_get_wbio	powpow/net/tlsapi.html#SSL_get_wbio,SslPtr	proc SSL_get_wbio(s: SslPtr): BioPtr		77
+nim	SSL_get_pending_write	powpow/net/tlsapi.html#SSL_get_pending_write,SslPtr	proc SSL_get_pending_write(s: SslPtr): cint		78
+nim	BIO_new	powpow/net/tlsapi.html#BIO_new,BioPtr	proc BIO_new(b: BioPtr): BioPtr		79
+nim	BIO_s_mem	powpow/net/tlsapi.html#BIO_s_mem	proc BIO_s_mem(): BioPtr		80
+nim	BIO_write	powpow/net/tlsapi.html#BIO_write,BioPtr,pointer,cint	proc BIO_write(b: BioPtr; buf: pointer; len: cint): cint		81
+nim	BIO_read	powpow/net/tlsapi.html#BIO_read,BioPtr,pointer,cint	proc BIO_read(b: BioPtr; buf: pointer; len: cint): cint		82
+nim	SSL_set_accept_state	powpow/net/tlsapi.html#SSL_set_accept_state,SslPtr	proc SSL_set_accept_state(s: SslPtr)		83
+nim	SSL_set_connect_state	powpow/net/tlsapi.html#SSL_set_connect_state,SslPtr	proc SSL_set_connect_state(s: SslPtr)		84
+nim	SSL_do_handshake	powpow/net/tlsapi.html#SSL_do_handshake,SslPtr	proc SSL_do_handshake(s: SslPtr): cint		85
+nim	SSL_read	powpow/net/tlsapi.html#SSL_read,SslPtr,pointer,cint	proc SSL_read(s: SslPtr; buf: pointer; num: cint): cint		86
+nim	SSL_write	powpow/net/tlsapi.html#SSL_write,SslPtr,pointer,cint	proc SSL_write(s: SslPtr; buf: pointer; num: cint): cint		87
+nim	SSL_shutdown	powpow/net/tlsapi.html#SSL_shutdown,SslPtr	proc SSL_shutdown(s: SslPtr): cint		88
+nim	SSL_get_error	powpow/net/tlsapi.html#SSL_get_error,SslPtr,cint	proc SSL_get_error(s: SslPtr; ret: cint): cint		89
+nim	SSL_ctrl	powpow/net/tlsapi.html#SSL_ctrl,SslPtr,cint,clong,pointer	proc SSL_ctrl(s: SslPtr; cmd: cint; larg: clong; parg: pointer): cint		90
+nim	SSL_set1_host	powpow/net/tlsapi.html#SSL_set1_host,SslPtr,cstring	proc SSL_set1_host(s: SslPtr; hostname: cstring): cint		92
+nim	SSL_CTRL_SET_TLSEXT_HOSTNAME	powpow/net/tlsapi.html#SSL_CTRL_SET_TLSEXT_HOSTNAME	const SSL_CTRL_SET_TLSEXT_HOSTNAME		95
+nim	SslOpEnableKtls	powpow/net/tlsapi.html#SslOpEnableKtls	const SslOpEnableKtls		111
+nim	SslOpEnableKtlsTxZerocopySendfile	powpow/net/tlsapi.html#SslOpEnableKtlsTxZerocopySendfile	const SslOpEnableKtlsTxZerocopySendfile		113
+nim	OPENSSL_NPN_UNSUPPORTED	powpow/net/tlsapi.html#OPENSSL_NPN_UNSUPPORTED	const OPENSSL_NPN_UNSUPPORTED		129
+nim	OPENSSL_NPN_NEGOTIATED	powpow/net/tlsapi.html#OPENSSL_NPN_NEGOTIATED	const OPENSSL_NPN_NEGOTIATED		130
+nim	OPENSSL_NPN_NO_OVERLAP	powpow/net/tlsapi.html#OPENSSL_NPN_NO_OVERLAP	const OPENSSL_NPN_NO_OVERLAP		131
+nim	SSL_TLSEXT_ERR_OK	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_OK	const SSL_TLSEXT_ERR_OK		133
+nim	SSL_TLSEXT_ERR_ALERT_WARNING	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_ALERT_WARNING	const SSL_TLSEXT_ERR_ALERT_WARNING		134
+nim	SSL_TLSEXT_ERR_ALERT_FATAL	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_ALERT_FATAL	const SSL_TLSEXT_ERR_ALERT_FATAL		135
+nim	SSL_TLSEXT_ERR_NOACK	powpow/net/tlsapi.html#SSL_TLSEXT_ERR_NOACK	const SSL_TLSEXT_ERR_NOACK		136
+nim	AlpnSelectCb	powpow/net/tlsapi.html#AlpnSelectCb	type AlpnSelectCb		139
+nim	SSL_CTX_set_alpn_protos	powpow/net/tlsapi.html#SSL_CTX_set_alpn_protos,SslCtx,ptr.uint8,cuint	proc SSL_CTX_set_alpn_protos(ctx: SslCtx; protos: ptr uint8; protosLen: cuint): cint		143
+nim	SSL_set_alpn_protos	powpow/net/tlsapi.html#SSL_set_alpn_protos,SslPtr,ptr.uint8,cuint	proc SSL_set_alpn_protos(ssl: SslPtr; protos: ptr uint8; protosLen: cuint): cint		146
+nim	SSL_get0_alpn_selected	powpow/net/tlsapi.html#SSL_get0_alpn_selected,SslPtr,ptr.ptr.uint8,ptr.cuint	proc SSL_get0_alpn_selected(ssl: SslPtr; data: ptr ptr uint8; len: ptr cuint)		149
+nim	SSL_CTX_set_alpn_select_cb	powpow/net/tlsapi.html#SSL_CTX_set_alpn_select_cb,SslCtx,AlpnSelectCb,pointer	proc SSL_CTX_set_alpn_select_cb(ctx: SslCtx; cb: AlpnSelectCb; arg: pointer): cint		152
+nim	SSL_select_next_proto	powpow/net/tlsapi.html#SSL_select_next_proto,ptr.ptr.uint8,ptr.uint8,ptr.uint8,cuint,ptr.uint8,cuint	proc SSL_select_next_proto(outProto: ptr ptr uint8; outlen: ptr uint8;\n                      server: ptr uint8; serverLen: cuint; client: ptr uint8;\n                      clientLen: cuint): cint		155
+nim	SSL_get_SSL_CTX	powpow/net/tlsapi.html#SSL_get_SSL_CTX,SslPtr	proc SSL_get_SSL_CTX(ssl: SslPtr): SslCtx		159
+nim	ERR_get_error	powpow/net/tlsapi.html#ERR_get_error	proc ERR_get_error(): culong		161
+nim	ERR_error_string_n	powpow/net/tlsapi.html#ERR_error_string_n,culong,cstring,csize_t	proc ERR_error_string_n(e: culong; buf: cstring; len: csize_t)		162
+nim	opensslError	powpow/net/tlsapi.html#opensslError	proc opensslError(): string		165
+nim	DTLS1_2_VERSION	powpow/net/tlsapi.html#DTLS1_2_VERSION	const DTLS1_2_VERSION		186
+nim	SSL_CTRL_SET_MIN_PROTO_VERSION	powpow/net/tlsapi.html#SSL_CTRL_SET_MIN_PROTO_VERSION	const SSL_CTRL_SET_MIN_PROTO_VERSION		189
+nim	SSL_CTRL_SET_MAX_PROTO_VERSION	powpow/net/tlsapi.html#SSL_CTRL_SET_MAX_PROTO_VERSION	const SSL_CTRL_SET_MAX_PROTO_VERSION		190
+nim	SSL_CTRL_SET_MTU	powpow/net/tlsapi.html#SSL_CTRL_SET_MTU	const SSL_CTRL_SET_MTU		191
+nim	DTLS_CTRL_GET_TIMEOUT	powpow/net/tlsapi.html#DTLS_CTRL_GET_TIMEOUT	const DTLS_CTRL_GET_TIMEOUT		193
+nim	DTLS_CTRL_HANDLE_TIMEOUT	powpow/net/tlsapi.html#DTLS_CTRL_HANDLE_TIMEOUT	const DTLS_CTRL_HANDLE_TIMEOUT		194
+nim	DTLS_CTRL_SET_LINK_MTU	powpow/net/tlsapi.html#DTLS_CTRL_SET_LINK_MTU	const DTLS_CTRL_SET_LINK_MTU		195
+nim	SSL_OP_COOKIE_EXCHANGE	powpow/net/tlsapi.html#SSL_OP_COOKIE_EXCHANGE	const SSL_OP_COOKIE_EXCHANGE		197
+nim	DTLS_server_method	powpow/net/tlsapi.html#DTLS_server_method	proc DTLS_server_method(): pointer		202
+nim	DTLS_client_method	powpow/net/tlsapi.html#DTLS_client_method	proc DTLS_client_method(): pointer		203
+nim	SSL_CTX_set_options	powpow/net/tlsapi.html#SSL_CTX_set_options,SslCtx,uint64	proc SSL_CTX_set_options(ctx: SslCtx; options: uint64): uint64		205
+nim	SSL_set_options	powpow/net/tlsapi.html#SSL_set_options,SslPtr,uint64	proc SSL_set_options(ssl: SslPtr; options: uint64): uint64		207
+nim	SSL_CTX_ctrl	powpow/net/tlsapi.html#SSL_CTX_ctrl,SslCtx,cint,clong,pointer	proc SSL_CTX_ctrl(ctx: SslCtx; cmd: cint; larg: clong; parg: pointer): clong		210
+nim	SSL_CTRL_SET_SESS_CACHE_MODE	powpow/net/tlsapi.html#SSL_CTRL_SET_SESS_CACHE_MODE	const SSL_CTRL_SET_SESS_CACHE_MODE		214
+nim	SSL_CTRL_SESS_NUMBER	powpow/net/tlsapi.html#SSL_CTRL_SESS_NUMBER	const SSL_CTRL_SESS_NUMBER		218
+nim	SSL_CTX_sess_number	powpow/net/tlsapi.html#SSL_CTX_sess_number,SslCtx	proc SSL_CTX_sess_number(c: SslCtx): clong		221
+nim	RAND_bytes	powpow/net/tlsapi.html#RAND_bytes,pointer,cint	proc RAND_bytes(buf: pointer; num: cint): cint		225
+nim	DtlsCookieGenerateCb	powpow/net/tlsapi.html#DtlsCookieGenerateCb	type DtlsCookieGenerateCb		228
+nim	DtlsCookieVerifyCb	powpow/net/tlsapi.html#DtlsCookieVerifyCb	type DtlsCookieVerifyCb		230
+nim	SSL_CTX_set_cookie_generate_cb	powpow/net/tlsapi.html#SSL_CTX_set_cookie_generate_cb,SslCtx,DtlsCookieGenerateCb	proc SSL_CTX_set_cookie_generate_cb(ctx: SslCtx; cb: DtlsCookieGenerateCb)		233
+nim	SSL_CTX_set_cookie_verify_cb	powpow/net/tlsapi.html#SSL_CTX_set_cookie_verify_cb,SslCtx,DtlsCookieVerifyCb	proc SSL_CTX_set_cookie_verify_cb(ctx: SslCtx; cb: DtlsCookieVerifyCb)		235
+nim	SslSession	powpow/net/tlsapi.html#SslSession	type SslSession		248
+nim	NewSessionCb	powpow/net/tlsapi.html#NewSessionCb	type NewSessionCb		250
+nim	SSL_get1_session	powpow/net/tlsapi.html#SSL_get1_session,SslPtr	proc SSL_get1_session(s: SslPtr): SslSession		252
+nim	SSL_SESSION_free	powpow/net/tlsapi.html#SSL_SESSION_free,SslSession	proc SSL_SESSION_free(s: SslSession)		253
+nim	SSL_SESSION_up_ref	powpow/net/tlsapi.html#SSL_SESSION_up_ref,SslSession	proc SSL_SESSION_up_ref(s: SslSession): cint		254
+nim	SSL_set_session	powpow/net/tlsapi.html#SSL_set_session,SslPtr,SslSession	proc SSL_set_session(s: SslPtr; session: SslSession): cint		255
+nim	SSL_CTX_sess_set_new_cb	powpow/net/tlsapi.html#SSL_CTX_sess_set_new_cb,SslCtx,NewSessionCb	proc SSL_CTX_sess_set_new_cb(ctx: SslCtx; cb: NewSessionCb)		257
+nim	EvpMdPtr	powpow/net/tlsapi.html#EvpMdPtr	type EvpMdPtr		262
+nim	EVP_sha256	powpow/net/tlsapi.html#EVP_sha256	proc EVP_sha256(): EvpMdPtr		264
+nim	HMAC	powpow/net/tlsapi.html#HMAC,EvpMdPtr,pointer,cint,pointer,cint,ptr.UncheckedArray[byte],ptr.cuint	proc HMAC(evp_md: EvpMdPtr; key: pointer; key_len: cint; data: pointer;\n     data_len: cint; md: ptr UncheckedArray[byte]; md_len: ptr cuint): pointer		266
+nim	CookieSecretLen	powpow/net/tlsapi.html#CookieSecretLen	const CookieSecretLen		272
+nim	CookieMacLen	powpow/net/tlsapi.html#CookieMacLen	const CookieMacLen		273
+nim	CRYPTO_EX_INDEX_SSL	powpow/net/tlsapi.html#CRYPTO_EX_INDEX_SSL	const CRYPTO_EX_INDEX_SSL		280
+nim	CRYPTO_get_ex_new_index	powpow/net/tlsapi.html#CRYPTO_get_ex_new_index,cint,clong,pointer,pointer,pointer,pointer	proc CRYPTO_get_ex_new_index(cls: cint; argl: clong; argp: pointer;\n                        newCb, dupCb, freeCb: pointer): cint		282
+nim	SSL_set_ex_data	powpow/net/tlsapi.html#SSL_set_ex_data,SslPtr,cint,pointer	proc SSL_set_ex_data(ssl: SslPtr; idx: cint; arg: pointer): cint		285
+nim	SSL_get_ex_data	powpow/net/tlsapi.html#SSL_get_ex_data,SslPtr,cint	proc SSL_get_ex_data(ssl: SslPtr; idx: cint): pointer		287
+nim	SSL_OP_NO_QUERY_MTU	powpow/net/tlsapi.html#SSL_OP_NO_QUERY_MTU	const SSL_OP_NO_QUERY_MTU		290
+nim	Rsa	powpow/net/tlsapi.html#Rsa	type Rsa		300
+nim	Bignum	powpow/net/tlsapi.html#Bignum	type Bignum		301
+nim	NID_sha256	powpow/net/tlsapi.html#NID_sha256	const NID_sha256		304
+nim	NID_sha512	powpow/net/tlsapi.html#NID_sha512	const NID_sha512		305
+nim	RSA_new	powpow/net/tlsapi.html#RSA_new	proc RSA_new(): Rsa		307
+nim	RSA_free	powpow/net/tlsapi.html#RSA_free,Rsa	proc RSA_free(r: Rsa)		308
+nim	BN_bin2bn	powpow/net/tlsapi.html#BN_bin2bn,pointer,cint,Bignum	proc BN_bin2bn(s: pointer; len: cint; ret: Bignum): Bignum		309
+nim	BN_free	powpow/net/tlsapi.html#BN_free,Bignum	proc BN_free(b: Bignum)		311
+nim	RSA_set0_key	powpow/net/tlsapi.html#RSA_set0_key,Rsa,Bignum,Bignum,Bignum	proc RSA_set0_key(r: Rsa; n, e, d: Bignum): cint		312
+nim	RSA_verify	powpow/net/tlsapi.html#RSA_verify,cint,pointer,cuint,pointer,cuint,Rsa	proc RSA_verify(typ: cint; m: pointer; m_len: cuint; sigbuf: pointer; siglen: cuint;\n           rsa: Rsa): cint		314
+nim	RSA_sign	powpow/net/tlsapi.html#RSA_sign,cint,pointer,cuint,pointer,ptr.cuint,Rsa	proc RSA_sign(typ: cint; m: pointer; m_len: cuint; sigret: pointer;\n         siglen: ptr cuint; rsa: Rsa): cint		316

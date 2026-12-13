@@ -1,37 +1,40 @@
 nimTitle	loop	powpow/loop.html	module powpow/loop		0
 nim	FdWatcher	powpow/loop.html#FdWatcher	type FdWatcher		75
 nim	Observer	powpow/loop.html#Observer	type Observer		86
-nim	Loop	powpow/loop.html#Loop	type Loop		98
-nim	monoMs	powpow/loop.html#monoMs	proc monoMs(): int64		189
-nim	pollNowMs	powpow/loop.html#pollNowMs	var pollNowMs		196
-nim	pollWallSec	powpow/loop.html#pollWallSec	var pollWallSec		203
-nim	newLoop	powpow/loop.html#newLoop,int	proc newLoop(entries = 4096): Loop		496
-nim	addCleanup	powpow/loop.html#addCleanup,Loop,Callback	proc addCleanup(loop: Loop; cb: Callback)		575
-nim	acquireBuf	powpow/loop.html#acquireBuf,Loop	proc acquireBuf(loop: Loop): ptr UncheckedArray[byte]		581
-nim	releaseBuf	powpow/loop.html#releaseBuf,Loop,ptr.UncheckedArray[byte]	proc releaseBuf(loop: Loop; buf: ptr UncheckedArray[byte])		587
-nim	close	powpow/loop.html#close,Loop	proc close(loop: Loop)		595
-nim	register	powpow/loop.html#register,Loop,int,set[EventType],FdCallback	proc register(loop: Loop; fd: int; events: set[EventType]; callback: FdCallback;\n         edgeTriggered = false; freshFd = false)		698
-nim	unregister	powpow/loop.html#unregister,Loop,int	proc unregister(loop: Loop; fd: int)		754
-nim	unregisterFd	powpow/loop.html#unregisterFd,Loop,int	proc unregisterFd(loop: Loop; fd: int)		766
-nim	modify	powpow/loop.html#modify,Loop,int,set[EventType]	proc modify(loop: Loop; fd: int; events: set[EventType])		804
-nim	deferCall	powpow/loop.html#deferCall,Loop,Callback	proc deferCall(loop: Loop; cb: Callback)		863
-nim	postToLoop	powpow/loop.html#postToLoop,Loop,Callback	proc postToLoop(loop: Loop; cb: Callback)		866
-nim	addTimer	powpow/loop.html#addTimer,Loop,int,TimerCallback	proc addTimer(loop: Loop; delayMs: int; callback: TimerCallback): TimerId		879
-nim	addInterval	powpow/loop.html#addInterval,Loop,int,TimerCallback	proc addInterval(loop: Loop; intervalMs: int; callback: TimerCallback): TimerId		894
-nim	cancelTimer	powpow/loop.html#cancelTimer,Loop,TimerId	proc cancelTimer(loop: Loop; id: TimerId)		910
-nim	pauseTimer	powpow/loop.html#pauseTimer,Loop,TimerId	proc pauseTimer(loop: Loop; id: TimerId)		922
-nim	resumeTimer	powpow/loop.html#resumeTimer,Loop,TimerId	proc resumeTimer(loop: Loop; id: TimerId)		931
-nim	timerCount	powpow/loop.html#timerCount,Loop	proc timerCount(loop: Loop): int		948
-nim	addIdle	powpow/loop.html#addIdle,Loop,Callback	proc addIdle(loop: Loop; cb: Callback): int		956
-nim	removeIdle	powpow/loop.html#removeIdle,Loop,int	proc removeIdle(loop: Loop; id: int)		961
-nim	addTurnEndHook	powpow/loop.html#addTurnEndHook,Loop,string,Callback	proc addTurnEndHook(loop: Loop; tag: string; cb: Callback)		966
-nim	observe	powpow/loop.html#observe,Loop,ptr.uint64,ObserverCallback	proc observe(loop: Loop; varPtr: ptr uint64; cb: ObserverCallback): Observer		979
-nim	cancelObserver	powpow/loop.html#cancelObserver,Observer	proc cancelObserver(obs: Observer)		986
-nim	stop	powpow/loop.html#stop,Loop	proc stop(loop: Loop)		993
-nim	isRunning	powpow/loop.html#isRunning,Loop	proc isRunning(loop: Loop): bool		1000
-nim	stopped	powpow/loop.html#stopped,Loop	proc stopped(loop: Loop): bool		1003
-nim	beginRun	powpow/loop.html#beginRun,Loop	proc beginRun(loop: Loop)		1009
-nim	endRun	powpow/loop.html#endRun,Loop	proc endRun(loop: Loop)		1015
-nim	poll	powpow/loop.html#poll,Loop,int	proc poll(loop: Loop; timeoutMs: int = -1)		1238
-nim	run	powpow/loop.html#run,Loop	proc run(loop: Loop)		1345
-nim	runOnce	powpow/loop.html#runOnce,Loop	proc runOnce(loop: Loop)		1352
+nim	LoopStats	powpow/loop.html#LoopStats	object LoopStats		92
+nim	bumpStat	powpow/loop.html#bumpStat.t,untyped,untyped	template bumpStat(loop, field: untyped)		113
+nim	Loop	powpow/loop.html#Loop	type Loop		125
+nim	monoMs	powpow/loop.html#monoMs	proc monoMs(): int64		217
+nim	pollNowMs	powpow/loop.html#pollNowMs	var pollNowMs		224
+nim	pollWallSec	powpow/loop.html#pollWallSec	var pollWallSec		231
+nim	newLoop	powpow/loop.html#newLoop,int	proc newLoop(entries = 4096): Loop		524
+nim	addCleanup	powpow/loop.html#addCleanup,Loop,Callback	proc addCleanup(loop: Loop; cb: Callback)		603
+nim	acquireBuf	powpow/loop.html#acquireBuf,Loop	proc acquireBuf(loop: Loop): ptr UncheckedArray[byte]		609
+nim	releaseBuf	powpow/loop.html#releaseBuf,Loop,ptr.UncheckedArray[byte]	proc releaseBuf(loop: Loop; buf: ptr UncheckedArray[byte])		617
+nim	close	powpow/loop.html#close,Loop	proc close(loop: Loop)		625
+nim	register	powpow/loop.html#register,Loop,int,set[EventType],FdCallback	proc register(loop: Loop; fd: int; events: set[EventType]; callback: FdCallback;\n         edgeTriggered = false; freshFd = false)		728
+nim	unregister	powpow/loop.html#unregister,Loop,int	proc unregister(loop: Loop; fd: int)		786
+nim	unregisterFd	powpow/loop.html#unregisterFd,Loop,int	proc unregisterFd(loop: Loop; fd: int)		798
+nim	modify	powpow/loop.html#modify,Loop,int,set[EventType]	proc modify(loop: Loop; fd: int; events: set[EventType])		836
+nim	deferCall	powpow/loop.html#deferCall,Loop,Callback	proc deferCall(loop: Loop; cb: Callback)		895
+nim	postToLoop	powpow/loop.html#postToLoop,Loop,Callback	proc postToLoop(loop: Loop; cb: Callback)		898
+nim	addTimer	powpow/loop.html#addTimer,Loop,int,TimerCallback	proc addTimer(loop: Loop; delayMs: int; callback: TimerCallback): TimerId		912
+nim	addInterval	powpow/loop.html#addInterval,Loop,int,TimerCallback	proc addInterval(loop: Loop; intervalMs: int; callback: TimerCallback): TimerId		928
+nim	cancelTimer	powpow/loop.html#cancelTimer,Loop,TimerId	proc cancelTimer(loop: Loop; id: TimerId)		945
+nim	pauseTimer	powpow/loop.html#pauseTimer,Loop,TimerId	proc pauseTimer(loop: Loop; id: TimerId)		958
+nim	resumeTimer	powpow/loop.html#resumeTimer,Loop,TimerId	proc resumeTimer(loop: Loop; id: TimerId)		967
+nim	timerCount	powpow/loop.html#timerCount,Loop	proc timerCount(loop: Loop): int		984
+nim	stats	powpow/loop.html#stats,Loop	proc stats(loop: Loop): LoopStats		990
+nim	addIdle	powpow/loop.html#addIdle,Loop,Callback	proc addIdle(loop: Loop; cb: Callback): int		997
+nim	removeIdle	powpow/loop.html#removeIdle,Loop,int	proc removeIdle(loop: Loop; id: int)		1002
+nim	addTurnEndHook	powpow/loop.html#addTurnEndHook,Loop,string,Callback	proc addTurnEndHook(loop: Loop; tag: string; cb: Callback)		1007
+nim	observe	powpow/loop.html#observe,Loop,ptr.uint64,ObserverCallback	proc observe(loop: Loop; varPtr: ptr uint64; cb: ObserverCallback): Observer		1020
+nim	cancelObserver	powpow/loop.html#cancelObserver,Observer	proc cancelObserver(obs: Observer)		1027
+nim	stop	powpow/loop.html#stop,Loop	proc stop(loop: Loop)		1034
+nim	isRunning	powpow/loop.html#isRunning,Loop	proc isRunning(loop: Loop): bool		1042
+nim	stopped	powpow/loop.html#stopped,Loop	proc stopped(loop: Loop): bool		1045
+nim	beginRun	powpow/loop.html#beginRun,Loop	proc beginRun(loop: Loop)		1051
+nim	endRun	powpow/loop.html#endRun,Loop	proc endRun(loop: Loop)		1057
+nim	poll	powpow/loop.html#poll,Loop,int	proc poll(loop: Loop; timeoutMs: int = -1)		1294
+nim	run	powpow/loop.html#run,Loop	proc run(loop: Loop)		1407
+nim	runOnce	powpow/loop.html#runOnce,Loop	proc runOnce(loop: Loop)		1414
