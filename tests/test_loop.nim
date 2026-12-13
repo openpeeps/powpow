@@ -273,4 +273,103 @@ test "test_close_idempotent":
   loop.close()   # must not crash / double-free
   doAssert loop.closed
 
+# ── loop.stats (compile-gated observability) ───────────────────────────────
+
+test "test_stats_polls_idempotent":
+  let loop = newLoop()
+  let s0 = loop.stats()
+  loop.poll(0)
+  let s1 = loop.stats()
+  let s2 = loop.stats()
+  doAssert s1 == s2, "stats reads must be idempotent value copies"
+  when defined(powpowEnableMetrics):
+    doAssert s1.polls > s0.polls, "polls should increase across poll()"
+  else:
+    doAssert s1.polls == 0, "stats must stay zero without powpowEnableMetrics"
+  loop.close()
+
+test "test_stats_timers_deferred_posted":
+  let loop = newLoop()
+  let s0 = loop.stats()
+  var fired = false
+  discard loop.addTimer(5) do (id: int):
+    fired = true
+  loop.deferCall(proc() = discard)
+  loop.postToLoop(proc() = discard)
+  var guard = 0
+  while not fired and guard < 10_000:
+    loop.poll(5)
+    inc guard
+  # drain the deferred + posted queues
+  loop.poll(0)
+  let s1 = loop.stats()
+  when defined(powpowEnableMetrics):
+    doAssert s1.timersAdded > s0.timersAdded, "timersAdded should increase"
+    doAssert s1.timersFired > s0.timersFired, "timersFired should increase"
+    doAssert s1.deferredRun > s0.deferredRun, "deferredRun should increase"
+    doAssert s1.postedRun > s0.postedRun, "postedRun should increase"
+    doAssert s1.wakes > s0.wakes, "postToLoop should count a wake"
+  else:
+    doAssert s1 == s0, "stats must stay zero without powpowEnableMetrics"
+  loop.close()
+
+test "test_stats_cancel_wake":
+  let loop = newLoop()
+  let s0 = loop.stats()
+  let id = loop.addTimer(10_000) do (tId: int): discard
+  loop.cancelTimer(id)
+  loop.stop()  # counts a wake
+  let s1 = loop.stats()
+  when defined(powpowEnableMetrics):
+    doAssert s1.timersCancelled > s0.timersCancelled, "cancel should count"
+    doAssert s1.wakes > s0.wakes, "stop should count a wake"
+  else:
+    doAssert s1.timersCancelled == 0
+  loop.close()
+
+test "test_stats_buf_pool":
+  let loop = newLoop()
+  let a = acquireBuf(loop)
+  releaseBuf(loop, a)
+  let s0 = loop.stats()
+  let b = acquireBuf(loop)  # must reuse the just-released buffer
+  let s1 = loop.stats()
+  releaseBuf(loop, b)
+  when defined(powpowEnableMetrics):
+    doAssert s1.bufPoolHits > s0.bufPoolHits, "re-acquire should hit the pool"
+    doAssert s1.bufPoolAllocs == s0.bufPoolAllocs, "reuse must not allocate"
+  else:
+    doAssert s1.bufPoolHits == 0
+  loop.close()
+
+when defined(linux) or defined(macosx) or defined(bsd):
+  test "test_stats_fd_events_and_watcher_pool":
+    var fds: array[2, cint]
+    doAssert c_pipe(fds) == 0, "pipe() failed"
+    let loop = newLoop()
+    var gotRead = false
+    loop.register(fds[0].int, {Read}) do (fd: int, ev: set[EventType]):
+      gotRead = true
+      var buf: array[64, char]
+      discard c_read(fd.cint, addr buf[0], buf.len.cint)
+      loop.unregister(fd)
+      loop.stop()
+    discard loop.addTimer(5) do (id: int):
+      var msg = "hello"
+      discard c_write(fds[1], addr msg[0], msg.len.cint)
+    let s0 = loop.stats()
+    loop.run()
+    let s1 = loop.stats()
+    doAssert gotRead, "fd read event should have fired"
+    when defined(powpowEnableMetrics):
+      doAssert s1.eventsTotal > s0.eventsTotal, "eventsTotal should increase"
+      doAssert s1.eventsRead > s0.eventsRead, "eventsRead should increase"
+      doAssert s1.watcherPoolAllocs > 0 or s1.watcherPoolHits > 0,
+        "register should count pool alloc or hit"
+    else:
+      doAssert s1.eventsTotal == 0
+    discard c_close(fds[0])
+    discard c_close(fds[1])
+    loop.close()
+
 

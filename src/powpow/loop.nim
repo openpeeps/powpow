@@ -89,6 +89,33 @@ type
     cb*:      ObserverCallback
     alive:    bool
 
+  LoopStats* = object
+    ## Value-copy snapshot of loop activity. Counters only move when
+    ## compiled with `-d:powpowEnableMetrics`; otherwise they stay zero
+    ## and every increment compiles out (zero hot-path overhead).
+    polls*:            uint64
+    eventsTotal*:      uint64
+    eventsRead*:       uint64
+    eventsWrite*:      uint64
+    eventsError*:      uint64
+    eventsHup*:        uint64
+    timersAdded*:      uint64
+    timersFired*:      uint64
+    timersCancelled*:  uint64
+    deferredRun*:      uint64
+    postedRun*:        uint64
+    wakes*:            uint64
+    watcherPoolHits*:  uint64
+    watcherPoolAllocs*: uint64
+    bufPoolHits*:      uint64
+    bufPoolAllocs*:    uint64
+
+template bumpStat*(loop, field: untyped) =
+  ## Increment a `LoopStats` counter only under `-d:powpowEnableMetrics`.
+  ## No-op otherwise, so production builds keep zero overhead.
+  when defined(powpowEnableMetrics):
+    inc loop.stats.field
+
 when iouEnabled:
   type OpCallback* = proc(token: uint64, res: int32, flags: uint32) {.closure.}
 
@@ -155,6 +182,7 @@ type
       ## flush in proto/http2conn). Idempotent callbacks only.
     turnHookTags:  HashSet[string]              # dedupe tags for addTurnEndHook
     closed*:       bool                         # set once close() runs
+    stats*:        LoopStats                    # activity counters (gated)
     postedLock:    Lock                         # guards postedCbs (cross-thread)
     postedCbs:     seq[Callback]                # callbacks posted from other threads
     ownerThread:   int                          # id of the creating thread (-1 w/o threads)
@@ -580,8 +608,10 @@ proc addCleanup*(loop: Loop; cb: Callback) =
 
 proc acquireBuf*(loop: Loop): ptr UncheckedArray[byte] {.inline.} =
   if loop.bufPool.len > 0:
+    bumpStat(loop, bufPoolHits)
     loop.bufPool.pop()
   else:
+    bumpStat(loop, bufPoolAllocs)
     cast[ptr UncheckedArray[byte]](allocShared(DefaultBufSize))
 
 proc releaseBuf*(loop: Loop, buf: ptr UncheckedArray[byte]) {.inline.} =
@@ -709,11 +739,13 @@ proc register*(loop: Loop, fd: int, events: set[EventType],
       when iouEnabled:
         loop.cancelOp(old.token)
   let watcher = if loop.fdWatcherPool.len > 0:
+    bumpStat(loop, watcherPoolHits)
     let w = loop.fdWatcherPool.pop()
     w.fd = fd; w.events = events; w.callback = callback
     w.edgeTriggered = edgeTriggered; w.gen = gen; w.alive = true
     w
   else:
+    bumpStat(loop, watcherPoolAllocs)
     FdWatcher(
       fd: fd, events: events, callback: callback,
       edgeTriggered: edgeTriggered, gen: gen, alive: true)
@@ -869,6 +901,7 @@ proc postToLoop*(loop: Loop, cb: Callback) =
   ## the loop thread. Requires `--threads:on` for real cross-thread safety.
   withLock(loop.postedLock):
     loop.postedCbs.add(cb)
+    bumpStat(loop, wakes)
   when iouEnabled:
     loop.wake()
   else:
@@ -889,6 +922,7 @@ proc addTimer*(loop: Loop, delayMs: int, callback: TimerCallback): TimerId =
     paused:   false,
   )
   inc loop.totalTimers
+  bumpStat(loop, timersAdded)
   addToWheel(loop, node)
 
 proc addInterval*(loop: Loop, intervalMs: int,
@@ -905,6 +939,7 @@ proc addInterval*(loop: Loop, intervalMs: int,
     paused:   false,
   )
   inc loop.totalTimers
+  bumpStat(loop, timersAdded)
   addToWheel(loop, node)
 
 proc cancelTimer*(loop: Loop; id: TimerId) =
@@ -912,6 +947,7 @@ proc cancelTimer*(loop: Loop; id: TimerId) =
   ## when it reaches the front of the wheel (so no wheel surgery is needed).
   ## A timer already paused (moved out of the wheel) is dropped immediately —
   ## it was already removed from `totalTimers` when it was paused.
+  bumpStat(loop, timersCancelled)
   for i in 0 ..< loop.pausedList.len:
     if loop.pausedList[i].id == id:
       loop.pausedList.del(i)
@@ -950,6 +986,11 @@ proc timerCount*(loop: Loop): int {.inline.} =
   ## 0 means the loop can skip timer processing entirely. Exposed for
   ## observability/tests.
   loop.totalTimers
+
+proc stats*(loop: Loop): LoopStats {.inline.} =
+  ## Value-copy snapshot of loop activity. All zeros unless compiled with
+  ## `-d:powpowEnableMetrics`. Idempotent reads.
+  loop.stats
 
 # ── idle handlers ────────────────────────────────────────────────────────────
 
@@ -992,6 +1033,7 @@ proc cancelObserver*(obs: Observer) =
 
 proc stop*(loop: Loop) =
   loop.stopFlag = true
+  bumpStat(loop, wakes)
   when iouEnabled:
     loop.wake()
   else:
@@ -1076,6 +1118,7 @@ proc processTimers(loop: Loop; now: int64) =
           dec loop.totalTimers
           loop.timerMap.del(node.id)
         else:
+          bumpStat(loop, timersFired)
           node.callback(node.id.int)
           if node.interval > 0:
             node.deadline = now + node.interval
@@ -1156,6 +1199,7 @@ proc processDeferred(loop: Loop) {.inline.} =
   var i = 0
   while i < count:
     let cb = loop.deferred.popFirst()
+    bumpStat(loop, deferredRun)
     cb()
     inc i
 
@@ -1167,6 +1211,7 @@ proc drainPosted(loop: Loop) {.inline.} =
       batch = loop.postedCbs
       loop.postedCbs.setLen(0)
     for cb in batch:
+      bumpStat(loop, postedRun)
       cb()
 
 # ── internal: sweep dead watchers ────────────────────────────────────────────
@@ -1182,6 +1227,13 @@ proc sweepDead(loop: Loop) {.inline.} =
     loop.deadCount = 0
 
 when iouEnabled:
+  proc countDispatched(loop: Loop; events: set[EventType]) {.inline.} =
+    bumpStat(loop, eventsTotal)
+    if Read in events: bumpStat(loop, eventsRead)
+    if Write in events: bumpStat(loop, eventsWrite)
+    if Error in events: bumpStat(loop, eventsError)
+    if Hup in events: bumpStat(loop, eventsHup)
+
   proc dispatchWatcher(loop: Loop, fd: int, token: uint64, res: int32) =
     let w = loop.fdWatchers.getOrDefault(fd)
     if w == nil or not w.alive or w.token != token:
@@ -1189,6 +1241,7 @@ when iouEnabled:
     if res >= 0:
       let events = eventsOf(res)
       if events != {}:
+        countDispatched(loop, events)
         w.callback(fd, events)
     if w.alive and not w.queued:
       w.queued = true
@@ -1220,6 +1273,8 @@ when iouEnabled:
         if wfd != -1:
           loop.writabilityTokens.del(ud)
           if res >= 0:
+            bumpStat(loop, eventsTotal)
+            bumpStat(loop, eventsWrite)
             for cb in loop.writabilityHooks:
               cb(wfd)
       else:
@@ -1230,12 +1285,14 @@ when iouEnabled:
             # ACCEPT) keeps its callback registered while IORING_CQE_F_MORE is
             # set so it can dispatch subsequent completions.
             loop.opCbs.del(ud)
+          bumpStat(loop, eventsTotal)
           cb(ud, res, fl)
           inc loop.reaped
 
 # ── main loop ────────────────────────────────────────────────────────────────
 
 proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
+  bumpStat(loop, polls)
   let now = monoMs()
   pollNowMs = now
   sampleWallClock(now)
@@ -1306,6 +1363,11 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
       # pooled (then possibly reused for another fd/registration) must not be
       # dispatched — this is the generation-counter check.
       if w != nil and w.alive and loop.isCurrentWatcher(w):
+        bumpStat(loop, eventsTotal)
+        if Read in pev[].events: bumpStat(loop, eventsRead)
+        if Write in pev[].events: bumpStat(loop, eventsWrite)
+        if Error in pev[].events: bumpStat(loop, eventsError)
+        if Hup in pev[].events: bumpStat(loop, eventsHup)
         w.callback(w.fd, pev[].events)
   if loop.stopFlag: return
 
