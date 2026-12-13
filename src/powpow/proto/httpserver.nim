@@ -21,7 +21,7 @@
 ##   ```
 
 import std/httpcore except HttpMethod
-import std/[tables, options, net, strutils, os, times, monotimes, oids, asyncdispatch, deques, heapqueue]
+import std/[options, net, strutils, os, times, monotimes, oids, asyncdispatch, deques, heapqueue]
 when defined(linux):
   import std/selectors
 
@@ -102,9 +102,10 @@ type
     sessionStreamPath: string
     streamer: MultipartStreamerRef
     conn: Connection            ## back-reference used by the timeout sweep
-    fd: int                     ## key used in connRoots (conn.fd is -1 after close)
+    fd: int                     ## fd at session creation (debugging aid)
     inRoots: bool               ## true once promoted from pendingConns to connRoots
     pendingIdx: int             ## index in pendingConns while not promoted (-1 after)
+    rootIdx: int                ## index in connRoots while promoted (-1 after)
     lastActive: int64            ## monoMs of the last data/activity
     idleAfter: int64             ## monoMs when the last request completed (idle)
     streamingResponse: bool     ## true while a chunked/SSE stream owns the
@@ -131,7 +132,10 @@ type
       ## Per-server async handler (see `OnAsyncRequestCallback`). When set,
       ## every request is dispatched through it; `handler` is ignored.
     sslCtx*:   tls.SslContext
-    connRoots*: Table[int, ConnHttp]
+    connRoots*: seq[ConnHttp]   ## Idle keep-alive sessions (never hashed):
+      ## dense append + swap-remove via `rootIdx`, like `pendingConns`.
+      ## `Connection: close` sessions never enter here; the sweep iterates
+      ## only live entries.
     pendingConns*: seq[ConnHttp]  ## Sessions before their first completed
       ## request (never hashed): pure append + swap-remove. A `Connection:
       ## close` connection lives and dies here without ever touching
@@ -1712,7 +1716,7 @@ proc newHttpServer*(loop: Loop; populate: bool = true): HttpServer =
     loop:      loop,
     ownsLoop:  false,
     handler:   nil,
-    connRoots: initTable[int, ConnHttp](1024),
+    connRoots: @[],
     parserPool: @[],
     reqPool:   @[],
     resPool:   @[],
@@ -1832,7 +1836,7 @@ proc drain*(server: HttpServer, timeoutMs = 30_000,
   # timeout sweep — every teardown funnels through removeSession, which
   # fires maybeDrained.
   server.sweepStale.setLen(0)
-  for ctx in server.connRoots.values:
+  for ctx in server.connRoots:
     if ctx.conn != nil and ctx.idleAfter >= ctx.lastActive:
       server.sweepStale.add(ctx)
   for ctx in server.sweepStale:
@@ -1847,7 +1851,7 @@ proc drain*(server: HttpServer, timeoutMs = 30_000,
       if server.drainCb == nil: return
       # Deadline expired: drop everything that is still open.
       server.sweepStale.setLen(0)
-      for ctx in server.connRoots.values:
+      for ctx in server.connRoots:
         server.sweepStale.add(ctx)
       for ctx in server.pendingConns:
         server.sweepStale.add(ctx)
@@ -1938,6 +1942,7 @@ proc acquireConnHttp(server: HttpServer, conn: Connection): ConnHttp =
     srv.maybeArmBodyStream(session, p)
   result.inRoots = false
   result.pendingIdx = server.pendingConns.len
+  result.rootIdx = -1
   server.pendingConns.add(result)
 
 proc pendingRemove(server: HttpServer, ctx: ConnHttp) {.inline.} =
@@ -1962,6 +1967,30 @@ proc pendingRemove(server: HttpServer, ctx: ConnHttp) {.inline.} =
   server.pendingConns.setLen(last)
   ctx.pendingIdx = -1
 
+proc rootsRemove(server: HttpServer, ctx: ConnHttp) {.inline.} =
+  ## O(1) swap-remove from `connRoots`. No-op when already removed.
+  ## Mirrors `pendingRemove`: the sweep and `removeSession` only ever add to
+  ## `sweepStale` while iterating, so indices stay valid mid-pass.
+  let i = ctx.rootIdx
+  if i < 0 or i >= server.connRoots.len: return
+  if server.connRoots[i] != ctx:
+    # Index went stale without going through the helpers — linear fallback
+    # so the entry can never leak (should be unreachable).
+    for j in 0 ..< server.connRoots.len:
+      if server.connRoots[j] == ctx:
+        server.connRoots.del(j)
+        for k in j ..< server.connRoots.len:
+          server.connRoots[k].rootIdx = k
+        break
+    ctx.rootIdx = -1
+    return
+  let last = server.connRoots.len - 1
+  if i != last:
+    server.connRoots[i] = server.connRoots[last]
+    server.connRoots[i].rootIdx = i
+  server.connRoots.setLen(last)
+  ctx.rootIdx = -1
+
 proc releaseConnHttp(server: HttpServer, ctx: ConnHttp) {.inline.} =
   ## Return a session to the pool after full reset. Callers must have already
   ## removed it from `connRoots`/`pendingConns` and cleaned streaming state.
@@ -1969,6 +1998,7 @@ proc releaseConnHttp(server: HttpServer, ctx: ConnHttp) {.inline.} =
   ctx.fd = 0
   ctx.inRoots = false
   ctx.pendingIdx = -1
+  ctx.rootIdx = -1
   ctx.lastActive = 0
   ctx.idleAfter = 0
   ctx.streamingResponse = false
@@ -1988,11 +2018,9 @@ proc removeSession*(server: HttpServer, conn: Connection) =
   let ctx = cast[ConnHttp](conn.data)
   if ctx == nil: return
   if ctx.inRoots:
-    # conn.fd is already -1 when called after conn.close() (EOF/Error/
-    # fast-close paths), so delete by the fd stored at session creation.
-    server.connRoots.del(ctx.fd)
-    if conn.fd.int != ctx.fd:
-      server.connRoots.del(conn.fd.int)
+    # Slot-indexed removal: no fd key needed (conn.fd is already -1 on the
+    # EOF/error/fast-close paths that land here).
+    server.rootsRemove(ctx)
     ctx.inRoots = false
   else:
     server.pendingRemove(ctx)
@@ -2061,7 +2089,8 @@ proc markIdle(server: HttpServer, conn: Connection) =
     # First completed request: promote from the unhashed pending list to
     # `connRoots`, where the sweep applies keepAliveMs from now on.
     server.pendingRemove(ctx)
-    server.connRoots[ctx.fd] = ctx
+    ctx.rootIdx = server.connRoots.len
+    server.connRoots.add(ctx)
     ctx.inRoots = true
 
 proc closeStale(server: HttpServer, ctx: ConnHttp) =
@@ -2088,7 +2117,7 @@ proc sweepTimeouts(server: HttpServer) =
       if ctx.conn != nil and ctx.conn.state != Closed and
          now - ctx.lastActive > server.readTimeoutMs:
         server.sweepStale.add(ctx)
-  for ctx in server.connRoots.values:
+  for ctx in server.connRoots:
     if ctx.conn != nil and ctx.conn.state == Closing:
       # Graceful close in progress (response sent, FIN sent): reclaim if the
       # peer never finishes reading/closing.
@@ -2119,9 +2148,11 @@ proc startTimeoutSweep(server: HttpServer) =
 proc dispatchRequest(server: HttpServer, conn: Connection,
                      req: HttpRequest) =
   req.conn = conn
-  # Capture the peer IP up front: error/close responses may shut the socket
-  # (fd = -1) before the entry below is built.
-  let cip = conn.getClientIp()
+  # Peer IP is only needed for the access log; capturing it up front would
+  # format + allocate per request (close mode: every request). When the log
+  # is off the string is never built. When on, capture before the handler:
+  # error/close responses may shut the socket (fd = -1) first.
+  let cip = if server.onAccessLog != nil: conn.getClientIp() else: ""
   let started = if pollNowMs != 0: pollNowMs else: monoMs()
   let res = acquireHttpResponse(server, conn)
   if req.getConnectionClose():
@@ -2222,7 +2253,7 @@ proc dispatchRequestAsync(server: HttpServer, conn: Connection,
   ## the await. The caller (pipelining loop) must break without releasing or
   ## resetting; `finishAsyncRequest` does that on Future settle.
   req.conn = conn
-  let cip = conn.getClientIp()
+  let cip = if server.onAccessLog != nil: conn.getClientIp() else: ""
   let started = if pollNowMs != 0: pollNowMs else: monoMs()
   let res = acquireHttpResponse(server, conn)
   if req.getConnectionClose():
@@ -2538,9 +2569,9 @@ proc handleConnectionData(server: HttpServer, conn: Connection,
       ctx.sessionStreamPath = ""
     p.onBodyData = nil
     let errCode = p.error()
-    # Capture the peer IP before sendError: the 4xx close tears the socket
+    # Peer IP before sendError when logging: the 4xx close tears the socket
     # down inline (fd = -1), after which getClientIp formats nothing.
-    let cip = conn.getClientIp()
+    let cip = if server.onAccessLog != nil: conn.getClientIp() else: ""
     let res = acquireHttpResponse(server, conn)
     res.sendError(errCode)
     if server.onAccessLog != nil:
@@ -2671,7 +2702,7 @@ proc close*(server: HttpServer) =
   for ts in server.tcpServers:
     ts.close()
   server.tcpServers.setLen(0)
-  server.connRoots.clear()
+  server.connRoots.setLen(0)
   server.pendingConns.setLen(0)
   server.parserPool.setLen(0)
   if server.ownsLoop and server.loop != nil and not server.loop.closed:
