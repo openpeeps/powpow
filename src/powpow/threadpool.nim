@@ -30,12 +30,14 @@
 ## counters, queues, …). Use `getLoop` to host extra timers or sockets on the
 ## pool's loop.
 ##
-## Shutdown comes in two flavors:
+## Shutdown comes in three flavors:
 ## - `closeThreadPool` stops accepting work, lets workers drain the queue
 ##   (all results still delivered), joins everything.
 ## - `shutdownThreadPool` stops accepting work and DISCARDS jobs that were
 ##   queued but never started (their callbacks never fire); in-flight jobs
 ##   finish naturally and deliver.
+## - `cancel(pool, handle)` removes one still-queued job (see `submitJob`);
+##   its callbacks never fire. Running jobs cannot be cancelled.
 ##
 ## ## Memory-management notes (why the plumbing looks the way it does)
 ##
@@ -80,6 +82,16 @@ when not defined(powpowNoThreads):
   type
     ThreadPoolError* = object of CatchableError
 
+    JobPriority* = enum
+      ## Queue lane for `submitWork`/`submitJob`. Workers always drain
+      ## higher lanes first; each lane is FIFO. The default `JobNormal`
+      ## preserves the historic single-queue ordering.
+      JobLow, JobNormal, JobHigh
+
+    JobHandle* = distinct uint64
+      ## Identifies a queued job for `cancel`. `JobHandle(0)` is never
+      ## issued and means "rejected / invalid".
+
     Trampoline = proc (node: ptr TaskNode) {.cdecl, gcsafe.}
       ## Plain function pointer (no environment), instantiated per result type
       ## T. Drives a task box through its two phases: run (worker side) and
@@ -92,6 +104,7 @@ when not defined(powpowNoThreads):
       tramp: Trampoline
       box: pointer
       core: ptr PoolCore       ## Set on work-phase nodes; used to publish results
+      id: uint64               ## JobHandle value (0 = never issued)
       next: ptr TaskNode
 
     PoolCore = object
@@ -99,8 +112,9 @@ when not defined(powpowNoThreads):
       ## reference-count operation can race between threads.
       lock: Lock
       space: Cond              ## Signalled on new work and on state changes
-      workHead: ptr TaskNode   ## Pending jobs (submitter -> worker), FIFO
-      workTail: ptr TaskNode
+      workHead: array[JobPriority, ptr TaskNode]  ## Pending jobs per lane (submitter -> worker), FIFO
+      workTail: array[JobPriority, ptr TaskNode]
+      nextJobId: uint64        ## Monotonic handle source (0 reserved invalid)
       doneHead: ptr TaskNode   ## Completed results (worker -> dispatch), FIFO
       doneTail: ptr TaskNode
       doneTick: Atomic[uint64] ## Bumped per published result; wakes the observer.
@@ -129,6 +143,11 @@ when not defined(powpowNoThreads):
       ## Unmanaged launch arguments for the dispatch thread.
       core: ptr PoolCore
       loopRaw: pointer         ## Borrowing view of the shell's loop
+
+  proc `==`*(a, b: JobHandle): bool {.borrow, inline.}
+  proc isValid*(h: JobHandle): bool {.inline.} =
+    ## True for handles actually issued by `submitJob`.
+    h != JobHandle(0)
 
   # ── Managed task payload ──────────────────────────────────────────────────
   #
@@ -160,24 +179,33 @@ when not defined(powpowNoThreads):
   proc freeNode(n: ptr TaskNode) {.inline.} =
     deallocShared(n)
 
-  proc pushWork(core: ptr PoolCore, n: ptr TaskNode) =
-    ## Append to the pending-jobs FIFO. Caller holds `core.lock`.
+  proc pushWork(core: ptr PoolCore, n: ptr TaskNode, prio: JobPriority) =
+    ## Append to a pending-jobs lane FIFO. Caller holds `core.lock`.
     n.next = nil
-    if core.workTail == nil:
-      core.workHead = n
-      core.workTail = n
+    if core.workTail[prio] == nil:
+      core.workHead[prio] = n
+      core.workTail[prio] = n
     else:
-      core.workTail.next = n
-      core.workTail = n
+      core.workTail[prio].next = n
+      core.workTail[prio] = n
 
   proc popWork(core: ptr PoolCore): ptr TaskNode =
-    ## Take the oldest pending job or nil. Caller holds `core.lock`.
-    result = core.workHead
-    if result != nil:
-      core.workHead = result.next
-      if core.workHead == nil:
-        core.workTail = nil
-      result.next = nil
+    ## Take the oldest pending job from the highest non-empty lane, or nil.
+    ## Caller holds `core.lock`.
+    for prio in countdown(JobHigh, JobLow):
+      result = core.workHead[prio]
+      if result != nil:
+        core.workHead[prio] = result.next
+        if core.workHead[prio] == nil:
+          core.workTail[prio] = nil
+        result.next = nil
+        return
+    result = nil
+
+  proc hasWork(core: ptr PoolCore): bool {.inline.} =
+    ## True when any lane holds a queued job. Caller holds `core.lock`.
+    core.workHead[JobHigh] != nil or core.workHead[JobNormal] != nil or
+      core.workHead[JobLow] != nil
 
   proc pushDone(core: ptr PoolCore, n: ptr TaskNode) =
     ## Append to the completed-results FIFO. Caller holds `core.lock`.
@@ -271,11 +299,11 @@ when not defined(powpowNoThreads):
       var item: ptr TaskNode
       block dequeue:
         withLock(core.lock):
-          while core.workHead == nil and not core.closing and not core.dead:
+          while not core.hasWork() and not core.closing and not core.dead:
             core.space.wait(core.lock)
           if core.dead:
-            # Discard every queued job: release each box on THIS thread
-            # (we are its current owner) so closures cannot leak.
+            # Discard every queued job across all lanes: release each box on
+            # THIS thread (we are its current owner) so closures cannot leak.
             while true:
               let dropped = popWork(core)
               if dropped == nil: break
@@ -283,7 +311,7 @@ when not defined(powpowNoThreads):
               dropped.box = nil                       # scope-end release below
               freeNode(dropped)
             running = false
-          elif core.workHead != nil:
+          elif core.hasWork():
             item = popWork(core)
           else:
             running = false                           # closing && drained
@@ -444,14 +472,44 @@ when not defined(powpowNoThreads):
 
   # ── Submitting work ───────────────────────────────────────────────────────
 
+  proc submitImpl[T](pool: ThreadPool,
+                     job: proc (): T {.closure.},
+                     cb: proc (res: T) {.closure.},
+                     onError: proc (err: ref CatchableError) {.closure.},
+                     priority: JobPriority): tuple[ok: bool, h: JobHandle] =
+    if pool.core == nil:
+      return (false, JobHandle(0))   # already fully torn down
+    var node: ptr TaskNode = nil
+    var b: Box[T] = nil
+    withLock(pool.core.lock):
+      if not pool.core.tearingDown:
+        inc pool.core.nextJobId
+        let id = pool.core.nextJobId
+        b = Box[T](job: job, cb: cb, onErrorCb: onError)
+        node = newNode(runTask[T], cast[pointer](b), pool.core)
+        node.id = id
+        pushWork(pool.core, node, priority)
+        pool.core.space.signal()
+        wasMoved(b)                    # the node now owns the box
+        return (true, JobHandle(id))
+    # On the rejected path neither node nor box were created (the box is
+    # only allocated inside the accepted branch), so there is nothing to
+    # clean up here.
+    (false, JobHandle(0))
+
   proc submitWork*[T](pool: ThreadPool,
                       job: proc (): T {.closure.},
                       cb: proc (res: T) {.closure.},
-                      onError: proc (err: ref CatchableError) {.closure.} = nil): bool {.discardable.} =
+                      onError: proc (err: ref CatchableError) {.closure.} = nil,
+                      priority: JobPriority = JobNormal): bool {.discardable.} =
     ## Queue `job` for execution on a worker thread. When the job returns,
     ## `cb(res)` is invoked on the pool's dispatch thread. If the job raises,
     ## `onError(err)` is delivered instead (and `cb` is skipped); with
     ## `onError == nil` the failure is swallowed and the pool stays healthy.
+    ##
+    ## `priority` selects a queue lane: workers always drain `JobHigh`
+    ## first, then `JobNormal`, then `JobLow`; each lane is FIFO. The
+    ## default preserves the historic single-queue ordering.
     ##
     ## Thread-safe: may be called from any thread, including from inside
     ## callbacks. Returns false once `closeThreadPool`/`shutdownThreadPool`
@@ -461,29 +519,68 @@ when not defined(powpowNoThreads):
     ## Note: `T` moves threads under single-ownership rules — keep it to
     ## values owned by exactly one thread at a time (ints, strings, seqs,
     ## fresh refs).
-    if pool.core == nil:
-      return false                     # already fully torn down
-    var accepted = false
-    var node: ptr TaskNode = nil
-    var b: Box[T] = nil
+    pool.submitImpl(job, cb, onError, priority).ok
+
+  proc submitJob*[T](pool: ThreadPool,
+                     job: proc (): T {.closure.},
+                     cb: proc (res: T) {.closure.},
+                     onError: proc (err: ref CatchableError) {.closure.} = nil,
+                     priority: JobPriority = JobNormal): JobHandle {.discardable.} =
+    ## Like `submitWork`, but returns a `JobHandle` for `cancel`:
+    ## `JobHandle(0)` (falsy via `isValid`) when the pool is tearing down
+    ## or already spent — the job is rejected, neither callback fires.
+    pool.submitImpl(job, cb, onError, priority).h
+
+  proc cancel*(pool: ThreadPool, h: JobHandle): bool =
+    ## Cancel a queued job: unlink it and release its box on the calling
+    ## thread (the queue is its only owner until a worker pops it), so
+    ## neither callback ever fires. Returns true when a queued job was
+    ## removed. False for invalid handles, jobs already running or done,
+    ## and pools mid-teardown (workers own the queues then).
+    ##
+    ## Thread-safe: may be called from any thread. Races a worker pop under
+    ## the queue lock — exactly one of them wins.
+    if h == JobHandle(0) or pool.core == nil:
+      return false
     withLock(pool.core.lock):
-      if not pool.core.tearingDown:
-        accepted = true
-        b = Box[T](job: job, cb: cb, onErrorCb: onError)
-        node = newNode(runTask[T], cast[pointer](b), pool.core)
-        pushWork(pool.core, node)
-        pool.core.space.signal()
-        wasMoved(b)                    # the node now owns the box
-    # On the rejected path neither node nor box were created (the box is
-    # only allocated inside the accepted branch), so there is nothing to
-    # clean up here.
-    true
+      if pool.core.tearingDown:
+        return false
+      for prio in JobLow .. JobHigh:
+        var prev: ptr TaskNode = nil
+        var cur = pool.core.workHead[prio]
+        while cur != nil:
+          if cur.id == uint64(h):
+            if prev == nil:
+              pool.core.workHead[prio] = cur.next
+              if pool.core.workHead[prio] == nil:
+                pool.core.workTail[prio] = nil
+            else:
+              prev.next = cur.next
+              if cur.next == nil:
+                pool.core.workTail[prio] = prev
+            cur.next = nil
+            var junk {.used.} = cast[BoxBase](cur.box)  # sole owner: queued
+            cur.box = nil                      # scope-end release below
+            freeNode(cur)
+            return true
+          prev = cur
+          cur = cur.next
+    false
 
 else:
   type
     ThreadPool* = ref object
       ## Stub for -d:powpowNoThreads builds. All entry points raise.
     ThreadPoolError* = object of CatchableError
+
+    JobPriority* = enum
+      JobLow, JobNormal, JobHigh
+
+    JobHandle* = distinct uint64
+
+  proc `==`*(a, b: JobHandle): bool {.borrow, inline.}
+  proc isValid*(h: JobHandle): bool {.inline.} =
+    h != JobHandle(0)
 
   proc newThreadPool*(size: int = 4): ThreadPool =
     ## Requires a threads-enabled build (do NOT pass -d:powpowNoThreads).
@@ -498,7 +595,22 @@ else:
   proc submitWork*[T](pool: ThreadPool,
                       job: proc (): T {.closure.},
                       cb: proc (res: T) {.closure.},
-                      onError: proc (err: ref CatchableError) {.closure.} = nil): bool {.discardable.} =
+                      onError: proc (err: ref CatchableError) {.closure.} = nil,
+                      priority: JobPriority = JobNormal): bool {.discardable.} =
+    ## Requires a threads-enabled build (do NOT pass -d:powpowNoThreads).
+    raise newException(ThreadPoolError,
+      "ThreadPool requires a threads-enabled build (remove -d:powpowNoThreads)")
+
+  proc submitJob*[T](pool: ThreadPool,
+                     job: proc (): T {.closure.},
+                     cb: proc (res: T) {.closure.},
+                     onError: proc (err: ref CatchableError) {.closure.} = nil,
+                     priority: JobPriority = JobNormal): JobHandle {.discardable.} =
+    ## Requires a threads-enabled build (do NOT pass -d:powpowNoThreads).
+    raise newException(ThreadPoolError,
+      "ThreadPool requires a threads-enabled build (remove -d:powpowNoThreads)")
+
+  proc cancel*(pool: ThreadPool, h: JobHandle): bool =
     ## Requires a threads-enabled build (do NOT pass -d:powpowNoThreads).
     raise newException(ThreadPoolError,
       "ThreadPool requires a threads-enabled build (remove -d:powpowNoThreads)")

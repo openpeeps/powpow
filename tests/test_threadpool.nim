@@ -288,3 +288,153 @@ suite "threadpool":
     check waitFor(addr g, 1)
 
     closeThreadPool(tp)
+
+  test "cancel_queued_job_never_delivers":
+    # One worker held by a gate job; three queued behind it. Cancelling the
+    # middle one removes it: its callback never fires, the rest drain.
+    var g: Guard
+    var gate: Cond
+    var release = false
+    init(g)
+    initCond(gate)
+    let tp = newThreadPool(size = 1)
+
+    proc gateJob(): int {.closure.} =
+      {.cast(gcsafe).}:
+        while true:
+          withLock(g.lock):
+            if release: break
+            gate.wait(g.lock)
+        -1
+
+    proc markJob(v: int): proc (): int {.closure.} =
+      result = proc (): int = v
+
+    proc markCb(v: int): proc (res: int) {.closure.} =
+      result = proc (res: int) {.closure.} =
+        {.cast(gcsafe).}:
+          withLock(g.lock):
+            g.items.add(v)
+            inc g.count
+
+    discard tp.submitWork(job = gateJob,
+      cb = proc(res: int) {.closure.} =
+        {.cast(gcsafe).}:
+          withLock(g.lock):
+            g.items.add(-1)
+            inc g.count)
+    sleep(80)  # let the worker pick up the gate job
+    let hA = tp.submitJob(job = markJob(0), cb = markCb(0))
+    let hB = tp.submitJob(job = markJob(1), cb = markCb(1))
+    let hC = tp.submitJob(job = markJob(2), cb = markCb(2))
+    check hA.isValid and hB.isValid and hC.isValid
+    sleep(80)  # let the queue fill behind the gate job
+
+    check tp.cancel(hB) == true
+    check tp.cancel(hB) == false      # already gone
+    check tp.cancel(JobHandle(0)) == false
+    check tp.cancel(JobHandle(high(uint64))) == false
+
+    withLock(g.lock):
+      release = true
+      gate.signal()
+    closeThreadPool(tp)  # drains gate + A + C
+    withLock(g.lock):
+      check g.count == 3
+      check g.items == @[-1, 0, 2]
+    deinitCond(gate)
+
+  test "cancel_running_job_fails":
+    # Once a worker popped the job it can no longer be cancelled.
+    var g: Guard
+    var started = false
+    init(g)
+    let tp = newThreadPool(size = 1)
+
+    let h = tp.submitJob(
+      job = proc(): int {.closure.} =
+        {.cast(gcsafe).}:
+          withLock(g.lock):
+            started = true
+          sleep(120)
+          7,
+      cb = proc(res: int) {.closure.} =
+        {.cast(gcsafe).}:
+          doAssert res == 7
+          bump(addr g))
+    check h.isValid
+    let deadline = now() + milliseconds(5000)
+    var sawStart = false
+    while now() < deadline:
+      withLock(g.lock):
+        if started:
+          sawStart = true
+          break
+      sleep(5)
+    check sawStart  # worker owns the job now
+    check tp.cancel(h) == false
+    check waitFor(addr g, 1)
+    closeThreadPool(tp)
+
+  test "priority_high_and_low_lanes_order":
+    # Gate-held single worker; submit Low, Normals, High behind it.
+    # Completion order after the gate: High, Normals (FIFO), Low.
+    var g: Guard
+    var gate: Cond
+    var release = false
+    init(g)
+    initCond(gate)
+    let tp = newThreadPool(size = 1)
+
+    discard tp.submitWork(
+      job = proc(): int {.closure.} =
+        {.cast(gcsafe).}:
+          while true:
+            withLock(g.lock):
+              if release: break
+              gate.wait(g.lock)
+        -1,
+      cb = proc(res: int) {.closure.} =
+        {.cast(gcsafe).}:
+          withLock(g.lock):
+            g.items.add(-1)
+            inc g.count)
+    sleep(80)  # gate job running; everything below queues
+    proc markJob(v: int): proc (): int {.closure.} =
+      result = proc (): int = v
+    proc markCb(v: int): proc (res: int) {.closure.} =
+      result = proc (res: int) {.closure.} =
+        {.cast(gcsafe).}:
+          withLock(g.lock):
+            g.items.add(v)
+            inc g.count
+
+    discard tp.submitJob(job = markJob(-2), cb = markCb(-2),
+                         priority = JobLow)
+    discard tp.submitWork(job = markJob(0), cb = markCb(0),
+                          priority = JobNormal)
+    discard tp.submitJob(job = markJob(1), cb = markCb(1))
+    discard tp.submitJob(job = markJob(2), cb = markCb(2))
+    discard tp.submitJob(job = markJob(100), cb = markCb(100),
+                         priority = JobHigh)
+    sleep(80)
+    withLock(g.lock):
+      release = true
+      gate.signal()
+    const Total = 1 + 5
+    check waitFor(addr g, Total, timeoutMs = 10_000)
+    withLock(g.lock):
+      check g.items == @[-1, 100, 0, 1, 2, -2]
+    closeThreadPool(tp)
+    deinitCond(gate)
+
+  test "submitJob_handle_invalid_after_teardown":
+    var g: Guard
+    init(g)
+    let tp = newThreadPool(size = 2)
+    closeThreadPool(tp)
+    let h = tp.submitJob(
+      job = proc(): int {.closure.} = 1,
+      cb = proc(res: int) {.closure.} = discard)
+    check not h.isValid
+    check tp.cancel(h) == false
