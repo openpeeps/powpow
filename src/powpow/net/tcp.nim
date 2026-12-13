@@ -346,6 +346,33 @@ proc setRecvBufferSize*(conn: Connection, bytes: int) =
   if conn != nil and conn.state == Connected:
     setRecvBufferSize(conn.fd, bytes)
 
+proc setNoDelay*(conn: Connection, on: bool = true) =
+  ## Toggle Nagle's algorithm on a live connection. No-op when not connected.
+  if conn != nil and conn.state == Connected:
+    setTcpNoDelay(conn.fd, on)
+
+proc setKeepAlive*(conn: Connection, on: bool = true, idleSec: int = 7200,
+                   intervalSec: int = 75, count: int = 9) =
+  ## Toggle TCP keepalive with optional idle/interval/count tuning.
+  ## Best-effort per OS (see `setKeepAlive` in net/common). No-op when
+  ## not connected.
+  if conn != nil and conn.state == Connected:
+    setKeepAlive(conn.fd, on, idleSec, intervalSec, count)
+
+proc setTcpFastOpen*(conn: Connection, queueLen: int = 5) =
+  ## Opt-in TCP_FASTOPEN on a live connection. Best-effort, silently ignores
+  ## unsupported platforms. No-op when not connected.
+  if conn != nil and conn.state == Connected:
+    setTcpFastOpen(conn.fd, queueLen)
+
+proc getTcpInfo*(conn: Connection): TcpInfo =
+  ## Read-only TCP introspection (RTT/cwnd/retransmits). Returns
+  ## `ok == false` off Linux or when not connected. Never raises.
+  if conn != nil and conn.state == Connected:
+    getTcpInfo(conn.fd)
+  else:
+    TcpInfo(ok: false)
+
 # ── Happy Eyeballs (RFC 6555 / RFC 8305) ─────────────────────────────────────
 #
 # Client connects race the resolved address list instead of walking it

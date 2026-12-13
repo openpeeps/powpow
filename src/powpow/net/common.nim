@@ -277,11 +277,11 @@ proc setReusePort*(fd: SocketHandle) =
                   addr val, sizeof(val).SockLen) < 0:
       raise newException(NetError, "setsockopt SO_REUSEPORT failed")
 
-proc setTcpNoDelay*(fd: SocketHandle) =
-  ## Disable Nagle's algorithm for lower latency.
+proc setTcpNoDelay*(fd: SocketHandle, on: bool = true) =
+  ## Disable (or re-enable) Nagle's algorithm for lower latency.
   ## Silently ignores errors (e.g. on AF_UNIX sockets where TCP_NODELAY
   ## is not applicable).
-  var val: cint = 1
+  var val: cint = if on: 1 else: 0
   discard setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
                      addr val, sizeof(val).SockLen)
 
@@ -312,6 +312,102 @@ proc setRecvBufferSize*(fd: SocketHandle, bytes: int) =
   ## setSendBufferSize.
   var val = cint(bytes)
   discard setsockopt(fd, SOL_SOCKET, SO_RCVBUF, addr val, sizeof(val).SockLen)
+
+proc setKeepAlive*(fd: SocketHandle, on: bool = true, idleSec: int = 7200,
+                   intervalSec: int = 75, count: int = 9) =
+  ## Toggle SO_KEEPALIVE and, where supported, tune idle/interval/probe-count.
+  ## Tuning is best-effort per OS: Linux uses TCP_KEEPIDLE/TCP_KEEPINTVL/
+  ## TCP_KEEPCNT; macOS/BSD use TCP_KEEPALIVE/TCP_KEEPINTVL/TCP_KEEPCNT where
+  ## present; Windows applies SO_KEEPALIVE only (use SIO_KEEPALIVE_VALS via
+  ## WSAIoctl for fine tuning, out of scope here). Silently ignores errors.
+  var val: cint = if on: 1 else: 0
+  discard setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE,
+                     addr val, sizeof(val).SockLen)
+  if not on:
+    return
+  when defined(windows):
+    discard
+  elif defined(linux):
+    const
+      TCP_KEEPIDLE = cint(4)
+      TCP_KEEPINTVL = cint(5)
+      TCP_KEEPCNT = cint(6)
+    var idle = cint(idleSec)
+    var intvl = cint(intervalSec)
+    var cnt = cint(count)
+    discard setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE,
+                       addr idle, sizeof(idle).SockLen)
+    discard setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL,
+                       addr intvl, sizeof(intvl).SockLen)
+    discard setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT,
+                       addr cnt, sizeof(cnt).SockLen)
+  elif defined(macosx) or defined(bsd):
+    const
+      TCP_KEEPALIVE = cint(0x10)
+      TCP_KEEPINTVL = cint(0x101)
+      TCP_KEEPCNT = cint(0x102)
+    var idle = cint(idleSec)
+    var intvl = cint(intervalSec)
+    var cnt = cint(count)
+    discard setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE,
+                       addr idle, sizeof(idle).SockLen)
+    discard setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL,
+                       addr intvl, sizeof(intvl).SockLen)
+    discard setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT,
+                       addr cnt, sizeof(cnt).SockLen)
+
+proc setTcpFastOpen*(fd: SocketHandle, queueLen: int = 5) =
+  ## Opt-in TCP_FASTOPEN (RFC 7413) where the kernel supports it.
+  ## Best-effort: silently ignores errors (unsupported platform, non-TCP
+  ## socket, missing privileges). No-op on Windows.
+  when not defined(windows):
+    when defined(linux):
+      const TCP_FASTOPEN = cint(23)
+    elif defined(macosx):
+      const TCP_FASTOPEN = cint(0x105)
+    else:
+      const TCP_FASTOPEN = cint(23)
+    var qlen = cint(queueLen)
+    discard setsockopt(fd, IPPROTO_TCP, TCP_FASTOPEN,
+                       addr qlen, sizeof(qlen).SockLen)
+
+type
+  TcpInfo* = object
+    ## Portable subset of kernel TCP introspection. `ok` is false when the
+    ## platform has no usable readout (e.g. non-Linux today) — all other
+    ## fields are then zero. Linux fills rtt/cwnd/retransmits from
+    ## `TCP_INFO`; other OSes are documented gaps, not silent zeroes.
+    ok*:          bool
+    rttUs*:       uint32
+    cwnd*:        uint32
+    retransmits*: uint32
+
+proc getTcpInfo*(fd: SocketHandle): TcpInfo =
+  ## Read-only TCP introspection for observability (RTT, cwnd, retransmits).
+  ## Linux: parsed from `TCP_INFO` at stable ABI offsets (see below).
+  ## Elsewhere: returns `ok == false`. Never raises.
+  when defined(linux):
+    const TCP_INFO = cint(11)
+    # `struct tcp_info` ABI: 8 packed u8 fields, then u32 words. Offsets in
+    # u32 words from the struct start (byteOffset div 4):
+    #   rto@2, retrans(tcpi_retrans)@9, rtt@17, snd_cwnd@20.
+    # Verified against <netinet/tcp.h> (Linux uapi): the leading bytes are
+    # state, ca_state, retransmits, probes, backoff, options, wscale-pair,
+    # rate-app-limited/sack-reneg flag byte — 8 bytes total, then u32 rto.
+    var buf: array[256, uint8]
+    var ln = sizeof(buf).SockLen
+    if getsockopt(fd, IPPROTO_TCP, TCP_INFO,
+                  addr buf[0], addr ln) == 0 and ln >= 84:
+      var rto, retr, rtt, cwnd: uint32
+      copyMem(addr rto, addr buf[8 + 0 * 4], 4)
+      copyMem(addr retr, addr buf[8 + 7 * 4], 4)
+      copyMem(addr rtt, addr buf[8 + 15 * 4], 4)
+      copyMem(addr cwnd, addr buf[8 + 18 * 4], 4)
+      result = TcpInfo(ok: true, rttUs: rtt, cwnd: cwnd, retransmits: retr)
+    else:
+      result = TcpInfo(ok: false)
+  else:
+    result = TcpInfo(ok: false)
 
 proc setIpv6Only*(fd: SocketHandle) =
   ## Set IPV6_V6ONLY so an IPv6 wildcard socket does not also claim IPv4
