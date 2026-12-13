@@ -169,16 +169,6 @@ when defined(windows):
 
   proc get_osfhandle(fd: cint): int {.
     importc: "_get_osfhandle", header: "<io.h>".}
-  proc createEventA(attr: pointer; manualReset, initialState: cint;
-                    name: cstring): pointer {.
-    importc: "CreateEventA", stdcall, dynlib: "kernel32".}
-  proc waitForSingleObject(h: pointer; ms: DWORD): DWORD {.
-    importc: "WaitForSingleObject", stdcall, dynlib: "kernel32".}
-  proc getOverlappedResult(hFile: pointer; ol: pointer;
-                           bytes: var DWORD; wait: cint): cint {.
-    importc: "GetOverlappedResult", stdcall, dynlib: "kernel32".}
-  proc closeHandleFn(h: pointer): cint {.
-    importc: "CloseHandle", stdcall, dynlib: "kernel32".}
 
   const
     NI_NUMERICHOST* = cint(1)
@@ -215,6 +205,7 @@ when defined(windows):
     SOMAXCONN* = cint(0x7FFFFFFF)
     FIONBIO* = -2147195266'i32
     WSAEWOULDBLOCK* = 10035
+    WSA_IO_PENDING* = 997
     WSAEINPROGRESS* = 10036
     WSAENETDOWN* = 10050
     WSAECONNRESET* = 10054
@@ -252,6 +243,14 @@ else:
   const UNIX_PATH_MAX* = 107
 
 # ── Platform-independent socket functions ───────────────────────────────────
+
+when not defined(windows):
+  proc setUseTransmitFile*(on: bool) =
+    ## No-op on POSIX (TransmitFile is a Windows API).
+    discard
+  proc txDrop*(fd: SocketHandle) {.inline.} =
+    ## No-op on POSIX.
+    discard
 
 proc initNet*() =
   ## Initialize networking. Safe to call multiple times.
@@ -755,38 +754,108 @@ when not defined(linux) and not (defined(macosx) or defined(bsd)):
     ## of an alloc + dealloc per 64KB chunk of every non-zero-copy file send.
 
 when defined(windows):
-  proc tryTransmitFileChunk*(sockFd: SocketHandle; fileFd: int;
-                             fileOff: int64; toWrite: int64): int64 =
-    ## One blocking TransmitFile step (experimental, opt-in only via
-    ## `-d:powpowUseTransmitFile`). Returns bytes sent, 0 on EAGAIN-like,
-    ## -1 to fall back to read+send.
+  import std/tables
+
+  # ── Async TransmitFile (Windows zero-copy send, opt-in) ─────────────────
+  # `setUseTransmitFile(true)` routes file sends through overlapped
+  # TransmitFile (the `-d:powpowUseTransmitFile` define sets the default).
+  # Each chunk pends a heap `TxSlot` — never stack: the completion lands on
+  # the IOCP port after this call returns — indexed by OVERLAPPED address
+  # for the drain hook (`txRouteCompletion`, called from
+  # `platform/iocp.poll`) and by socket for issue/consume. While a chunk is
+  # in flight `sendFileChunk` reports EAGAIN-like 0; the completion wakes
+  # the socket with {Write} so `continueSendFile` consumes the next chunk.
+  # Default off (portable read+send) until proven on Windows CI.
+
+  type
+    TxSlot = ref object
+      ol: WinOverlapped
+      fd: SocketHandle
+      done: bool
+      failed: bool
+      transferred: DWORD
+
+  var txByOv {.threadvar.}: Table[pointer, TxSlot]
+  var txByFd {.threadvar.}: Table[SocketHandle, TxSlot]
+  var txReady {.threadvar.}: bool
+  var useTransmitFile {.threadvar.}: bool
+
+  proc ensureTx() {.inline.} =
+    if not txReady:
+      txByOv = initTable[pointer, TxSlot]()
+      txByFd = initTable[SocketHandle, TxSlot]()
+      useTransmitFile = defined(powpowUseTransmitFile)
+      txReady = true
+
+  proc setUseTransmitFile*(on: bool) =
+    ## Opt in/out of TransmitFile for file sends (Windows only; POSIX no-op).
+    ensureTx()
+    useTransmitFile = on
+
+  proc usingTransmitFile*(): bool {.inline.} =
+    ensureTx()
+    useTransmitFile
+
+  proc txForget(sockFd: SocketHandle) =
+    ## Drop tracking for `sockFd` (consume path). A still-queued completion
+    ## drains harmlessly through `txRouteCompletion`.
+    ensureTx()
+    let slot = txByFd.getOrDefault(sockFd, nil)
+    if slot != nil:
+      txByOv.del(cast[pointer](addr slot.ol))
+      txByFd.del(sockFd)
+
+  proc txDrop*(sockFd: SocketHandle) =
+    ## Stop tracking `sockFd` (close/cancel path). A queued completion still
+    ## drains through `txRouteCompletion` and is absorbed there.
+    ensureTx()
+    txByFd.del(sockFd)
+
+  proc txFire(sockFd: SocketHandle; fileFd: int; fileOff: int64;
+              toWrite: int64): int64 =
+    ## Issue one overlapped TransmitFile chunk. Always 0 (the chunk
+    ## completes through the IOCP port and wakes the socket) or -1 when
+    ## TransmitFile cannot be issued (fatal; the default fallback applies
+    ## when the feature is off).
+    ensureTx()
+    if toWrite <= 0:
+      return 0
     let hFile = cast[pointer](get_osfhandle(fileFd.cint))
     if hFile == nil or hFile == cast[pointer](-1):
       return -1
     let n = min(toWrite, SendFileChunkSize.int64)
-    var ol: WinOverlapped
-    zeroMem(addr ol, sizeof(ol))
-    ol.Offset = cast[DWORD](fileOff and 0xFFFFFFFF'i64)
-    ol.OffsetHigh = cast[DWORD]((fileOff shr 32) and 0xFFFFFFFF'i64)
-    ol.hEvent = createEventA(nil, 1, 0, nil)
-    if ol.hEvent == nil:
+    var slot = TxSlot(fd: sockFd)
+    zeroMem(addr slot.ol, sizeof(slot.ol))
+    slot.ol.Offset = cast[DWORD](fileOff and 0xFFFFFFFF'i64)
+    slot.ol.OffsetHigh = cast[DWORD]((fileOff shr 32) and 0xFFFFFFFF'i64)
+    # hEvent nil: the completion routes to the IOCP port (the socket is
+    # associated at registration). A synchronous success still queues a
+    # packet, so pend-then-drain keeps exactly one owner of the OVERLAPPED.
+    txByOv[addr slot.ol] = slot
+    txByFd[sockFd] = slot
+    if transmitFile(sockFd, hFile, cast[DWORD](n), 0,
+                    addr slot.ol, nil, 0) == 0:
+      if wsagetlasterror() != WSA_IO_PENDING:
+        txForget(sockFd)
+        return -1
+    return 0
+
+  proc txRouteCompletion*(ov: pointer; transferred: int; ok: bool): int =
+    ## IOCP drain hook (`platform/iocp.poll`): absorb a TransmitFile
+    ## completion. Returns the socket fd to wake with {Write}, or -1 when
+    ## `ov` is not a TransmitFile OVERLAPPED.
+    ensureTx()
+    if ov == nil or not txByOv.hasKey(ov):
       return -1
-    let ok = transmitFile(sockFd, hFile, cast[DWORD](n), 0,
-                          addr ol, nil, 0)
-    var sent: DWORD = 0
-    if ok != 0:
-      discard getOverlappedResult(cast[pointer](sockFd), addr ol, sent, 1)
-    else:
-      let e = wsagetlasterror()
-      if e == WSAEWOULDBLOCK:
-        discard closeHandleFn(ol.hEvent)
-        return 0
-      discard closeHandleFn(ol.hEvent)
-      return -1
-    discard closeHandleFn(ol.hEvent)
-    if sent == 0:
-      return -1
-    sent.int64
+    let slot = txByOv[ov]
+    txByOv.del(ov)
+    slot.done = true
+    slot.transferred = cast[DWORD](transferred)
+    if not ok:
+      slot.failed = true
+    # The txByFd entry stays for the consume path (`sendFileChunk`); a
+    # dropped (closed) socket simply never consumes it.
+    slot.fd.cint
 
 const
   O_RDONLY* = 0
@@ -883,19 +952,21 @@ proc sendFileChunk*(sockFd: SocketHandle; fileFd: int;
     remaining -= sent
     result = sent
   else:
-    # Windows: read+send fallback by default. Opt-in TransmitFile with
-    # `-d:powpowUseTransmitFile` (blocking, experimental) until IOCP
-    # completion routing for overlapped TransmitFile is resolved.
-    when defined(powpowUseTransmitFile):
-      let tx = tryTransmitFileChunk(sockFd, fileFd, fileOff, remaining)
-      if tx > 0:
-        fileOff += tx
-        remaining -= tx
-        result = tx
-        return
-      elif tx == 0:
-        return 0
-      # tx < 0 falls through to the portable fallback below.
+    # Windows: TransmitFile when opted in, else portable read+send.
+    if usingTransmitFile():
+      if txByFd.hasKey(sockFd):
+        let slot = txByFd[sockFd]
+        if not slot.done:
+          return 0
+        let bytes = slot.transferred.int64
+        let failed = slot.failed
+        txForget(sockFd)
+        if failed or bytes <= 0:
+          return -1
+        fileOff += bytes
+        remaining -= bytes
+        return bytes
+      return txFire(sockFd, fileFd, fileOff, remaining)
     if sendFileScratch == nil:
       sendFileScratch = cast[ptr UncheckedArray[byte]](alloc(SendFileChunkSize))
     let buf = sendFileScratch

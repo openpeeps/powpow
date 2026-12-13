@@ -497,6 +497,7 @@ when iouEnabled:
       if not conn.sendFileKeepOpen:
         closeFile(conn.sendFileFd)
       conn.sendFileFd = -1
+      txDrop(conn.fd)
     # Cancel in-flight ops. Any op that can still write into a connection buffer
     # (RECV → readBuf, sendfile READ → sendChunk, CONNECT → connectAddr, SEND →
     # writeBuf) begins the retire path: the connection and its buffers stay
@@ -2503,6 +2504,7 @@ else:
       if not conn.sendFileKeepOpen:
         closeFile(conn.sendFileFd)
       conn.sendFileFd = -1
+      txDrop(conn.fd)
     setLinger0(conn.fd)
     conn.loop.unregisterFd(conn.fd.int)
     if conn.ssl != nil:
@@ -3208,6 +3210,7 @@ else:
     conn.sendFileOnError = nil
     if conn.sendFileFd >= 0 and not conn.sendFileKeepOpen:
       closeFile(conn.sendFileFd)
+    txDrop(conn.fd)
     conn.sendFileFd = -1
     conn.sendFileOff = 0
     conn.sendFileRemain = 0

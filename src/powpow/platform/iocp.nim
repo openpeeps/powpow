@@ -18,6 +18,7 @@
 
 import ../types
 import std/tables
+from ../net/common import txRouteCompletion
 
 # ── Win32 / Winsock2 imports ────────────────────────────────────────────────
 
@@ -546,7 +547,21 @@ proc poll*(p: Platform, timeoutMs: int): int =
         # completion to consume it — under load that desyncs the state and can
         # cascade. Grow the event array and keep going.
         p.events.setLen(max(p.events.len * 2, nRemoved + 16))
-      let state = cast[IocpFdStatePtr](cqBuf[i].lpOverlapped)
+      let ov = cqBuf[i].lpOverlapped
+      if ov == nil: continue
+      let txFd = txRouteCompletion(ov, cqBuf[i].dwNumberOfBytesTransferred.int,
+                                   cqBuf[i].Internal == 0)
+      if txFd >= 0:
+        # A TransmitFile chunk finished: wake the socket so sendFileChunk
+        # consumes the next chunk (absorbed silently when already closed).
+        if p.count >= p.events.len:
+          p.events.setLen(max(p.events.len * 2, p.count + 16))
+        if txFd in p.fdStates:
+          p.events[p.count] = PlatformEvent(fd: txFd, events: {Write},
+                                            udata: p.fdStates[txFd].udata)
+          inc p.count
+        continue
+      let state = cast[IocpFdStatePtr](ov)
       if state == nil: continue
       if state.magic != IocpStateMagic:
         # Not one of our live/recycled states — a stale or foreign completion.
