@@ -167,6 +167,7 @@ when defined(windows):
     SOCK_DGRAM* = cint(2)
     SOL_SOCKET* = cint(0xFFFF)
     SO_REUSEADDR* = cint(0x0004)
+    SO_KEEPALIVE* = cint(0x0008)
     SO_LINGER* = cint(0x0080)
     SO_SNDBUF* = cint(0x1001)
     SO_RCVBUF* = cint(0x1002)
