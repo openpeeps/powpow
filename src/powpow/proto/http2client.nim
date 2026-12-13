@@ -62,7 +62,13 @@ type
     tlsCtx*: SslContext
     maxPerOrigin*: int
     maxStreamsHint*: int
+    autotuneCap*: int
+    initialWindow*: int
     conns*: Table[H2PoolKey, seq[H2ClientConn]]
+    draining*: bool
+    drainCb*: proc() {.closure, gcsafe.}
+    drainChecker*: TimerId
+    drainTimer*: TimerId
 
 const H2ClientMaxStreamsHint* = 100
 
@@ -104,6 +110,11 @@ proc tryWaiting(c: H2ClientConn) =
   ## Open queued requests while the connection has capacity.
   if c.closed or not c.ready or c.h2 == nil:
     return
+  if c.h2.goawaySent:
+    # We asked to go away (pool drain): queued requests will never open
+    # here — fail them fast so the drain can settle.
+    c.failWaiting("draining")
+    return
   var i = 0
   while i < c.waiting.len:
     let w = c.waiting[i]
@@ -144,7 +155,7 @@ proc requestWithOpen*(c: H2ClientConn, meth, path: string,
       if onOpen != nil:
         onOpen(c, sid)
       return
-    if c.h2.h2Draining() or c.h2.h2Closed():
+    if c.h2.h2Draining() or c.h2.goawaySent or c.h2.h2Closed():
       cb(H2ClientResponse(), "goaway")
       return
   c.waiting.add(H2WaitingReq(meth: meth, path: path, scheme: scheme,
@@ -187,7 +198,9 @@ proc finishConnect(c: H2ClientConn) =
 
 proc connectH2*(loop: Loop, host: string, port: int,
                 onConn: proc(c: H2ClientConn,
-                             err: string) {.closure.}) =
+                             err: string) {.closure.},
+                autotuneCap = H2AutotuneCap,
+                initialWindow = H2DefaultWindowSize) =
   ## Open a cleartext (h2c, prior knowledge) connection.
   var holder: H2ClientConn
   holder = H2ClientConn(loop: loop, host: host, port: port, tls: false,
@@ -197,7 +210,9 @@ proc connectH2*(loop: Loop, host: string, port: int,
   loop.connect(host, port,
     onConnect = proc(conn: Connection) =
       c.conn = conn
-      c.h2 = newH2Conn(conn, H2ClientRole, nil)
+      c.h2 = newH2Conn(conn, H2ClientRole, nil,
+                       autotuneCap = autotuneCap,
+                       initialWindow = initialWindow)
       c.h2.onConnDeath = proc(h: H2Conn) {.closure.} =
         # Socket died under a turn-end flush: no further loop events will
         # arrive, so fail pending work now. Idempotent with onClose via
@@ -232,7 +247,9 @@ proc connectH2*(loop: Loop, host: string, port: int,
 
 proc connectH2Tls*(loop: Loop, host: string, port: int, tlsCtx: SslContext,
                    onConn: proc(c: H2ClientConn,
-                                err: string) {.closure.}) =
+                                err: string) {.closure.},
+                   autotuneCap = H2AutotuneCap,
+                   initialWindow = H2DefaultWindowSize) =
   ## Open an `h2` (TLS + ALPN) connection. `tlsCtx` must advertise `h2`
   ## (call `setAlpnProtocols(["h2"])`) — anything else fails the connect.
   when defined(windows):
@@ -247,7 +264,9 @@ proc connectH2Tls*(loop: Loop, host: string, port: int, tlsCtx: SslContext,
       onConnect = proc(conn: Connection) =
         c.conn = conn
         conn.wrapTls(tlsCtx, serverName = host)
-        c.h2 = newH2Conn(conn, H2ClientRole, nil)
+        c.h2 = newH2Conn(conn, H2ClientRole, nil,
+                         autotuneCap = autotuneCap,
+                         initialWindow = initialWindow)
         c.h2.onConnDeath = proc(h: H2Conn) {.closure.} =
           if c.closed:
             return
@@ -280,9 +299,12 @@ proc connectH2Tls*(loop: Loop, host: string, port: int, tlsCtx: SslContext,
 # ── Origin pool ───────────────────────────────────────────────────────
 
 proc newH2ClientPool*(loop: Loop, tlsCtx: SslContext = nil,
-                      maxPerOrigin = 4): H2ClientPool =
+                      maxPerOrigin = 4,
+                      autotuneCap = H2AutotuneCap,
+                      initialWindow = H2DefaultWindowSize): H2ClientPool =
   H2ClientPool(loop: loop, tlsCtx: tlsCtx, maxPerOrigin: maxPerOrigin,
                maxStreamsHint: H2ClientMaxStreamsHint,
+               autotuneCap: autotuneCap, initialWindow: initialWindow,
                conns: initTable[H2PoolKey, seq[H2ClientConn]]())
 
 proc poolPrune(pool: H2ClientPool, key: H2PoolKey) =
@@ -303,6 +325,10 @@ proc requestWithOpen*(pool: H2ClientPool, host: string, port: int, tls: bool,
                        onOpen: proc(c: H2ClientConn, sid: int32) {.closure.}) =
   ## `request` plus an `onOpen` hook (see `H2ClientConn.requestWithOpen`).
   ## Powers the async wrapper's connect-done tracking and timeout RSTs.
+  ## While `drain` is active new requests fail fast with `"draining"`.
+  if pool.draining:
+    cb(H2ClientResponse(), "draining")
+    return
   let key: H2PoolKey = (host, port, tls)
   pool.poolPrune(key)
   var best: H2ClientConn = nil
@@ -313,7 +339,7 @@ proc requestWithOpen*(pool: H2ClientPool, host: string, port: int, tls: bool,
       inc total
       if c.closed or not c.ready or c.h2 == nil:
         continue
-      if c.h2.goawayReceived:
+      if c.h2.goawayReceived or c.h2.goawaySent:
         continue
       let load = c.h2.openCount + c.waiting.len
       let cap = min(c.h2.peerMaxConcurrent, pool.maxStreamsHint)
@@ -329,6 +355,8 @@ proc requestWithOpen*(pool: H2ClientPool, host: string, port: int, tls: bool,
     let loop = pool.loop
     let tlsCtx = pool.tlsCtx
     let hdrs = @headers
+    let acap = pool.autotuneCap
+    let iwin = pool.initialWindow
     proc onConn(c: H2ClientConn, err: string) {.closure.} =
       if err != "" or c == nil:
         cb(H2ClientResponse(), if err != "": err else: "connect failed")
@@ -344,9 +372,11 @@ proc requestWithOpen*(pool: H2ClientPool, host: string, port: int, tls: bool,
       if tlsCtx == nil:
         cb(H2ClientResponse(), "no TLS context for https origin")
         return
-      connectH2Tls(loop, host, port, tlsCtx, onConn)
+      connectH2Tls(loop, host, port, tlsCtx, onConn,
+                    autotuneCap = acap, initialWindow = iwin)
     else:
-      connectH2(loop, host, port, onConn)
+      connectH2(loop, host, port, onConn,
+                autotuneCap = acap, initialWindow = iwin)
     return
   # At capacity: wait on the least-loaded live connection.
   var waitOn: H2ClientConn = nil
@@ -386,6 +416,74 @@ proc close*(pool: H2ClientPool) =
     for c in seqConns:
       c.close()
   pool.conns.clear()
+  pool.draining = false
+  pool.drainCb = nil
+
+proc poolDrained(pool: H2ClientPool): bool =
+  ## True when no connection has in-flight streams or queued requests.
+  for _, seqConns in pool.conns:
+    for c in seqConns:
+      if not c.closed and
+         (c.waiting.len > 0 or (c.h2 != nil and c.h2.openCount > 0)):
+        return false
+  true
+
+proc finishPoolDrain(pool: H2ClientPool) =
+  ## Settle a drain: cancel timers, close everything, fire the callback once.
+  if pool.drainChecker != TimerId(0):
+    if pool.loop != nil and not pool.loop.closed:
+      pool.loop.cancelTimer(pool.drainChecker)
+    pool.drainChecker = TimerId(0)
+  if pool.drainTimer != TimerId(0):
+    if pool.loop != nil and not pool.loop.closed:
+      pool.loop.cancelTimer(pool.drainTimer)
+    pool.drainTimer = TimerId(0)
+  let cb = pool.drainCb
+  pool.close()
+  pool.drainCb = nil
+  pool.draining = false
+  if cb != nil:
+    {.cast(gcsafe).}:
+      cb()
+
+proc drain*(pool: H2ClientPool, timeoutMs = 30_000,
+            onDrained: proc() {.closure, gcsafe.} = nil) =
+  ## Graceful pool shutdown: GOAWAY every connection with in-flight work
+  ## (no new streams — `request` fails fast with `"draining"`), in-flight
+  ## requests run to completion, then everything closes and `onDrained`
+  ## fires once on the loop thread. `timeoutMs` (0 = no deadline)
+  ## force-closes whatever remains. Idempotent while draining.
+  if pool == nil:
+    return
+  if pool.draining:
+    if pool.drainCb == nil and onDrained != nil:
+      pool.drainCb = onDrained
+    return
+  pool.draining = true
+  pool.drainCb = onDrained
+  for _, seqConns in pool.conns.mpairs:
+    for c in seqConns.mitems:
+      if c.closed or c.h2 == nil:
+        continue
+      if c.h2.openCount > 0 or c.waiting.len > 0:
+        # Graceful GOAWAY: the peer opens no new streams here and ours
+        # are refused locally via goawaySent until the queue drains.
+        if not c.h2.goawaySent and not c.h2.h2Closed():
+          c.h2.goawaySent = true
+          c.h2.stageFrame(encodeGoaway(c.h2.lastPeerSid, H2NoError))
+          c.h2.flushSendBuf()
+      else:
+        c.close()
+  if pool.poolDrained():
+    pool.finishPoolDrain()
+    return
+  pool.drainChecker = pool.loop.addInterval(100) do (id: int):
+    if pool.poolDrained():
+      pool.finishPoolDrain()
+  if timeoutMs > 0:
+    pool.drainTimer = pool.loop.addTimer(timeoutMs) do (id: int):
+      if pool.draining:
+        pool.finishPoolDrain()
 
 # ── Async API (await-able) ───────────────────────────────────────────────────
 
@@ -421,12 +519,15 @@ type
 
 proc newAsyncH2Client*(tlsCtx: SslContext = nil, maxPerOrigin = 4,
                        timeoutMs = 0,
-                       connectTimeoutMs = 0): AsyncH2Client =
+                       connectTimeoutMs = 0,
+                       autotuneCap = H2AutotuneCap,
+                       initialWindow = H2DefaultWindowSize): AsyncH2Client =
   ## Create an async H2 client with its own event loop. Await the request
   ## methods from an `async` proc with asyncdispatch.
   let loop = newLoop()
   AsyncH2Client(loop: loop,
-                pool: newH2ClientPool(loop, tlsCtx, maxPerOrigin),
+                pool: newH2ClientPool(loop, tlsCtx, maxPerOrigin,
+                                      autotuneCap, initialWindow),
                 tlsCtx: tlsCtx, maxPerOrigin: maxPerOrigin,
                 timeoutMs: timeoutMs, connectTimeoutMs: connectTimeoutMs)
 

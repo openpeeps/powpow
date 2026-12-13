@@ -503,6 +503,7 @@ test "h2_graceful_drain":
   watchdog(loop, srv)
   loop.run()
   check peer.gotGoaway
+  check peer.goawayLastSid == 1
   check peer.streamReset.getOrDefault(5, false)
   var body = ""
   for b in peer.respBody.getOrDefault(1, @[]):
@@ -510,4 +511,147 @@ test "h2_graceful_drain":
   check body == "late"
   check drained
   check not listenAlive
+  loop.close()
+
+# ── C3b: autotune cap + initial window knobs ────────────────────────────────
+
+test "h2_autotune_cap_bounds_growth":
+  # Same 200 KB upload as h2_autotune_grows_window, but the server caps
+  # growth at 128 KiB: every stream WINDOW_UPDATE increment must respect
+  # the cap while the echo still matches.
+  let loop = newLoop()
+  let srv = newH2Server(loop, streamHandler, autotuneCap = 128 * 1024)
+  srv.listen("127.0.0.1", 30114)
+  var peer: H2Peer
+  var maxInc = 0
+  var big = newSeq[byte](200_000)
+  for i in 0 ..< big.len: big[i] = byte(i mod 251)
+  loop.connect("127.0.0.1", 30114,
+    onConnect = proc(conn: Connection) =
+      peer = newPeer(conn)
+      peer.onFrame = proc(p: H2Peer, f: H2Frame) {.closure.} =
+        if f.rawType == 8 and f.streamId == 1:
+          let inc = int(f.decodeWindowUpdate())
+          if inc > maxInc:
+            maxInc = inc
+      peer.peerSendStr(H2Magic)
+      peer.peerSend(encodeSettings(newSeq[H2Setting]()))
+      peer.peerHeaders(1, "POST", "/echo", endStream = false)
+      peer.peerBody(1, big)
+    ,
+    onData = proc(conn: Connection, data: openArray[byte]) =
+      peer.peerFeed(data)
+      if peer.respDone.getOrDefault(1, false):
+        conn.close()
+        srv.close()
+        loop.stop()
+    ,
+  )
+  watchdog(loop, srv)
+  loop.run()
+  check peer.respBody.getOrDefault(1, @[]) == big
+  check maxInc > 0
+  check maxInc <= 128 * 1024
+  loop.close()
+
+test "h2_initial_window_knob":
+  # A 32 KiB initial window: the first stream WINDOW_UPDATE top-up cannot
+  # exceed the base (autotune only doubles after repeated stalls).
+  let loop = newLoop()
+  let srv = newH2Server(loop, streamHandler, initialWindow = 32768)
+  srv.listen("127.0.0.1", 30115)
+  var peer: H2Peer
+  var firstInc = -1
+  var big = newSeq[byte](100_000)
+  for i in 0 ..< big.len: big[i] = byte(i mod 251)
+  loop.connect("127.0.0.1", 30115,
+    onConnect = proc(conn: Connection) =
+      peer = newPeer(conn)
+      peer.onFrame = proc(p: H2Peer, f: H2Frame) {.closure.} =
+        if f.rawType == 8 and f.streamId == 1 and firstInc < 0:
+          firstInc = int(f.decodeWindowUpdate())
+      peer.peerSendStr(H2Magic)
+      peer.peerSend(encodeSettings(newSeq[H2Setting]()))
+      peer.peerHeaders(1, "POST", "/echo", endStream = false)
+      peer.peerBody(1, big)
+    ,
+    onData = proc(conn: Connection, data: openArray[byte]) =
+      peer.peerFeed(data)
+      if peer.respDone.getOrDefault(1, false):
+        conn.close()
+        srv.close()
+        loop.stop()
+    ,
+  )
+  watchdog(loop, srv)
+  loop.run()
+  check peer.respBody.getOrDefault(1, @[]) == big
+  check firstInc > 0
+  check firstInc <= 32768
+  loop.close()
+
+# ── C3c: client-pool drain ──────────────────────────────────────────────────
+
+test "h2_pool_drain":
+  # Two slow requests in flight; drain refuses new work, lets in-flight
+  # finish, then fires the callback. Pool is built with non-default
+  # window knobs to cover the plumbing end to end.
+  let loop = newLoop()
+  var held: seq[H2Response] = @[]
+  let srv = newH2Server(loop, proc(req: H2Request,
+                                   res: H2Response) {.gcsafe, closure.} =
+    {.gcsafe.}:
+      if req.path == "/slow":
+        held.add(res)
+        res.sendHeaders()
+      else:
+        res.status(200).send("fast")
+  )
+  srv.listen("127.0.0.1", 30116)
+  let pool = newH2ClientPool(loop, nil, 4,
+                             autotuneCap = 128 * 1024,
+                             initialWindow = 32768)
+  var r1, r2 = ""
+  var e1, e2, e3 = ""
+  var done1, done2, done3 = false
+  var drained = false
+  discard loop.addTimer(50) do (id: int):
+    pool.request("127.0.0.1", 30116, false, "GET", "/slow", [], @[],
+      proc(resp: H2ClientResponse, err: string) =
+        e1 = err
+        if err == "":
+          r1 = cast[string](resp.body)
+        done1 = true
+    )
+    pool.request("127.0.0.1", 30116, false, "GET", "/slow", [], @[],
+      proc(resp: H2ClientResponse, err: string) =
+        e2 = err
+        if err == "":
+          r2 = cast[string](resp.body)
+        done2 = true
+    )
+  # Drain while both streams are open; a racing request must fail fast.
+  discard loop.addTimer(400) do (id: int):
+    pool.drain(3000, proc() {.closure, gcsafe.} =
+      {.gcsafe.}:
+        drained = true
+        srv.close()
+        loop.stop()
+    )
+    pool.request("127.0.0.1", 30116, false, "GET", "/fast", [], @[],
+      proc(resp: H2ClientResponse, err: string) =
+        e3 = err
+        done3 = true
+    )
+  # Finish the held streams after the drain started.
+  discard loop.addTimer(600) do (id: int):
+    for res in held:
+      res.sendChunk("slow-done")
+      res.finish()
+  watchdog(loop, srv)
+  loop.run()
+  check done1 and done2 and done3
+  check e1 == "" and e2 == "" and e3 == "draining"
+  check r1 == "slow-done" and r2 == "slow-done"
+  check drained
   loop.close()

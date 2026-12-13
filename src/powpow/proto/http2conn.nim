@@ -144,6 +144,8 @@ type
     peerAckedSettings*: bool
     goawayReceived*: bool
     goawaySent*: bool
+    autotuneCap*: int32    ## per-stream receive-window growth bound
+    initialWindow*: int32  ## per-stream initial receive window
     pending*: seq[H2PendingWrite]
     onRequest*: OnH2RequestCallback
     onRequestAsync*: OnAsyncH2RequestCallback
@@ -184,6 +186,8 @@ type
     streamTimeoutMs*: int      ## per-stream inactivity timeout (0 = off)
     streamThreshold*: int      ## spill uploads past this (0 = never spill)
     enableConnectProtocol*: bool  ## RFC 8441 extended CONNECT (default true)
+    autotuneCap*: int          ## per-stream receive-window growth bound
+    initialWindow*: int32      ## per-stream initial receive window
     draining*: bool            ## graceful shutdown in progress
     drainTimer: TimerId        ## force-close deadline while draining
     drainChecker: TimerId      ## completion poll while draining
@@ -384,7 +388,7 @@ proc topUpRecv(h2: H2Conn, sid: int32, stream: H2Stream) =
   ## threshold so well-behaved senders never stall. The stream window
   ## autotunes: when a sender keeps the pipe full (two consecutive
   ## top-ups from below two max-frames), the window doubles up to
-  ## H2AutotuneCap — bulk uploads converge on fewer WINDOW_UPDATEs without
+  ## `autotuneCap` — bulk uploads converge on fewer WINDOW_UPDATEs without
   ## unbounded per-stream receive buffering.
   if h2.recvWindow < H2WindowTopUpAt:
     let inc = uint32(H2DefaultWindowSize - int(h2.recvWindow))
@@ -395,7 +399,7 @@ proc topUpRecv(h2: H2Conn, sid: int32, stream: H2Stream) =
       inc stream.zeroStalls
       if stream.zeroStalls >= 2:
         stream.zeroStalls = 0
-        stream.windowBase = min(stream.windowBase * 2, H2AutotuneCap.int32)
+        stream.windowBase = min(stream.windowBase * 2, h2.autotuneCap)
     else:
       stream.zeroStalls = 0
     let inc = uint32(int(stream.windowBase) - int(stream.recvWindow))
@@ -1066,10 +1070,10 @@ proc handleHeaders(h2: H2Conn, f: H2Frame) =
   h2.lastPeerSid = sid
   let stream = H2Stream(id: sid, state: HsOpen, reqHeaders: @[],
                         reqBody: @[],
-                        recvWindow: H2DefaultWindowSize,
+                        recvWindow: h2.initialWindow,
                         sendWindow: h2.peerInitWindow,
                         lastActiveMs: monoMs(),
-                        windowBase: H2DefaultWindowSize)
+                        windowBase: h2.initialWindow)
   h2.streams[sid] = stream
   inc h2.openCount
   if (f.flags and H2FlagEndHeaders) != 0:
@@ -1322,9 +1326,10 @@ proc openClientStream*(h2: H2Conn, headers: seq[HpackHeader],
                        body: seq[byte], endStream: bool,
                        cb: H2ClientCallback): int32 =
   ## Open a client-initiated stream and send the request. Returns the
-  ## stream id, or -1 when refused (closed, GOAWAY received, no capacity,
-  ## id exhaustion, HPACK failure) — the callback is NOT invoked on -1.
-  if h2.state == CsClosed or h2.goawayReceived:
+  ## stream id, or -1 when refused (closed, GOAWAY received or sent, no
+  ## capacity, id exhaustion, HPACK failure) — the callback is NOT invoked
+  ## on -1.
+  if h2.state == CsClosed or h2.goawayReceived or h2.goawaySent:
     return -1
   if h2.openCount >= min(h2.peerMaxConcurrent, h2.maxConcurrentLocal):
     return -1
@@ -1340,10 +1345,10 @@ proc openClientStream*(h2: H2Conn, headers: seq[HpackHeader],
   let stream = H2Stream(id: sid, state: HsOpen, reqHeaders: @[],
                         reqBody: @[], respHeaders: @[], respBody: @[],
                         clientCb: cb,
-                        recvWindow: H2DefaultWindowSize,
+                        recvWindow: h2.initialWindow,
                         sendWindow: h2.peerInitWindow,
                         lastActiveMs: monoMs(),
-                        windowBase: H2DefaultWindowSize)
+                        windowBase: h2.initialWindow)
   h2.streams[sid] = stream
   inc h2.openCount
   h2.sendHeaderBlock(sid, blk, endStream and body.len == 0)
@@ -1710,10 +1715,10 @@ proc handleUpgrade(h2: H2Conn): bool =
   # The H1 request becomes stream 1, half-closed (remote).
   let stream = H2Stream(id: 1, state: HsHalfClosedRemote, reqHeaders: @[],
                         reqBody: @[],
-                        recvWindow: H2DefaultWindowSize,
+                        recvWindow: h2.initialWindow,
                         sendWindow: h2.peerInitWindow,
                         lastActiveMs: monoMs(),
-                        windowBase: H2DefaultWindowSize)
+                        windowBase: h2.initialWindow)
   stream.reqHeaders.add(HpackHeader(name: ":method", value: meth))
   stream.reqHeaders.add(HpackHeader(name: ":path", value: target))
   stream.reqHeaders.add(HpackHeader(name: ":scheme", value: "http"))
@@ -1862,7 +1867,14 @@ proc newH2Conn*(conn: Connection, role: H2Role,
                 maxHeaderList = H2DefaultMaxHeaderList,
                 maxBody = H2DefaultMaxBody,
                 streamThreshold = H2DefaultStreamThreshold,
-                connectProtocol = true): H2Conn =
+                connectProtocol = true,
+                autotuneCap = H2AutotuneCap,
+                initialWindow = H2DefaultWindowSize): H2Conn =
+  ## `autotuneCap` bounds per-stream receive-window growth (clamped to
+  ## `H2DefaultWindowSize..H2MaxWindowSize`); `initialWindow` is the
+  ## per-stream starting receive window (clamped to `1..H2MaxWindowSize`).
+  let cap = int32(min(max(autotuneCap, H2DefaultWindowSize), H2MaxWindowSize))
+  let initWin = int32(min(max(initialWindow, 1), H2MaxWindowSize))
   H2Conn(conn: conn, role: role, state: CsSniff,
          parser: newH2FrameParser(),
          encCtx: newHpackContext(), decCtx: newHpackContext(),
@@ -1879,31 +1891,39 @@ proc newH2Conn*(conn: Connection, role: H2Role,
           connectProtocol: connectProtocol, peerEnableConnect: false,
           peerAckedSettings: false,
           goawayReceived: false, goawaySent: false, pending: @[],
+          autotuneCap: cap, initialWindow: initWin,
           onRequest: onRequest, onSettingsApplied: nil, alpnChecked: false,
           sendBuf: @[], sendStaged: false, huffScratch: @[])
 
 # ── H2Server ──────────────────────────────────────────────────────────
 
 proc newH2Server*(loop: Loop, handler: OnH2RequestCallback,
-                  maxConcurrent = H2DefaultMaxConcurrent,
-                  maxHeaderList = H2DefaultMaxHeaderList,
-                  maxBody = H2DefaultMaxBody,
-                  sslCtx: SslContext = nil,
-                  streamTimeoutMs = 0,
-                  streamThreshold = H2DefaultStreamThreshold,
-                  enableConnectProtocol = true): H2Server =
+                maxConcurrent = H2DefaultMaxConcurrent,
+                maxHeaderList = H2DefaultMaxHeaderList,
+                maxBody = H2DefaultMaxBody,
+                sslCtx: SslContext = nil,
+                streamTimeoutMs = 0,
+                streamThreshold = H2DefaultStreamThreshold,
+                enableConnectProtocol = true,
+                autotuneCap = H2AutotuneCap,
+                initialWindow = H2DefaultWindowSize): H2Server =
   ## Create an h2c server, or an
   ## Create an h2c server, or an `h2` (TLS) server when `sslCtx` is given.
   ## A TLS server advertises ALPN `["h2"]` only: peers negotiating anything
   ## else are closed after the handshake (H1 fallback on the same port is
   ## future work).
+  ## `autotuneCap`/`initialWindow` tune per-stream receive-window growth;
+  ## see `newH2Conn`.
   let s = H2Server(loop: loop, ownsLoop: false, handler: handler, sslCtx: sslCtx,
                    conns: initTable[int, H2Conn](64),
                    maxConcurrent: maxConcurrent,
                    maxHeaderList: maxHeaderList, maxBody: maxBody,
                    streamTimeoutMs: streamTimeoutMs,
                    streamThreshold: streamThreshold,
-                   enableConnectProtocol: enableConnectProtocol)
+                   enableConnectProtocol: enableConnectProtocol,
+                   autotuneCap: autotuneCap,
+                   initialWindow: int32(min(max(initialWindow, 1),
+                                            H2MaxWindowSize)))
   loop.ensureH2FlushHook()
   when not defined(windows):
     if sslCtx != nil:
@@ -1915,7 +1935,8 @@ proc newH2Server*(loop: Loop, handler: OnH2RequestCallback,
           conn.wrapTls(s.sslCtx)
       let h2 = newH2Conn(conn, H2ServerRole, s.handler, s.maxConcurrent,
                          s.maxHeaderList, s.maxBody, s.streamThreshold,
-                         s.enableConnectProtocol)
+                         s.enableConnectProtocol, s.autotuneCap,
+                         int(s.initialWindow))
       h2.onRequestAsync = s.asyncHandler
       s.conns[conn.fd.int] = h2
     ,
@@ -2078,7 +2099,9 @@ proc newH2Server*(handler: OnH2RequestCallback,
                   sslCtx: SslContext = nil,
                   streamTimeoutMs = 0,
                   streamThreshold = H2DefaultStreamThreshold,
-                  enableConnectProtocol = true): H2Server =
+                  enableConnectProtocol = true,
+                  autotuneCap = H2AutotuneCap,
+                  initialWindow = H2DefaultWindowSize): H2Server =
   ## Create an h2c server with its own internal event loop.
   ## `run` drives it; `close` frees it. Use `getLoop`
   ## to share the loop with other subsystems.
@@ -2086,7 +2109,8 @@ proc newH2Server*(handler: OnH2RequestCallback,
   try:
     result = newH2Server(loop, handler, maxConcurrent,
                          maxHeaderList, maxBody, sslCtx, streamTimeoutMs,
-                         streamThreshold, enableConnectProtocol)
+                         streamThreshold, enableConnectProtocol,
+                         autotuneCap, initialWindow)
     result.ownsLoop = true
   except CatchableError:
     loop.close()
@@ -2099,13 +2123,16 @@ proc newAsyncH2Server*(loop: Loop, handler: OnAsyncH2RequestCallback,
                        sslCtx: SslContext = nil,
                        streamTimeoutMs = 0,
                        streamThreshold = H2DefaultStreamThreshold,
-                       enableConnectProtocol = true): H2Server =
+                       enableConnectProtocol = true,
+                       autotuneCap = H2AutotuneCap,
+                       initialWindow = H2DefaultWindowSize): H2Server =
   ## Create an H2 server on the given loop, intended for async handlers.
   ## Same type as `newH2Server` — async is a serving mode, not a distinct
   ## type (mirrors `newHttpServer` / `newAsyncHttpServer`).
   result = newH2Server(loop, nil, maxConcurrent,
                        maxHeaderList, maxBody, sslCtx, streamTimeoutMs,
-                       streamThreshold, enableConnectProtocol)
+                       streamThreshold, enableConnectProtocol,
+                       autotuneCap, initialWindow)
   result.asyncHandler = handler
 
 proc newAsyncH2Server*(handler: OnAsyncH2RequestCallback,
@@ -2115,7 +2142,9 @@ proc newAsyncH2Server*(handler: OnAsyncH2RequestCallback,
                        sslCtx: SslContext = nil,
                        streamTimeoutMs = 0,
                        streamThreshold = H2DefaultStreamThreshold,
-                       enableConnectProtocol = true): H2Server =
+                       enableConnectProtocol = true,
+                       autotuneCap = H2AutotuneCap,
+                       initialWindow = H2DefaultWindowSize): H2Server =
   ## Owned-loop variant of `newAsyncH2Server`: `runAsync`/`startAsync`
   ## drive it and `close` frees the loop on exit, mirroring `run`.
   let loop = newLoop()
@@ -2123,7 +2152,8 @@ proc newAsyncH2Server*(handler: OnAsyncH2RequestCallback,
     result = newAsyncH2Server(loop, handler, maxConcurrent,
                               maxHeaderList, maxBody, sslCtx,
                               streamTimeoutMs, streamThreshold,
-                              enableConnectProtocol)
+                              enableConnectProtocol, autotuneCap,
+                              initialWindow)
     result.ownsLoop = true
   except CatchableError:
     loop.close()

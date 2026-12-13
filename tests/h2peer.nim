@@ -25,6 +25,7 @@ type H2Peer* = ref object
   streamReset*: Table[int32, bool]
   gotGoaway*: bool
   goawayCode*: H2ErrorCode
+  goawayLastSid*: int32
   pingAcked*: bool
   pingOpaque*: array[8, byte]
   queue*: seq[tuple[sid: int32, data: seq[byte], off: int, fin: bool]]
@@ -151,9 +152,10 @@ proc peerFeed*(p: H2Peer, data: openArray[byte]) =
       else:
         p.peerSend(encodePingAck(f.decodePing()))
     of 7:  # GOAWAY
-      let (_, code, _) = f.decodeGoaway()
+      let (lastSid, code, _) = f.decodeGoaway()
       p.gotGoaway = true
       p.goawayCode = code
+      p.goawayLastSid = lastSid
     of 3:  # RST_STREAM
       p.streamReset[f.streamId] = true
     else: discard
