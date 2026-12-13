@@ -18,6 +18,7 @@
 import ../types
 when not defined(windows):
   import std/posix
+import std/[tables, strutils]
 import ../loop
 import common
 when iouEnabled:
@@ -51,6 +52,9 @@ type
     onData:     OnUdpData
     readBuf:    ptr UncheckedArray[byte]
     readBufLen: int
+    sendCache*: Table[string, Sockaddr_storage]  ## Resolved address cache for string sendTo
+    cacheHits*: int
+    cacheMisses*: int
     when iouEnabled:
       recvToken:  uint64
       sendToken:  uint64
@@ -65,6 +69,42 @@ type
       senderAddr: Sockaddr_storage
       senderLen:  SockLen
       connected:  bool
+
+const UdpSendCacheCap* = 256
+  ## Max cached address strings per socket. Cleared wholesale on overflow.
+
+# ── Multicast constants (header-imported, no hardcoding) ─────────────────────
+
+when defined(windows):
+  var WsIpAddMemb {.importc: "IP_ADD_MEMBERSHIP", header: "<ws2tcpip.h>".}: cint
+  var WsIpDropMemb {.importc: "IP_DROP_MEMBERSHIP", header: "<ws2tcpip.h>".}: cint
+  var WsIpMcastLoop {.importc: "IP_MULTICAST_LOOP", header: "<ws2tcpip.h>".}: cint
+  var WsIpMcastTtl {.importc: "IP_MULTICAST_TTL", header: "<ws2tcpip.h>".}: cint
+  var WsIpv6Join {.importc: "IPV6_ADD_MEMBERSHIP", header: "<ws2tcpip.h>".}: cint
+  var WsIpv6Leave {.importc: "IPV6_DROP_MEMBERSHIP", header: "<ws2tcpip.h>".}: cint
+  var WsIpv6McastLoop {.importc: "IPV6_MULTICAST_LOOP", header: "<ws2tcpip.h>".}: cint
+  var WsIpv6McastHops {.importc: "IPV6_MULTICAST_HOPS", header: "<ws2tcpip.h>".}: cint
+else:
+  var PosixIpAddMemb {.importc: "IP_ADD_MEMBERSHIP", header: "<netinet/in.h>".}: cint
+  var PosixIpDropMemb {.importc: "IP_DROP_MEMBERSHIP", header: "<netinet/in.h>".}: cint
+  var PosixIpMcastLoop {.importc: "IP_MULTICAST_LOOP", header: "<netinet/in.h>".}: cint
+  var PosixIpMcastTtl {.importc: "IP_MULTICAST_TTL", header: "<netinet/in.h>".}: cint
+  var PosixIpv6Join {.importc: "IPV6_JOIN_GROUP", header: "<netinet/in.h>".}: cint
+  var PosixIpv6Leave {.importc: "IPV6_LEAVE_GROUP", header: "<netinet/in.h>".}: cint
+  var PosixIpv6McastLoop {.importc: "IPV6_MULTICAST_LOOP", header: "<netinet/in.h>".}: cint
+  var PosixIpv6McastHops {.importc: "IPV6_MULTICAST_HOPS", header: "<netinet/in.h>".}: cint
+
+const
+  IpProtoIp* = 0.cint
+  IpProtoIpv6* = 41.cint
+
+type
+  IpMreqBlob = object
+    multi: array[4, byte]
+    iface: array[4, byte]
+  Ipv6MreqBlob = object
+    multi: array[16, byte]
+    ifindex: uint32
 
 # ── io_uring read/write machinery ────────────────────────────────────────────
 
@@ -207,6 +247,34 @@ proc stop*(sock: UdpSocket) {.inline.} =
 
 # ── I/O ──────────────────────────────────────────────────────────────────────
 
+proc cacheKey(address: string, port: int): string {.inline.} =
+  address & ":" & $port
+
+proc resolveCached(sock: UdpSocket, address: string, port: int): Sockaddr_storage =
+  ## Resolve with a per-socket cache. IP literals use `sockaddrFromIp`
+  ## (no getaddrinfo); hostnames use `resolveAddr`. Never raises for
+  ## cache bookkeeping — resolution errors propagate from the helpers.
+  let k = cacheKey(address, port)
+  if sock.sendCache.hasKey(k):
+    inc sock.cacheHits
+    return sock.sendCache[k]
+  inc sock.cacheMisses
+  let a = if isIpAddress(address): sockaddrFromIp(address, port)
+          else: resolveAddr(address, port, SOCK_DGRAM)
+  if sock.sendCache.len >= UdpSendCacheCap:
+    sock.sendCache.clear()
+  sock.sendCache[k] = a
+  a
+
+proc clearSendCache*(sock: UdpSocket) =
+  ## Drop all cached resolutions. Call after DNS changes.
+  if sock != nil:
+    sock.sendCache.clear()
+
+proc sendCacheLen*(sock: UdpSocket): int {.inline.} =
+  ## Number of cached address strings.
+  if sock == nil: 0 else: sock.sendCache.len
+
 proc sendTo*(sock: UdpSocket, data: openArray[byte],
              addrBuf: Sockaddr_storage): int {.inline.} =
   ## Send a datagram to an already-resolved peer address (no re-resolution).
@@ -234,7 +302,7 @@ proc sendTo*(sock: UdpSocket, data: openArray[byte],
 proc sendTo*(sock: UdpSocket, data: openArray[byte],
              address: string, port: int): int {.inline.} =
   if data.len == 0: return 0
-  sock.sendTo(data, sockaddrFromIp(address, port))
+  sock.sendTo(data, sock.resolveCached(address, port))
 
 proc sendTo*(sock: UdpSocket, data: string,
              address: string, port: int): int {.inline.} =
@@ -267,6 +335,176 @@ proc send*(sock: UdpSocket, data: openArray[byte]): int {.inline.} =
 proc send*(sock: UdpSocket, data: string): int {.inline.} =
   if data.len == 0: return 0
   sock.send(data.toOpenArrayByte(0, data.high))
+
+# ── Multicast ────────────────────────────────────────────────────────────────
+
+proc parseV4Bytes(ip: string, outB: var array[4, byte]): bool =
+  inet_pton(AF_INET, ip.cstring, cast[pointer](addr outB[0])) == 1
+
+proc parseV6Bytes(ip: string, outB: var array[16, byte],
+                  scopeId: var uint32): bool =
+  var addrPart = ip
+  var scopePart = ""
+  let pct = ip.find('%')
+  if pct >= 0:
+    addrPart = ip[0 ..< pct]
+    scopePart = ip[pct + 1 .. ^1]
+  if inet_pton(AF_INET6, addrPart.cstring, cast[pointer](addr outB[0])) != 1:
+    return false
+  if scopePart.len > 0:
+    try:
+      scopeId = parseUInt(scopePart).uint32
+    except ValueError:
+      when not defined(windows):
+        scopeId = if_nametoindex(scopePart.cstring).uint32
+      else:
+        scopeId = 0
+  else:
+    scopeId = 0
+  true
+
+proc ifaceV6Index(iface: string): uint32 =
+  if iface.len == 0 or iface == "0":
+    return 0
+  try:
+    return parseUInt(iface).uint32
+  except ValueError:
+    when not defined(windows):
+      return if_nametoindex(iface.cstring).uint32
+    else:
+      return 0
+
+proc joinMulticast*(sock: UdpSocket, group: string, iface = ""): bool =
+  ## Join a multicast group. `group` is a numeric multicast literal
+  ## (`224.0.0.0/4` or `ff00::/8`). `iface` selects the local interface:
+  ## IPv4 address (default `0.0.0.0` = ANY), IPv6 index/name/`%scope`
+  ## (default 0). Returns false on any failure, never raises for
+  ## setsockopt errors. Returns false for invalid literals.
+  if sock == nil or sock.fd.cint < 0 or group.len == 0:
+    return false
+  if group.find(':') < 0:
+    var multi: array[4, byte]
+    if not parseV4Bytes(group, multi):
+      return false
+    var ifb: array[4, byte]
+    if iface.len > 0 and iface != "0.0.0.0":
+      if not parseV4Bytes(iface, ifb):
+        return false
+    var mreq: IpMreqBlob
+    mreq.multi = multi
+    mreq.iface = ifb
+    when defined(windows):
+      return setsockopt(sock.fd, IpProtoIp, WsIpAddMemb,
+                        addr mreq, sizeof(mreq).SockLen) == 0
+    else:
+      return setsockopt(sock.fd, IpProtoIp, PosixIpAddMemb,
+                        addr mreq, sizeof(mreq).SockLen) == 0
+  else:
+    var multi: array[16, byte]
+    var scope: uint32 = 0
+    if not parseV6Bytes(group, multi, scope):
+      return false
+    var idx = ifaceV6Index(iface)
+    if idx == 0:
+      idx = scope
+    var mreq6: Ipv6MreqBlob
+    mreq6.multi = multi
+    mreq6.ifindex = idx
+    when defined(windows):
+      return setsockopt(sock.fd, IpProtoIpv6, WsIpv6Join,
+                        addr mreq6, sizeof(mreq6).SockLen) == 0
+    else:
+      return setsockopt(sock.fd, IpProtoIpv6, PosixIpv6Join,
+                        addr mreq6, sizeof(mreq6).SockLen) == 0
+
+proc leaveMulticast*(sock: UdpSocket, group: string, iface = ""): bool =
+  ## Leave a multicast group previously joined with `joinMulticast`.
+  ## Same `group`/`iface` convention. Returns false on failure.
+  if sock == nil or sock.fd.cint < 0 or group.len == 0:
+    return false
+  if group.find(':') < 0:
+    var multi: array[4, byte]
+    if not parseV4Bytes(group, multi):
+      return false
+    var ifb: array[4, byte]
+    if iface.len > 0 and iface != "0.0.0.0":
+      if not parseV4Bytes(iface, ifb):
+        return false
+    var mreq: IpMreqBlob
+    mreq.multi = multi
+    mreq.iface = ifb
+    when defined(windows):
+      return setsockopt(sock.fd, IpProtoIp, WsIpDropMemb,
+                        addr mreq, sizeof(mreq).SockLen) == 0
+    else:
+      return setsockopt(sock.fd, IpProtoIp, PosixIpDropMemb,
+                        addr mreq, sizeof(mreq).SockLen) == 0
+  else:
+    var multi: array[16, byte]
+    var scope: uint32 = 0
+    if not parseV6Bytes(group, multi, scope):
+      return false
+    var idx = ifaceV6Index(iface)
+    if idx == 0:
+      idx = scope
+    var mreq6: Ipv6MreqBlob
+    mreq6.multi = multi
+    mreq6.ifindex = idx
+    when defined(windows):
+      return setsockopt(sock.fd, IpProtoIpv6, WsIpv6Leave,
+                        addr mreq6, sizeof(mreq6).SockLen) == 0
+    else:
+      return setsockopt(sock.fd, IpProtoIpv6, PosixIpv6Leave,
+                        addr mreq6, sizeof(mreq6).SockLen) == 0
+
+proc setMulticastLoop*(sock: UdpSocket, on: bool = true): bool =
+  ## Toggle multicast loopback. Loopback on (default) lets multicast
+  ## datagrams sent by this host reach its own joined sockets — required
+  ## for loopback tests. Applies to both v4 and v6; true if either succeeds.
+  if sock == nil or sock.fd.cint < 0:
+    return false
+  var v4: cint = if on: 1 else: 0
+  var v6: cuint = if on: 1 else: 0
+  var ok = false
+  when defined(windows):
+    if setsockopt(sock.fd, IpProtoIp, WsIpMcastLoop,
+                  addr v4, sizeof(v4).SockLen) == 0:
+      ok = true
+    if setsockopt(sock.fd, IpProtoIpv6, WsIpv6McastLoop,
+                  addr v6, sizeof(v6).SockLen) == 0:
+      ok = true
+  else:
+    if setsockopt(sock.fd, IpProtoIp, PosixIpMcastLoop,
+                  addr v4, sizeof(v4).SockLen) == 0:
+      ok = true
+    if setsockopt(sock.fd, IpProtoIpv6, PosixIpv6McastLoop,
+                  addr v6, sizeof(v6).SockLen) == 0:
+      ok = true
+  ok
+
+proc setMulticastTtl*(sock: UdpSocket, ttl: int): bool =
+  ## Set multicast TTL (v4) / hops (v6). `ttl=1` restricts to the local
+  ## subnet. Returns true if either family accepts it.
+  if sock == nil or sock.fd.cint < 0 or ttl < 0 or ttl > 255:
+    return false
+  var v4: cint = ttl.cint
+  var v6: cint = ttl.cint
+  var ok = false
+  when defined(windows):
+    if setsockopt(sock.fd, IpProtoIp, WsIpMcastTtl,
+                  addr v4, sizeof(v4).SockLen) == 0:
+      ok = true
+    if setsockopt(sock.fd, IpProtoIpv6, WsIpv6McastHops,
+                  addr v6, sizeof(v6).SockLen) == 0:
+      ok = true
+  else:
+    if setsockopt(sock.fd, IpProtoIp, PosixIpMcastTtl,
+                  addr v4, sizeof(v4).SockLen) == 0:
+      ok = true
+    if setsockopt(sock.fd, IpProtoIpv6, PosixIpv6McastHops,
+                  addr v6, sizeof(v6).SockLen) == 0:
+      ok = true
+  ok
 
 # ── Internal read handler (readiness backend) ────────────────────────────────
 
@@ -327,6 +565,7 @@ proc bindUdp*(loop: Loop, address: string, port: int,
     readBuf:    acquireBuf(loop),
     readBufLen: DefaultBufSize,
   )
+  sock.sendCache = initTable[string, Sockaddr_storage]()
 
   when iouEnabled:
     sock.fixedFd = loop.registerFixedFd(fd.int)
@@ -377,6 +616,7 @@ proc connectUdp*(loop: Loop, address: string, port: int,
     readBuf:    acquireBuf(loop),
     readBufLen: DefaultBufSize,
   )
+  sock.sendCache = initTable[string, Sockaddr_storage]()
 
   when iouEnabled:
     sock.fixedFd = loop.registerFixedFd(fd.int)
