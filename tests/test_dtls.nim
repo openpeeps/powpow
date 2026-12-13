@@ -423,3 +423,101 @@ when not defined(windows):
     doAssert closedCount == 1, "onError must be followed by exactly one onClose"
     doAssert srv.sessionCount() == 0, "failed session must leave the table"
     loop.close()
+
+  test "dtls_tuning_mtu_retry_bounds":
+    let (cert, key) = writeTestCert()
+    let ctx = newServerDtlsContext(cert, key)
+    let loop = newLoop()
+    var cfg = defaultDtlsConfig()
+    check cfg.retryMinMs == 1
+    check cfg.retryMaxMs == 60_000
+    cfg.retryMinMs = 100
+    cfg.retryMaxMs = 5_000
+    let srv = newDtlsServer(loop, "127.0.0.1", 29920, ctx, config = cfg,
+      onData = proc(sess: DtlsSession; data: openArray[byte]) = discard)
+    check srv.config.retryMinMs == 100
+    srv.setDtlsMtu(1200)
+    check srv.config.mtu == 1200
+    var raised = false
+    try:
+      srv.setDtlsMtu(100)
+    except DtlsError:
+      raised = true
+    check raised == true
+    raised = false
+    try:
+      srv.setDtlsMtu(70000)
+    except DtlsError:
+      raised = true
+    check raised == true
+    srv.close()
+    loop.close()
+
+  test "dtls_tuning_session_api_validation":
+    let (cert, key) = writeTestCert()
+    let sctx = newServerDtlsContext(cert, key)
+    let cctx = newClientDtlsContext(false)
+    sctx.setDtlsSessionCache(true)
+    cctx.setDtlsSessionCache(true)
+    sctx.setDtlsSessionTimeout(60)
+    cctx.setDtlsSessionTimeout(60)
+    sctx.setDtlsSessionIdContext("powpow-test")
+    var raised = false
+    try:
+      sctx.setDtlsSessionTimeout(-1)
+    except DtlsError:
+      raised = true
+    check raised == true
+    raised = false
+    try:
+      sctx.setDtlsSessionIdContext("")
+    except DtlsError:
+      raised = true
+    check raised == true
+    # disabling clears state without raising
+    sctx.setDtlsSessionCache(false)
+    cctx.setDtlsSessionCache(false)
+
+  test "dtls_tuning_resumption_roundtrip":
+    const Port = 29921
+    let (cert, key) = writeTestCert()
+    let sctx = newServerDtlsContext(cert, key)
+    sctx.setDtlsSessionCache(true)
+    sctx.setDtlsSessionIdContext("powpow-resume")
+    let cctx = newClientDtlsContext(false)
+    cctx.setDtlsSessionCache(true)
+    let loop = newLoop()
+    let srv = newDtlsServer(loop, "127.0.0.1", Port, sctx,
+      onData = proc(sess: DtlsSession; data: openArray[byte]) =
+        discard sess.send(data))
+    var firstDone = false
+    var secondReused = false
+    var stage = 0
+    var cli1: DtlsSession
+    var cli2: DtlsSession
+    discard loop.addTimer(30) do (id: int):
+      cli1 = connectDtls(loop, "127.0.0.1", Port, cctx,
+        onData = proc(sess: DtlsSession; data: openArray[byte]) =
+          if stage == 0:
+            stage = 1
+            cli1.close()
+            cli2 = connectDtls(loop, "127.0.0.1", Port, cctx,
+              onData = proc(s2: DtlsSession; d2: openArray[byte]) =
+                s2.close()
+                srv.close()
+                loop.stop(),
+              onHandshakeDone = proc(s2: DtlsSession) =
+                secondReused = s2.dtlsSessionReused()
+                discard s2.send("again")),
+        onHandshakeDone = proc(sess: DtlsSession) =
+          firstDone = true
+          check sess.dtlsSessionReused() == false
+          discard sess.send("first"))
+    discard loop.addTimer(8000) do (id: int):
+      srv.close()
+      loop.stop()
+    loop.run()
+    doAssert firstDone, "first handshake should complete"
+    doAssert stage == 1, "first echo should trigger second connect"
+    doAssert secondReused, "second handshake should resume the cached session"
+    loop.close()

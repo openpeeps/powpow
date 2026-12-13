@@ -63,11 +63,15 @@ type
     mtu*: int                    ## Link MTU hint for record sizing (default 1400).
     cookieExchange*: bool        ## Server: require HelloVerifyRequest cookie (default true).
     sweepIntervalMs*: int        ## Sweeper period (default 5000ms).
+    retryMinMs*: int             ## Retransmit timer floor (default 1ms).
+    retryMaxMs*: int             ## Retransmit timer ceiling (default 60s).
 
   DtlsContext* = ref object
     ctx:          SslCtx
     role:         DtlsRole
     cookieSecret: array[CookieSecretLen, byte]
+    resumption*: bool            ## Client auto-carry latest session (setDtlsSessionCache).
+    lastSession: SslSession      ## Owned client session ref, freed on replace.
 
   DtlsSession* = ref object
     ssl:          SslPtr
@@ -88,7 +92,7 @@ type
     sock:     UdpSocket
     loop:     Loop
     ctx:      DtlsContext
-    config:   DtlsConfig
+    config*:   DtlsConfig
     sessions: Table[string, DtlsSession]
     handshakes*: int                        # count of sessions mid-handshake
     connectedSock: bool                     # client mode: socket is connect()ed
@@ -117,7 +121,9 @@ proc defaultDtlsConfig*(cookieExchange = true): DtlsConfig =
     idleTimeoutMs: DtlsIdleTimeoutDefaultMs,
     mtu: DtlsMtuDefault,
     cookieExchange: cookieExchange,
-    sweepIntervalMs: DtlsSweepIntervalDefaultMs)
+    sweepIntervalMs: DtlsSweepIntervalDefaultMs,
+    retryMinMs: 1,
+    retryMaxMs: 60_000)
 
 when defined(windows):
   proc newServerDtlsContext*(certFile, keyFile: string;
@@ -214,6 +220,26 @@ else:
     let sess = cast[DtlsSession](p)
     verifyCookie(sess.server.ctx, sess.peer, cookie, cookieLen)
 
+  var dtlsResumptionByPtr {.global.}: Table[pointer, DtlsContext]
+
+  proc rememberDtlsSessionCb(ssl: SslPtr; sess: SslSession): cint {.cdecl.} =
+    if ssl != nil and sess != nil:
+      let ctxPtr = SSL_get_SSL_CTX(ssl)
+      if ctxPtr != nil and dtlsResumptionByPtr.hasKey(ctxPtr):
+        let dctx = dtlsResumptionByPtr[ctxPtr]
+        if dctx.resumption:
+          if SSL_SESSION_up_ref(sess) == 1:
+            if dctx.lastSession != nil:
+              SSL_SESSION_free(dctx.lastSession)
+            dctx.lastSession = sess
+    return 1
+
+  proc effectiveChunkSize(srv: DtlsServer): int {.inline.} =
+    ## Plaintext per message capped by the configured MTU minus record
+    ## overhead (~50 bytes), never above `DtlsMaxChunk`, never below 256.
+    let byMtu = srv.config.mtu - 50
+    max(256, min(DtlsMaxChunk, byMtu))
+
   # ── Session I/O internals ─────────────────────────────────────────────────
 
   proc drainWriteBio(sess: DtlsSession) {.gcsafe.}
@@ -272,13 +298,16 @@ else:
 
   proc armRetryTimer(sess: DtlsSession) {.gcsafe.} =
     ## Ask OpenSSL for the next retransmission deadline and arm a one-shot
-    ## timer. Called after every handshake-driving operation.
+    ## timer. Called after every handshake-driving operation. Bounds come
+    ## from `DtlsConfig.retryMinMs/retryMaxMs` (defaults 1/60000).
     var tv: Timeval
     let r = SSL_ctrl(sess.ssl, DTLS_CTRL_GET_TIMEOUT, 0, addr tv)
     cancelRetry(sess)
     if r > 0:
+      let lo = max(1, sess.server.config.retryMinMs).int64
+      let hi = max(lo, sess.server.config.retryMaxMs.int64)
       let delay = clamp(tv.tv_sec.int64 * 1000 + (tv.tv_usec.int64 + 999) div 1000,
-                        1, 60_000).int
+                        lo, hi).int
       sess.retryTimer = sess.server.loop.addTimer(delay) do (id: int):
         sess.retryTimer = TimerId(0)
         if sess.state == DtlsHandshaking and sess.ssl != nil:
@@ -362,9 +391,10 @@ else:
     if data.len == 0:
       return 0
     sess.lastActivityMs = monoMs()
+    let chunk = sess.server.effectiveChunkSize()
     var sent = 0
     while sent < data.len:
-      let take = min(data.len - sent, DtlsMaxChunk)
+      let take = min(data.len - sent, chunk)
       let r = SSL_write(sess.ssl, unsafeAddr data[sent], take.cint)
       if r <= 0:
         let e = SSL_get_error(sess.ssl, r)
@@ -490,6 +520,8 @@ else:
       SSL_set_accept_state(ssl)
     of DtlsClientRole:
       SSL_set_connect_state(ssl)
+      if srv.ctx.resumption and srv.ctx.lastSession != nil:
+        discard SSL_set_session(ssl, srv.ctx.lastSession)
 
     srv.sessions[result.peerKey] = result
 
@@ -604,6 +636,79 @@ else:
     else:
       SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, nil)
     result = DtlsContext(ctx: ctx, role: DtlsClientRole)
+
+  proc setDtlsSessionCache*(ctx: DtlsContext, on: bool = true) =
+    ## Enable session caching for resumption plus client auto-carry:
+    ## the latest server session is remembered via `new_session_cb` and the
+    ## next client `connectDtls` offers it (`SSL_set_session`), so a second
+    ## handshake reports `dtlsSessionReused()`. Loop-affine: use a resuming
+    ## client ctx from one loop thread.
+    when defined(windows):
+      raise newException(DtlsError, "DTLS is not supported on Windows")
+    else:
+      if on:
+        discard SSL_CTX_ctrl(ctx.ctx, SSL_CTRL_SET_SESS_CACHE_MODE,
+                             SSL_SESS_CACHE_BOTH, nil)
+        ctx.resumption = true
+        dtlsResumptionByPtr[ctx.ctx] = ctx
+        SSL_CTX_sess_set_new_cb(ctx.ctx, rememberDtlsSessionCb)
+      else:
+        discard SSL_CTX_ctrl(ctx.ctx, SSL_CTRL_SET_SESS_CACHE_MODE,
+                             SSL_SESS_CACHE_OFF, nil)
+        ctx.resumption = false
+        if ctx.lastSession != nil:
+          SSL_SESSION_free(ctx.lastSession)
+          ctx.lastSession = nil
+
+  proc setDtlsSessionTimeout*(ctx: DtlsContext, secs: int) =
+    ## How long cached sessions stay resumable. Raises on negative values.
+    when defined(windows):
+      raise newException(DtlsError, "DTLS is not supported on Windows")
+    else:
+      if secs < 0:
+        raise newException(DtlsError, "session timeout must be >= 0")
+      discard SSL_CTX_set_timeout(ctx.ctx, clong(secs))
+
+  proc setDtlsSessionIdContext*(ctx: DtlsContext, appId: string) =
+    ## Application session-id context for server-side session-ID resumption.
+    ## Call once on a server ctx before accepting when using session cache.
+    when defined(windows):
+      raise newException(DtlsError, "DTLS is not supported on Windows")
+    else:
+      if appId.len == 0 or appId.len > 32:
+        raise newException(DtlsError, "session id context must be 1..32 bytes")
+      if SSL_CTX_set_session_id_context(ctx.ctx, appId[0].unsafeAddr,
+                                         cuint(appId.len)) != 1:
+        raise newException(DtlsError,
+          "set session id context failed: " & opensslError())
+
+  proc setDtlsMtu*(srv: DtlsServer, mtu: int) =
+    ## Update the link-MTU hint live. Future records and `send` chunking
+    ## use the new value; existing sessions pick it up on their next
+    ## handshake-driving operation. No PMTU discovery (memory BIOs cannot
+    ## query an MTU) — this is a cap, not a probe.
+    if srv == nil:
+      raise newException(DtlsError, "nil DTLS server")
+    if mtu < 256 or mtu > 65527:
+      raise newException(DtlsError, "mtu must be 256..65527")
+    srv.config.mtu = mtu
+
+  proc setDtlsMtu*(sess: DtlsSession, mtu: int) =
+    ## Per-session MTU update: sets the server default and the live `SSL`
+    ## link-MTU for this session.
+    if sess == nil or sess.server == nil:
+      raise newException(DtlsError, "nil DTLS session")
+    sess.server.setDtlsMtu(mtu)
+    when not defined(windows):
+      if sess.ssl != nil:
+        discard SSL_ctrl(sess.ssl, DTLS_CTRL_SET_LINK_MTU, mtu.cint, nil)
+
+  proc dtlsSessionReused*(sess: DtlsSession): bool =
+    ## True when this session resumed a cached session.
+    when defined(windows):
+      false
+    else:
+      sess != nil and sess.ssl != nil and SSL_session_reused(sess.ssl) == 1
 
   # ── Server ─────────────────────────────────────────────────────────────────
 
