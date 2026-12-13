@@ -40,13 +40,19 @@ test "multicast_join_leave_api":
   check sock.joinMulticast("") == false
   check sock.leaveMulticast("999.999.999.999") == false
   check sock.joinMulticast("239.0.0.37", "999.999.999.999") == false
+  check sock.setMulticastIf("127.0.0.1") == true
+  check sock.setMulticastIf("999.999.999.999") == false
+  check sock.setMulticastIf("") == false
   sock.close()
   loop.close()
 
 test "multicast_loopback_v4":
-  # Unique token per run: shared CI hosts may deliver stray datagrams to
-  # this port, and multicast can duplicate. Only the exact token counts;
-  # anything else is ignored while we keep waiting (resends tolerate loss).
+  # Loopback delivery needs a real multicast-capable interface; containers
+  # and locked-down CI nets often have none (join succeeds, nothing ever
+  # arrives). The token + resends tolerate loss and duplicates; when nothing
+  # arrives by the deadline the data path is skipped instead of failed.
+  # NOTE: `skip()` does not abort the test body, so the content check must
+  # live in the `else` branch — anything after `skip()` still runs.
   let loop = newLoop()
   var got = false
   var recvData: seq[byte] = @[]
@@ -71,9 +77,6 @@ test "multicast_loopback_v4":
   let resend = loop.addInterval(300) do (id: int):
     if not got:
       sendPing()
-  # Some CI nets (containers, VMs) have no multicast route: join succeeds
-  # but nothing ever arrives. API coverage lives in the test above; skip
-  # the data path here instead of failing the suite.
   var timedOut = false
   discard loop.addTimer(5000) do (id: int):
     timedOut = true
@@ -83,9 +86,9 @@ test "multicast_loopback_v4":
   loop.run()
   loop.cancelTimer(resend)
   sender.close()
-  if not got:
+  if got:
+    check cast[string](recvData) == token
+  else:
     doAssert timedOut, "loopback should have either arrived or timed out"
-    loop.close()
     skip()
-  check cast[string](recvData) == token
   loop.close()

@@ -80,6 +80,7 @@ when defined(windows):
   var WsIpDropMemb {.importc: "IP_DROP_MEMBERSHIP", header: "<ws2tcpip.h>".}: cint
   var WsIpMcastLoop {.importc: "IP_MULTICAST_LOOP", header: "<ws2tcpip.h>".}: cint
   var WsIpMcastTtl {.importc: "IP_MULTICAST_TTL", header: "<ws2tcpip.h>".}: cint
+  var WsIpMcastIf {.importc: "IP_MULTICAST_IF", header: "<ws2tcpip.h>".}: cint
   var WsIpv6Join {.importc: "IPV6_ADD_MEMBERSHIP", header: "<ws2tcpip.h>".}: cint
   var WsIpv6Leave {.importc: "IPV6_DROP_MEMBERSHIP", header: "<ws2tcpip.h>".}: cint
   var WsIpv6McastLoop {.importc: "IPV6_MULTICAST_LOOP", header: "<ws2tcpip.h>".}: cint
@@ -89,6 +90,7 @@ else:
   var PosixIpDropMemb {.importc: "IP_DROP_MEMBERSHIP", header: "<netinet/in.h>".}: cint
   var PosixIpMcastLoop {.importc: "IP_MULTICAST_LOOP", header: "<netinet/in.h>".}: cint
   var PosixIpMcastTtl {.importc: "IP_MULTICAST_TTL", header: "<netinet/in.h>".}: cint
+  var PosixIpMcastIf {.importc: "IP_MULTICAST_IF", header: "<netinet/in.h>".}: cint
   var PosixIpv6Join {.importc: "IPV6_JOIN_GROUP", header: "<netinet/in.h>".}: cint
   var PosixIpv6Leave {.importc: "IPV6_LEAVE_GROUP", header: "<netinet/in.h>".}: cint
   var PosixIpv6McastLoop {.importc: "IPV6_MULTICAST_LOOP", header: "<netinet/in.h>".}: cint
@@ -505,6 +507,22 @@ proc setMulticastTtl*(sock: UdpSocket, ttl: int): bool =
                   addr v6, sizeof(v6).SockLen) == 0:
       ok = true
   ok
+
+proc setMulticastIf*(sock: UdpSocket, iface: string): bool =
+  ## Pin the outgoing multicast interface to the IPv4 `iface`
+  ## (e.g. `"127.0.0.1"` for hermetic loopback tests). Returns false on
+  ## failure or invalid literals, never raises for setsockopt errors.
+  if sock == nil or sock.fd.cint < 0 or iface.len == 0:
+    return false
+  var ifb: array[4, byte]
+  if not parseV4Bytes(iface, ifb):
+    return false
+  when defined(windows):
+    return setsockopt(sock.fd, IpProtoIp, WsIpMcastIf,
+                      addr ifb, sizeof(ifb).SockLen) == 0
+  else:
+    return setsockopt(sock.fd, IpProtoIp, PosixIpMcastIf,
+                      addr ifb, sizeof(ifb).SockLen) == 0
 
 # ── Internal read handler (readiness backend) ────────────────────────────────
 
