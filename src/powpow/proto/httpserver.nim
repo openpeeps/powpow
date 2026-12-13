@@ -436,7 +436,7 @@ func statusText(code: HttpCode): string {.inline.} =
   of 505: "HTTP Version Not Supported"
   else: "Unknown"
 
-proc writeUint(buf: ptr UncheckedArray[byte], n: int64): int =
+proc writeUint(buf: ptr UncheckedArray[byte], n: int64): int {.inline.} =
   if n == 0:
     buf[0] = byte('0')
     return 1
@@ -1642,6 +1642,7 @@ proc close*(s: SseStream, trailers: openArray[(string, string)] = []) =
 
 proc acquireHttpResponse(server: HttpServer, conn: Connection): HttpResponse =
   if server.resPool.len > 0:
+    bumpStat(server.loop, resPoolHits)
     result = server.resPool.pop()
     result.conn = conn
     result.server = server
@@ -1652,9 +1653,11 @@ proc acquireHttpResponse(server: HttpServer, conn: Connection): HttpResponse =
     result.statusCode = uint16(Http200)
     result.closeConn = false
   else:
+    bumpStat(server.loop, resPoolAllocs)
     result = HttpResponse(
       conn: conn, server: server, statusCode: uint16(Http200), sent: false, closeConn: false,
-      headers: @[], bodyBytes: @[])
+      headers: newSeqOfCap[(string, string)](4),
+      bodyBytes: newSeqOfCap[byte](512))
 
 proc releaseHttpResponse(server: HttpServer, res: HttpResponse) {.inline.} =
   if server.resPool.len < MaxResPoolSize:
@@ -1662,6 +1665,7 @@ proc releaseHttpResponse(server: HttpServer, res: HttpResponse) {.inline.} =
 
 proc acquireRequest(server: HttpServer, p: HttpParser): HttpRequest =
   if server.reqPool.len > 0:
+    bumpStat(server.loop, reqPoolHits)
     result = server.reqPool.pop()
     result.parser = p
     result.httpMethod = p.methodCache
@@ -1669,6 +1673,7 @@ proc acquireRequest(server: HttpServer, p: HttpParser): HttpRequest =
     result.headersReady = false
     result.bodyReady = false
   else:
+    bumpStat(server.loop, reqPoolAllocs)
     result = HttpRequest(parser: p, httpMethod: p.methodCache)
 
 proc releaseRequest(server: HttpServer, req: HttpRequest) =
@@ -1870,9 +1875,11 @@ proc maybeArmBodyStream(server: HttpServer, ctx: ConnHttp, p: HttpParser)
 
 proc acquireParser(server: HttpServer): HttpParser =
   if server.parserPool.len > 0:
+    bumpStat(server.loop, parserPoolHits)
     result = server.parserPool.pop()
     result.reset()
   else:
+    bumpStat(server.loop, parserPoolAllocs)
     result = newHttpParser()
   result.maxBodySize = server.maxBodySize
   result.maxStreamBodySize = server.maxStreamBodySize
@@ -1917,6 +1924,7 @@ proc acquireConnHttp(server: HttpServer, conn: Connection): ConnHttp =
   ## ownership never doubles. The session starts in `pendingConns` (unhashed);
   ## `markIdle` promotes it to `connRoots` once its first request completes.
   if server.connHttpPool.len > 0:
+    bumpStat(server.loop, sessPoolHits)
     result = server.connHttpPool.pop()
     result.parser = acquireParser(server)
     result.conn = conn
@@ -1926,6 +1934,7 @@ proc acquireConnHttp(server: HttpServer, conn: Connection): ConnHttp =
     result.proxyPending = server.proxyProtocol
     result.proxyBuf.setLen(0)
   else:
+    bumpStat(server.loop, sessPoolAllocs)
     result = ConnHttp(parser: acquireParser(server))
     result.conn = conn
     result.fd = conn.fd.int
@@ -2832,10 +2841,32 @@ proc `tcpServer=`*(server: HttpServer, ts: TcpServer) {.inline.} =
     server.tcpServers.add(ts)
 
 proc populatePools*(server: HttpServer; poolSize = 256) =
-  ## Pre-allocate parsers, responses, connections, and buffers to
-  ## eliminate all allocations on the request hot path.
+  ## Pre-allocate parsers, requests, responses, sessions, watchers,
+  ## connections, and buffers to eliminate all allocations on the request
+  ## hot path. Inner scratch seqs are pre-reserved at typical sizes so the
+  ## first use after warmup doesn't grow either.
   if server.tcpServers.len == 0:
     server.ensureTcpServer()
+  if server.reqPool.len == 0 and server.sweepStale.len == 0:
+    # Reserve sweep scratch once: the periodic sweep must never grow mid-run.
+    server.sweepStale = newSeqOfCap[ConnHttp](64)
+  for i in 0 ..< poolSize:
+    if server.parserPool.len < MaxParserPoolSize:
+      server.parserPool.add(newHttpParser())
+    if server.reqPool.len < MaxReqPoolSize:
+      server.reqPool.add(HttpRequest())
+    if server.resPool.len < MaxResPoolSize:
+      server.resPool.add(HttpResponse(
+        conn: nil, statusCode: uint16(Http200), sent: false, closeConn: false,
+        headers: newSeqOfCap[(string, string)](4),
+        bodyBytes: newSeqOfCap[byte](512)))
+    if server.connHttpPool.len < MaxConnHttpPoolSize:
+      # Pre-warm session shells (no parser while idle; acquireConnHttp assigns
+      # one, so pooled sessions never double-own a parser).
+      server.connHttpPool.add(ConnHttp())
+    # Watcher shells: register() overwrites every field, so blanks are safe.
+    # warmFdWatcherPool tops up to poolSize and is a no-op once warm.
+    server.loop.warmFdWatcherPool(poolSize)
   for i in 0 ..< poolSize:
     if server.parserPool.len < MaxParserPoolSize:
       server.parserPool.add(newHttpParser())

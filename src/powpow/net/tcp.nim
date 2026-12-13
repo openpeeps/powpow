@@ -479,7 +479,7 @@ when iouEnabled:
         {.cast(gcsafe).}:
           cb()
 
-  proc afterData(conn: Connection)
+  proc afterData(conn: Connection) {.inline.}
   proc handleTlsData(conn: Connection, data: ptr UncheckedArray[byte], n: int)
   proc tlsSend(conn: Connection, data: openArray[byte]) {.gcsafe.}
   proc sslPutRead(conn: Connection, buf: ptr UncheckedArray[byte], n: int) {.gcsafe.}
@@ -1636,7 +1636,7 @@ when iouEnabled:
       if conn.onCloseCb != nil: conn.onCloseCb(conn)
       conn.closeAndRelease()
 
-  proc afterData(conn: Connection) =
+  proc afterData(conn: Connection) {.inline.} =
     ## Post-`onData` semantics mirroring net/tcp.nim's handleClientRead: if the
     ## application changed the connection state while handling data (close /
     ## graceful close), notify onClose; release pooled connections once closed.
@@ -1871,6 +1871,7 @@ when iouEnabled:
 
   proc acquireConnection(server: TcpServer, fd: SocketHandle): Connection {.gcsafe.} =
     if server.connPool.len > 0:
+      bumpStat(server.loop, tcpConnPoolHits)
       result = server.connPool.pop()
       result.fd = fd
       result.sendFileFd = -1
@@ -1901,6 +1902,7 @@ when iouEnabled:
       result.tlsPending.setLen(0)
       result.pendingRead.setLen(0)
     else:
+      bumpStat(server.loop, tcpConnPoolAllocs)
       result = Connection(
         fd:        fd,
         loop:      server.loop,
@@ -3342,6 +3344,7 @@ else:
   {.pop.}
   proc acquireConnection(server: TcpServer, fd: SocketHandle): Connection =
     if server.connPool.len > 0:
+      bumpStat(server.loop, tcpConnPoolHits)
       result = server.connPool.pop()
       result.fd = fd
       result.sendFileFd = -1
@@ -3350,6 +3353,7 @@ else:
       result.state = Connected
       result.resetTlsState()
     else:
+      bumpStat(server.loop, tcpConnPoolAllocs)
       result = Connection(
         fd:        fd,
         loop:      server.loop,

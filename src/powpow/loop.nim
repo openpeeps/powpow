@@ -109,6 +109,16 @@ type
     watcherPoolAllocs*: uint64
     bufPoolHits*:      uint64
     bufPoolAllocs*:    uint64
+    parserPoolHits*:   uint64
+    parserPoolAllocs*: uint64
+    reqPoolHits*:      uint64
+    reqPoolAllocs*:    uint64
+    resPoolHits*:      uint64
+    resPoolAllocs*:    uint64
+    sessPoolHits*:     uint64
+    sessPoolAllocs*:   uint64
+    tcpConnPoolHits*:  uint64
+    tcpConnPoolAllocs*: uint64
 
 template bumpStat*(loop, field: untyped) =
   ## Increment a `LoopStats` counter only under `-d:powpowEnableMetrics`.
@@ -292,7 +302,7 @@ when iouEnabled:
         loop.opFree.add(i)
     result = loop.opFree.pop()
 
-  proc commitOp*(loop: Loop, sqe: ptr IoUringSqe, onDone: OpCallback): uint64 {.gcsafe.} =
+  proc commitOp*(loop: Loop, sqe: ptr IoUringSqe, onDone: OpCallback): uint64 {.gcsafe, inline.} =
     ## Assign `user_data` to a claimed SQE and register its completion callback.
     ## `onDone` is stored, never invoked here, so this is GC-safe. The token
     ## encodes slot + generation (`gen shl 32 | idx`), so stale completions
@@ -771,6 +781,13 @@ proc fdWatcherEnsure(loop: Loop, fd: int) {.inline.} =
   ## (fds are reused), so the steady state allocates nothing.
   if fd >= loop.fdWatchers.len:
     loop.fdWatchers.setLen(max(loop.fdWatchers.len * 2, fd + 1))
+
+proc warmFdWatcherPool*(loop: Loop, n: int) =
+  ## Pre-allocate blank watcher shells so the first registrations don't
+  ## allocate. `register` overwrites every field (plus token/queued after),
+  ## so a blank object is safe to park here.
+  while loop.fdWatcherPool.len < n:
+    loop.fdWatcherPool.add(FdWatcher(fd: -1, alive: false))
 
 proc register*(loop: Loop, fd: int, events: set[EventType],
                callback: FdCallback, edgeTriggered = false,
