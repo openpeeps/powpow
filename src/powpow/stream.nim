@@ -33,9 +33,10 @@
 ## - Writes to a closed peer return EPIPE and are treated as a fatal error
 ##   (powpow ignores SIGPIPE globally), closing the stream.
 
+import ./loop, ./types
+
 when not defined(windows):
   import std/posix
-  import ./loop, ./types
   import ./net/common, ./net/tcp
 
   const MaxIoStreamWriteBuffer* = 32 * 1024 * 1024
@@ -344,3 +345,86 @@ when not defined(windows):
     except CatchableError:
       loop.close()
       raise
+
+else:
+  ## Windows stubs: the IOCP backend registers sockets only, so the POSIX
+  ## fd-based `IoStream` has no transport yet (named-pipe path is future
+  ## work). The API is visible so cross-platform code compiles; every entry
+  ## point raises at runtime.
+  const MaxIoStreamWriteBuffer* = 32 * 1024 * 1024
+
+  type
+    IoStreamState* = enum
+      StreamOpen
+      StreamClosed
+
+    IoStream* = ref object
+      fd*:       int
+      loop*:     Loop
+      ownsLoop*: bool
+      state*:    IoStreamState
+      onClose*:  proc(s: IoStream) {.closure.}
+      data*:     pointer
+
+  proc openStream*(loop: Loop, fd: int,
+                   onData: proc(s: IoStream, data: openArray[byte]) {.closure.},
+                   onClose: proc(s: IoStream) {.closure.} = nil): IoStream =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc openStream*(fd: int,
+                   onData: proc(s: IoStream, data: openArray[byte]) {.closure.},
+                   onClose: proc(s: IoStream) {.closure.} = nil): IoStream =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc getLoop*(s: IoStream): Loop {.inline.} =
+    s.loop
+
+  proc close*(s: IoStream) =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc run*(s: IoStream) =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc stop*(s: IoStream) {.inline.} =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc write*(s: IoStream, data: openArray[byte]): int =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc write*(s: IoStream, data: string): int =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc pause*(s: IoStream) =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc resume*(s: IoStream) =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc closeAfterWrite*(s: IoStream) =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc newStreamPair*(loop: Loop,
+                      onData: proc(s: IoStream, data: openArray[byte]) {.closure.},
+                      onClose: proc(s: IoStream) {.closure.} = nil,
+                      onData2: proc(s: IoStream, data: openArray[byte]) {.closure.} = nil,
+                      onClose2: proc(s: IoStream) {.closure.} = nil): (IoStream, IoStream) =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")
+
+  proc newStreamPair*(
+      onData: proc(s: IoStream, data: openArray[byte]) {.closure.},
+      onClose: proc(s: IoStream) {.closure.} = nil,
+      onData2: proc(s: IoStream, data: openArray[byte]) {.closure.} = nil,
+      onClose2: proc(s: IoStream) {.closure.} = nil): (IoStream, IoStream) =
+    raise newException(CatchableError,
+      "IoStream is not supported on Windows (named-pipe path is future work)")

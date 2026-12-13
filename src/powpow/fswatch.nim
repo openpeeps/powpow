@@ -5,8 +5,13 @@
 #          https://github.com/openpeeps/powpow
 
 
-## Monitors file/directory changes using kqueue (macOS/BSD) or inotify (Linux).
-## Integrates with the powpow event loop — no polling thread required.
+## Monitors file/directory changes using kqueue (macOS/BSD), inotify (Linux),
+## or polling (Windows). Integrates with the powpow event loop.
+##
+## `recursive` opts into recursive directory snapshots (Windows polling
+## always snapshots; kqueue/inotify watch only `path` itself for now).
+## `debounceMs` coalesces rapid bursts: 0 (default) delivers immediately,
+## preserving the historic behavior; >0 batches events per interval.
 
 import ./loop, ./types
 
@@ -14,6 +19,8 @@ when defined(macosx) or defined(bsd):
   import std/[kqueue, posix]
 elif defined(linux):
   import std/posix
+elif defined(windows):
+  import std/[os, tables, times]
 
 type
   FileSystemEvent* = enum
@@ -32,12 +39,19 @@ type
     ownsLoop*: bool
     path*:     string
     callback*: FileWatcherCb
+    recursive*: bool
+    debounceMs*: int
+    pending: set[FileSystemEvent]
+    debounceTimer: TimerId
     when defined(macosx) or defined(bsd):
       kq:       int
       fileFd:   int
     elif defined(linux):
       inotifyFd: int
       watchWd:  int
+    elif defined(windows):
+      pollTimer: TimerId
+      snapshot: Table[string, tuple[mtime: int64, size: int64]]
 
 when defined(macosx) or defined(bsd):
   const
@@ -102,8 +116,71 @@ elif defined(linux):
     if (mask and IN_ATTRIB) != 0:      result.incl fseAttrib
     if (mask and IN_IGNORED) != 0:     result.incl fseRevoke
 
+proc fireDebounced(w: FileWatcher, ev: set[FileSystemEvent]) =
+  ## Deliver `ev` immediately when `debounceMs <= 0`, else coalesce into
+  ## `pending` and flush once per debounce window.
+  if ev == {} or w == nil or w.callback == nil: return
+  if w.debounceMs <= 0:
+    w.callback(w, ev)
+    return
+  w.pending.incl(ev)
+  if w.debounceTimer != TimerId(0): return
+  let ww = w
+  w.debounceTimer = w.loop.addTimer(w.debounceMs) do (id: int):
+    ww.debounceTimer = TimerId(0)
+    let batch = ww.pending
+    ww.pending = {}
+    if batch != {}:
+      ww.callback(ww, batch)
+
+when defined(windows):
+  const WinPollIntervalMs* = 100
+
+  proc snapOne(path: string, t: var Table[string, tuple[mtime: int64, size: int64]]) =
+    try:
+      let fi = getFileInfo(path)
+      t[path] = (mtime: fi.lastWriteTime.toUnix(), size: fi.size)
+    except OSError:
+      discard
+
+  proc snapPath(path: string, recursive: bool,
+                t: var Table[string, tuple[mtime: int64, size: int64]]) =
+    t.clear()
+    try:
+      if fileExists(path):
+        snapOne(path, t)
+      elif dirExists(path):
+        if recursive:
+          for p in walkDirRec(path):
+            snapOne(p, t)
+          snapOne(path, t)
+        else:
+          snapOne(path, t)
+          for kind, p in walkDir(path):
+            snapOne(p, t)
+    except OSError:
+      discard
+
+  proc diffSnap(old, cur: Table[string, tuple[mtime: int64, size: int64]]): set[FileSystemEvent] =
+    for k, v in cur:
+      if k notin old:
+        return {fseCreated}
+    for k, v in old:
+      if k notin cur:
+        return {fseDeleted}
+    for k, v in cur:
+      let o = old[k]
+      if v.mtime != o.mtime or v.size != o.size:
+        return {fseModified}
+    {}
+
 proc newFileWatcher*(loop: Loop, path: string,
-                     callback: FileWatcherCb): FileWatcher =
+                     callback: FileWatcherCb,
+                     recursive = false,
+                     debounceMs = 0): FileWatcher =
+  ## Watch `path`. `recursive` snapshots subtrees (Windows polling honors it
+  ## today; kqueue/inotify watch only `path` itself). `debounceMs` coalesces
+  ## bursts (0 = immediate, historic behavior).
   when defined(macosx) or defined(bsd):
     let fileFd = posix.open(path, O_EVTONLY, 0)
     if fileFd < 0:
@@ -129,6 +206,7 @@ proc newFileWatcher*(loop: Loop, path: string,
 
     result = FileWatcher(
       loop: loop, ownsLoop: false, path: path, callback: callback,
+      recursive: recursive, debounceMs: debounceMs,
       kq: kq.int, fileFd: fileFd.int)
     let w = result
 
@@ -143,7 +221,7 @@ proc newFileWatcher*(loop: Loop, path: string,
         if n <= 0: break
         let fev = toFileEvents(kev.fflags)
         if fev != {}:
-          callback(w, fev) 
+          fireDebounced(w, fev)
 
   elif defined(linux):
     let ifd = inotify_init1(IN_NONBLOCK)
@@ -156,6 +234,7 @@ proc newFileWatcher*(loop: Loop, path: string,
 
     result = FileWatcher(
       loop: loop, ownsLoop: false, path: path, callback: callback,
+      recursive: recursive, debounceMs: debounceMs,
       inotifyFd: ifd.int, watchWd: wd.int)
     let w = result
 
@@ -169,19 +248,36 @@ proc newFileWatcher*(loop: Loop, path: string,
         let ie = cast[ptr InotifyEvent](addr buf[off])
         let fev = toFileEvents(ie.mask)
         if fev != {}:
-          callback(w, fev)
+          fireDebounced(w, fev)
         off += sizeof(InotifyEvent) + ie.len.int
+
+  elif defined(windows):
+    result = FileWatcher(
+      loop: loop, ownsLoop: false, path: path, callback: callback,
+      recursive: recursive, debounceMs: debounceMs,
+      snapshot: initTable[string, tuple[mtime: int64, size: int64]]())
+    snapPath(path, recursive, result.snapshot)
+    let w = result
+    w.pollTimer = loop.addInterval(WinPollIntervalMs) do (id: int):
+      var cur = initTable[string, tuple[mtime: int64, size: int64]]()
+      snapPath(w.path, w.recursive, cur)
+      let ev = diffSnap(w.snapshot, cur)
+      w.snapshot = cur
+      if ev != {}:
+        fireDebounced(w, ev)
 
   else:
     discard
 
 proc newFileWatcher*(path: string,
-                     callback: FileWatcherCb): FileWatcher =
+                     callback: FileWatcherCb,
+                     recursive = false,
+                     debounceMs = 0): FileWatcher =
   ## Create a file watcher with its own internal event loop.
   ## The loop is owned by the watcher: `run` drives it and
   ## `close` frees it. Use `getLoop` to share the loop.
   let loop = newLoop()
-  result = newFileWatcher(loop, path, callback)
+  result = newFileWatcher(loop, path, callback, recursive, debounceMs)
   if result != nil:
     result.ownsLoop = true
   else:
@@ -193,6 +289,10 @@ proc getLoop*(w: FileWatcher): Loop {.inline.} =
 
 proc close*(w: FileWatcher) =
   if w == nil: return
+  if w.loop != nil and not w.loop.closed:
+    if w.debounceTimer != TimerId(0):
+      w.loop.cancelTimer(w.debounceTimer)
+      w.debounceTimer = TimerId(0)
   when defined(macosx) or defined(bsd):
     if w.kq >= 0:
       if w.loop != nil and not w.loop.closed:
@@ -208,6 +308,11 @@ proc close*(w: FileWatcher) =
         w.loop.unregister(w.inotifyFd)
       discard posix.close(w.inotifyFd.cint)
       w.inotifyFd = -1
+  elif defined(windows):
+    if w.pollTimer != TimerId(0):
+      if w.loop != nil and not w.loop.closed:
+        w.loop.cancelTimer(w.pollTimer)
+      w.pollTimer = TimerId(0)
   if w.ownsLoop and w.loop != nil and not w.loop.closed:
     if w.loop.isRunning():
       w.loop.stop()

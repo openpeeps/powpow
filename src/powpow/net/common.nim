@@ -146,6 +146,40 @@ when defined(windows):
   proc htonl*(hostlong: int32): int32 {.
     importc: "htonl", stdcall, dynlib: "ws2_32.dll".}
 
+  # ── TransmitFile (Windows zero-copy send) ──────────────────────────────
+  # Opt-in via `-d:powpowUseTransmitFile`. Default stays on the read+send
+  # fallback until IOCP completion routing for overlapped TransmitFile is
+  # resolved (a pended TransmitFile completes through the IOCP port, which
+  # the current `platform/iocp.nim` read path does not drain).
+
+  type
+    WinOverlapped* {.importc: "OVERLAPPED", header: "<windows.h>",
+                     pure, final.} = object
+      Internal:     uint
+      InternalHigh: uint
+      Offset:       DWORD
+      OffsetHigh:   DWORD
+      hEvent:       pointer
+
+  proc transmitFile*(hSocket: SocketHandle; hFile: pointer;
+                     nBytesToWrite, nBytesPerSend: DWORD;
+                     lpOverlapped: pointer; lpTransmitBuffers: pointer;
+                     dwReserved: DWORD): cint {.
+    importc: "TransmitFile", stdcall, dynlib: "mswsock.dll".}
+
+  proc get_osfhandle(fd: cint): int {.
+    importc: "_get_osfhandle", header: "<io.h>".}
+  proc createEventA(attr: pointer; manualReset, initialState: cint;
+                    name: cstring): pointer {.
+    importc: "CreateEventA", stdcall, dynlib: "kernel32".}
+  proc waitForSingleObject(h: pointer; ms: DWORD): DWORD {.
+    importc: "WaitForSingleObject", stdcall, dynlib: "kernel32".}
+  proc getOverlappedResult(hFile: pointer; ol: pointer;
+                           bytes: var DWORD; wait: cint): cint {.
+    importc: "GetOverlappedResult", stdcall, dynlib: "kernel32".}
+  proc closeHandleFn(h: pointer): cint {.
+    importc: "CloseHandle", stdcall, dynlib: "kernel32".}
+
   const
     NI_NUMERICHOST* = cint(1)
     NI_MAXHOST* = 1025
@@ -720,6 +754,40 @@ when not defined(linux) and not (defined(macosx) or defined(bsd)):
     ## Reusable Windows fallback read buffer: one 64KB alloc per thread instead
     ## of an alloc + dealloc per 64KB chunk of every non-zero-copy file send.
 
+when defined(windows):
+  proc tryTransmitFileChunk*(sockFd: SocketHandle; fileFd: int;
+                             fileOff: int64; toWrite: int64): int64 =
+    ## One blocking TransmitFile step (experimental, opt-in only via
+    ## `-d:powpowUseTransmitFile`). Returns bytes sent, 0 on EAGAIN-like,
+    ## -1 to fall back to read+send.
+    let hFile = cast[pointer](get_osfhandle(fileFd.cint))
+    if hFile == nil or hFile == cast[pointer](-1):
+      return -1
+    let n = min(toWrite, SendFileChunkSize.int64)
+    var ol: WinOverlapped
+    zeroMem(addr ol, sizeof(ol))
+    ol.Offset = cast[DWORD](fileOff and 0xFFFFFFFF'i64)
+    ol.OffsetHigh = cast[DWORD]((fileOff shr 32) and 0xFFFFFFFF'i64)
+    ol.hEvent = createEventA(nil, 1, 0, nil)
+    if ol.hEvent == nil:
+      return -1
+    let ok = transmitFile(sockFd, hFile, cast[DWORD](n), 0,
+                          addr ol, nil, 0)
+    var sent: DWORD = 0
+    if ok != 0:
+      discard getOverlappedResult(cast[pointer](sockFd), addr ol, sent, 1)
+    else:
+      let e = wsagetlasterror()
+      if e == WSAEWOULDBLOCK:
+        discard closeHandleFn(ol.hEvent)
+        return 0
+      discard closeHandleFn(ol.hEvent)
+      return -1
+    discard closeHandleFn(ol.hEvent)
+    if sent == 0:
+      return -1
+    sent.int64
+
 const
   O_RDONLY* = 0
   SEEK_SET* = 0
@@ -815,11 +883,19 @@ proc sendFileChunk*(sockFd: SocketHandle; fileFd: int;
     remaining -= sent
     result = sent
   else:
-    # Windows fallback: read a chunk and send it.
-    # Seek to fileOff before reading so partial sends don't desync
-    # the file position from fileOff (POSIX sendfile handles this
-    # internally, but the read+send fallback must do it manually).
-    # TODO: replace with TransmitFile when IOCP interaction is resolved.
+    # Windows: read+send fallback by default. Opt-in TransmitFile with
+    # `-d:powpowUseTransmitFile` (blocking, experimental) until IOCP
+    # completion routing for overlapped TransmitFile is resolved.
+    when defined(powpowUseTransmitFile):
+      let tx = tryTransmitFileChunk(sockFd, fileFd, fileOff, remaining)
+      if tx > 0:
+        fileOff += tx
+        remaining -= tx
+        result = tx
+        return
+      elif tx == 0:
+        return 0
+      # tx < 0 falls through to the portable fallback below.
     if sendFileScratch == nil:
       sendFileScratch = cast[ptr UncheckedArray[byte]](alloc(SendFileChunkSize))
     let buf = sendFileScratch
