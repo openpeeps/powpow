@@ -13,9 +13,10 @@
 ## Or just `import powpow` to get everything.
 
 import ./proto/[http, httpserver, multithread, ws, ratelimit, httpclient, proxyserver,
-                 http2, hpack, http2conn, http2client]
+                 http2, hpack, http2conn, http2client, httpreverseproxy]
 import pkg/multipart
 
 export http, httpserver, multithread, ws, ratelimit, httpclient, proxyserver
 export http2, hpack, http2conn, http2client
+export httpreverseproxy
 export multipart
