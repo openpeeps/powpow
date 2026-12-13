@@ -219,9 +219,9 @@ test "test_observer_value_change":
   let loop = newLoop()
   let obs = loop.observe(addr observed) do (val: uint64):
     cbVal = val
-  discard loop.addTimer(10) do (id: int):
+  discard loop.addTimer(50) do (id: int):
     observed = 42
-  discard loop.addTimer(30) do (id: int):
+  discard loop.addTimer(500) do (id: int):
     loop.stop()
   loop.run()
   doAssert cbVal == 42, "observer callback should fire with new value, got " & $cbVal

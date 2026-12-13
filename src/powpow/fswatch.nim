@@ -51,7 +51,7 @@ type
       watchWd:  int
     elif defined(windows):
       pollTimer: TimerId
-      snapshot: Table[string, tuple[mtime: int64, size: int64]]
+      snapshot: Table[string, tuple[mtimeNs: int64, size: int64]]
 
 when defined(macosx) or defined(bsd):
   const
@@ -136,15 +136,19 @@ proc fireDebounced(w: FileWatcher, ev: set[FileSystemEvent]) =
 when defined(windows):
   const WinPollIntervalMs* = 100
 
-  proc snapOne(path: string, t: var Table[string, tuple[mtime: int64, size: int64]]) =
+  proc snapOne(path: string, t: var Table[string, tuple[mtimeNs: int64, size: int64]]) =
     try:
       let fi = getFileInfo(path)
-      t[path] = (mtime: fi.lastWriteTime.toUnix(), size: fi.size)
+      let ts = fi.lastWriteTime
+      # Full nanosecond stamp: `toUnix()` truncates to seconds, which misses
+      # same-second rewrites (the common case for tests and editors).
+      t[path] = (mtimeNs: ts.toUnix() * 1_000_000_000 + ts.nanosecond.int64,
+                 size: fi.size)
     except OSError:
       discard
 
   proc snapPath(path: string, recursive: bool,
-                t: var Table[string, tuple[mtime: int64, size: int64]]) =
+                t: var Table[string, tuple[mtimeNs: int64, size: int64]]) =
     t.clear()
     try:
       if fileExists(path):
@@ -161,7 +165,7 @@ when defined(windows):
     except OSError:
       discard
 
-  proc diffSnap(old, cur: Table[string, tuple[mtime: int64, size: int64]]): set[FileSystemEvent] =
+  proc diffSnap(old, cur: Table[string, tuple[mtimeNs: int64, size: int64]]): set[FileSystemEvent] =
     for k, v in cur:
       if k notin old:
         return {fseCreated}
@@ -170,7 +174,7 @@ when defined(windows):
         return {fseDeleted}
     for k, v in cur:
       let o = old[k]
-      if v.mtime != o.mtime or v.size != o.size:
+      if v.mtimeNs != o.mtimeNs or v.size != o.size:
         return {fseModified}
     {}
 
@@ -255,11 +259,11 @@ proc newFileWatcher*(loop: Loop, path: string,
     result = FileWatcher(
       loop: loop, ownsLoop: false, path: path, callback: callback,
       recursive: recursive, debounceMs: debounceMs,
-      snapshot: initTable[string, tuple[mtime: int64, size: int64]]())
+      snapshot: initTable[string, tuple[mtimeNs: int64, size: int64]]())
     snapPath(path, recursive, result.snapshot)
     let w = result
     w.pollTimer = loop.addInterval(WinPollIntervalMs) do (id: int):
-      var cur = initTable[string, tuple[mtime: int64, size: int64]]()
+      var cur = initTable[string, tuple[mtimeNs: int64, size: int64]]()
       snapPath(w.path, w.recursive, cur)
       let ev = diffSnap(w.snapshot, cur)
       w.snapshot = cur
