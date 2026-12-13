@@ -11,8 +11,7 @@
 import ../src/powpow
 import std/[unittest, strutils, times, monotimes, os, strformat]
 
-when not defined(windows):
-  test "test_stream_roundtrip":
+test "test_stream_roundtrip":
     var bReceived: seq[byte] = @[]
     let loop = newLoop()
     var a, b: IoStream
@@ -38,7 +37,7 @@ when not defined(windows):
     loop.run()
     loop.close()
 
-  test "test_stream_large_write":
+test "test_stream_large_write":
     let payload = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(32768)  # 1 MiB
     var received: seq[byte] = @[]
     let loop = newLoop()
@@ -64,7 +63,7 @@ when not defined(windows):
     loop.run()
     loop.close()
 
-  test "test_stream_peer_close":
+test "test_stream_peer_close":
     var aClosed = false
     let loop = newLoop()
     var a, b: IoStream
@@ -86,7 +85,7 @@ when not defined(windows):
     doAssert aClosed, "onClose should fire when the peer closes"
     loop.close()
 
-  test "test_stream_pause_resume":
+test "test_stream_pause_resume":
     var received: seq[byte] = @[]
     let loop = newLoop()
     var a, b: IoStream
@@ -116,7 +115,7 @@ when not defined(windows):
     loop.run()
     loop.close()
 
-  test "test_stream_close_after_write":
+test "test_stream_close_after_write":
     var bReceived: seq[byte] = @[]
     var bClosed = false
     let loop = newLoop()
@@ -145,7 +144,7 @@ when not defined(windows):
     loop.run()
     loop.close()
 
-  test "test_stream_write_closed_peer":
+test "test_stream_write_closed_peer":
     var aClosed = false
     let loop = newLoop()
     var a, b: IoStream
