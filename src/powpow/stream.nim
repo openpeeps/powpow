@@ -101,10 +101,19 @@ proc close*(s: IoStream)
 proc watchEvents(s: IoStream): set[EventType] {.inline.} =
   ## The watch set the stream needs right now, or {} when nothing should be
   ## watched (paused with an empty write buffer).
+  ## On Windows the IOCP backend buffers reads in a posted WSARecv
+  ## (`platform.getReadData`); unregistering while paused would trash the
+  ## pending WSARecv and lose data written during the pause (it completes
+  ## into the trashed state instead of staying in the kernel socket buffer
+  ## as on POSIX). So a paused Windows stream keeps {Read} posted and
+  ## `handleRead`'s paused guard defers delivery until `resume`.
   if s.state != StreamOpen:
     return {}
   if s.paused:
-    return if s.writeBuf.len > s.writePos: {Write} else: {}
+    when defined(windows):
+      return if s.writeBuf.len > s.writePos: {Read, Write} else: {Read}
+    else:
+      return if s.writeBuf.len > s.writePos: {Write} else: {}
   if s.writeBuf.len > s.writePos:
     return {Read, Write}
   {Read}
@@ -178,20 +187,35 @@ proc handleStreamEvent(s: IoStream, ev: set[EventType]) =
 proc handleRead(s: IoStream) =
   ## Drain the fd until EAGAIN/EOF (edge-triggered: must read everything
   ## available per event or no further Read event fires).
+  ## On Windows the IOCP backend completes a posted WSARecv into a per-fd
+  ## buffer that must be consumed via `platform.getReadData` (like
+  ## `net/tcp.handleClientRead`); a raw `recv` here races the posted
+  ## overlapped read and strands data (small writes never surface, the
+  ## large-write tail stalls at total-4096).
   while s.state == StreamOpen and not s.paused:
-    let n = streamRawRead(s.fd, addr s.readBuf[0], s.readBufLen)
+    var n: int
+    when defined(windows):
+      n = s.loop.platform.getReadData(s.fd,
+        cast[ptr UncheckedArray[byte]](addr s.readBuf[0]), s.readBufLen)
+    else:
+      n = streamRawRead(s.fd, addr s.readBuf[0], s.readBufLen)
     if n > 0:
       s.onData(s, s.readBuf.toOpenArray(0, n - 1))
     elif n == 0:
       s.close()
       return
     else:
-      if sockInterrupted():
-        continue
-      if sockWouldBlock():
+      when defined(windows):
+        # getReadData < 0: a WSARecv is in flight with nothing buffered yet.
+        # Wait for its completion event; no errno to consult.
         return
-      s.close()
-      return
+      else:
+        if sockInterrupted():
+          continue
+        if sockWouldBlock():
+          return
+        s.close()
+        return
 
 proc openStream*(loop: Loop, fd: int,
                  onData: proc(s: IoStream, data: openArray[byte]) {.closure.},
