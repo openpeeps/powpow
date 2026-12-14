@@ -69,7 +69,11 @@
 ##   redirects); `after` hooks observe/mutate downstream headers; `accessLog`
 ##   fires per completed HTTP request (tunnels are counted, not logged).
 
-import std/[tables, strutils, asyncdispatch, hashes]
+import std/[tables, strutils, hashes]
+when defined(features.powpow.asyncio):
+  import ../asyncio/futures
+else:
+  import std/asyncdispatch
 import std/httpcore except HttpMethod
 import pkg/buffalo
 import ../loop

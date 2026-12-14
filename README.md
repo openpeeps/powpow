@@ -190,8 +190,17 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 
 - `timers_scheduler.nim` a guided tour of the timer wheel: one-shot timers, repeating intervals, deferred callbacks, and idle handlers, all ticking on the same loop for ~8 seconds before politely stopping
 
-- `http_raw_asyncio.nim` a minimal HTTP/1.1 server on `powpow/asyncio` (`AsyncStream` + `serve`, hand-rolled framing, keep-alive): the asyncio side of the wrk comparison above. No flag needed, the asyncio API is always available. `clue build examples/http_raw_asyncio.nim --release --out:examples/bin/http_raw_asyncio`
-- `http_raw_ad.nim` the identical server on stock `asyncdispatch` + `asyncnet` (unbuffered sockets, same response bytes): the baseline side. `clue build examples/http_raw_ad.nim --release --out:examples/bin/http_raw_ad`
+- `http_raw_asyncio.nim` a minimal HTTP/1.1 server on `powpow/asyncio` (`AsyncStream` + `serve`, hand-rolled framing, keep-alive). No flag needed, the asyncio API is always available. `clue build examples/http_raw_asyncio.nim --release --out:examples/bin/http_raw_asyncio`
+- `http_raw_ad.nim` the identical raw server on stock `asyncdispatch` + `asyncnet` (unbuffered sockets, same response bytes). `clue build examples/http_raw_ad.nim --release --out:examples/bin/http_raw_ad`
+- `asyn_httpserver.nim` the same minimal server on `HttpServer` +
+  `std/asyncdispatch` (`asyncHandler` + `runAsync`, same handler shape):
+  the asyncdispatch side of the wrk comparison.
+  `clue build examples/asyn_httpserver.nim --release --out:examples/bin/asyn_http`
+- `asyncio_httpserver.nim` the same minimal server on `HttpServer` +
+  `powpow/asyncio`, built with `--features:asyncio` (see
+  `examples/asyncio_httpserver.nims`) so the whole library — server,
+  handlers, clients — switches to asyncio futures: the asyncio side.
+  `clue build examples/asyncio_httpserver.nim --release --out:examples/bin/asyncio_http`
 
 - `ws_chat.nim` a multi-client WebSocket chat with broadcast. Open `http://localhost:9006` in two browser tabs, type in one, and enjoy the other one agreeing with you. The browser page lives in `ws_chat.html`
 
@@ -224,25 +233,26 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | echo 1 conn × 5000 (64B) | 27.5k req/s, p50 35µs | 28.6k req/s, p50 33µs |
   | echo 8 conns × 1000 | **5.9k req/s**, p50 171µs | 4.4k req/s, p50 227µs |
 
-  Raw HTTP serving, same 12-byte body, `wrk -t4 -c100 -d10s` (macOS/kqueue,
-  release; `examples/http_raw_asyncio.nim` on asyncio + powpow TCP, built
-  with `--features:asyncio` so powpow's own async APIs use asyncio too, vs
-  `examples/http_raw_ad.nim` on stock `asyncdispatch` + `asyncnet`):
+  Minimal `HttpServer` serving, same 12-byte body, `wrk -t4 -c100 -d10s`
+  (macOS/kqueue, release; `examples/asyncio_httpserver.nim` on `HttpServer` +
+  `powpow/asyncio`, built with `--features:asyncio` so the whole library
+  switches to asyncio futures, vs `examples/asyn_httpserver.nim` on
+  `HttpServer` + stock `std/asyncdispatch`):
 
   | server | req/s | avg latency |
   |---|---|---|
-  | asyncio + powpow, `--features:asyncio` (`:9031/hello`) | **97,014** | 1.03ms |
-  | asyncio + powpow, no flag (`:9031/hello`) | 96,207 | 1.03ms |
-  | asyncdispatch + asyncnet (`:9032/hello`) | 74,339 | 1.34ms |
+  | asyncio + powpow `HttpServer` (`:9031/hello`) | **106,154** | 0.93ms |
+  | asyncdispatch + powpow `HttpServer` (`:9032/hello`) | 99,565 | 1.00ms |
 
-  Same bytes, same tools: the asyncio stack serves ~30% more requests on
-  identical hardware, with or without the flag (the flag switches powpow's
-  own `resolve*Async` APIs to asyncio futures; the serving hot path is
-  asyncio-native either way). Note the asyncdispatch side needs unbuffered
-  sockets (`newAsyncSocket(buffered = false)`): stock buffered `recv(n)`
-  blocks for the full `n` bytes, which deadlocks request framing on
-  keep-alive connections — asyncio's `recvSome` returns available bytes by
-  design.
+  Same server, same bytes, same tools: only the future machinery differs
+  (`runAsync` + `asyncHandler` on each stack), and the asyncio side serves
+  ~7% more requests on identical hardware. The gap was larger before a
+  wake-coalescing fix in `postToLoop`: every asyncio completion used to
+  wake the loop individually, fragmenting poll batching (~84k req/s); now
+  only empty-to-non-empty transitions arm the wake fd and both stacks
+  saturate the same kernel-bound path. (The earlier raw-transport comparison
+  — hand-rolled framing over `AsyncStream` vs `asyncnet` — lives on in
+  `examples/http_raw_asyncio.nim` and `examples/http_raw_ad.nim`.)
 
   Await scheduling runs ~4x leaner than the stock dispatcher (timer wheel +
   deferred queue vs selector churn); echo holds parity on one connection and

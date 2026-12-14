@@ -43,7 +43,11 @@
 ## down the client's private loop.
 
 import std/httpcore except HttpMethod
-import std/[asyncdispatch, base64, deques, options, strutils, tables, times]
+import std/[base64, deques, options, strutils, tables, times]
+when defined(features.powpow.asyncio):
+  import ../asyncio/[futures, asyncmacro, timers]
+else:
+  import std/asyncdispatch
 
 import ../net/tcp
 import ../net/common

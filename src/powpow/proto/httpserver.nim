@@ -21,7 +21,15 @@
 ##   ```
 
 import std/httpcore except HttpMethod
-import std/[options, net, strutils, os, times, monotimes, oids, asyncdispatch, deques, heapqueue]
+import std/[options, net, strutils, os, times, monotimes, oids, deques, heapqueue]
+when defined(features.powpow.asyncio):
+  ## Opt-in `powpow/asyncio` future framework (`--features:asyncio`):
+  ## async handlers and `runAsync` use asyncio futures driven by the powpow
+  ## loop instead of `std/asyncdispatch` ones.
+  import ../asyncio/[futures, asyncmacro, timers]
+  from ../asyncio/eventloop import getDefaultLoop
+else:
+  import std/asyncdispatch
 when defined(linux):
   import std/selectors
 
@@ -207,6 +215,8 @@ type
       ## in-flight requests/streams run to completion. See `drain`.
     drainTimer: TimerId   ## force-close deadline while draining
     drainCb: DrainCallback ## fired once when the last session closes
+    when defined(features.powpow.asyncio):
+      runWaiter: Future[void] ## pending `runAsync()` future, settled by `close`
 
 const
   DefaultKeepAliveMs* = 5_000
@@ -1772,7 +1782,13 @@ proc newAsyncHttpServer*(loop: Loop; populate: bool = true): HttpServer =
 proc newAsyncHttpServer*(populate: bool = true): HttpServer =
   ## Owned-loop variant of `newAsyncHttpServer`: `runAsync`/`startAsync`
   ## drive it and `close` frees the loop on exit, mirroring `run`.
-  newHttpServer(populate)
+  ## Under `--features:asyncio` the server runs on the asyncio default loop
+  ## (driven by `waitFor`), so it borrows that shared loop instead of
+  ## allocating a private one.
+  when defined(features.powpow.asyncio):
+    newHttpServer(getDefaultLoop(), populate)
+  else:
+    newHttpServer(populate)
 
 proc start*(server: HttpServer, handler: OnRequestCallback, port: Port) =
   server.handler = handler
@@ -1805,12 +1821,17 @@ proc start*(server: HttpServer, handler: OnRequestCallback, address: string, por
 proc stop*(server: HttpServer) =
   ## Stop the HTTP server (use from a callback). Frees an owned loop
   ## via `close` semantics once `run` returns; a borrowed loop is
-  ## stopped but left alive for its owner.
+  ## stopped but left alive for its owner. Under `--features:asyncio` the
+  ## shared asyncio default loop is never stopped.
   if server == nil: return
   server.close()
   if not server.ownsLoop and server.loop != nil and
       not server.loop.closed and server.loop.isRunning():
-    server.loop.stop()
+    when defined(features.powpow.asyncio):
+      if server.loop != getDefaultLoop():
+        server.loop.stop()
+    else:
+      server.loop.stop()
 
 proc drain*(server: HttpServer, timeoutMs = 30_000,
             onDrained: DrainCallback = nil) =
@@ -2719,6 +2740,9 @@ proc close*(server: HttpServer) =
       server.loop.stop()
     else:
       server.loop.close()
+  when defined(features.powpow.asyncio):
+    if server.runWaiter != nil and not server.runWaiter.finished:
+      server.runWaiter.complete()
 
 proc run*(server: HttpServer) =
   ## Block serving until `stop`/`close`. When the server owns its loop,
@@ -2727,70 +2751,96 @@ proc run*(server: HttpServer) =
   if server.ownsLoop and server.loop != nil and not server.loop.closed:
     server.close()
 
-proc pumpDispatcher(disp: PDispatcher) {.inline.} =
-  ## Run one non-blocking `asyncdispatch` turn. `poll` raises when the
-  ## dispatcher is completely idle (no handles, timers or callbacks),
-  ## so only pump when there is something to run.
-  if disp.callbacks.len > 0 or disp.timers.len > 0 or activeDescriptors() > 0:
-    asyncdispatch.poll(0)
+when defined(features.powpow.asyncio):
+  proc runAsync*(server: HttpServer): Future[void] =
+    ## Under `--features:asyncio` the server runs on the asyncio default loop
+    ## (see `newAsyncHttpServer()`), so the caller's `waitFor` already drives
+    ## both server I/O and handler futures; the returned future stays pending
+    ## until `stop`/`close`. A server on an explicit non-default loop is pumped
+    ## cooperatively with non-blocking polls.
+    if server.runWaiter == nil or server.runWaiter.finished:
+      server.runWaiter = newFuture[void]("HttpServer.runAsync")
+    if server.loop == getDefaultLoop():
+      return server.runWaiter
+    proc pump() {.async.} =
+      server.loop.beginRun()
+      try:
+        while not server.loop.stopped() and not server.runWaiter.finished:
+          server.loop.poll(0)
+          if server.loop.stopped() or server.runWaiter.finished:
+            break
+          await sleepAsync(1)
+      finally:
+        server.loop.endRun()
+        if server.ownsLoop and server.loop != nil and not server.loop.closed:
+          server.close()
+    discard pump()
+    return server.runWaiter
+else:
+  proc pumpDispatcher(disp: PDispatcher) {.inline.} =
+    ## Run one non-blocking `asyncdispatch` turn. `poll` raises when the
+    ## dispatcher is completely idle (no handles, timers or callbacks),
+    ## so only pump when there is something to run.
+    if disp.callbacks.len > 0 or disp.timers.len > 0 or activeDescriptors() > 0:
+      asyncdispatch.poll(0)
 
-proc runAsync*(server: HttpServer): Future[void] {.async.} =
-  ## Serve cooperatively with the `asyncdispatch` dispatcher until
-  ## `stop`/`close`: each turn blocks in `poll` (bounded by the
-  ## dispatcher's next timer), drains `asyncdispatch`, then yields so
-  ## the calling thread keeps progressing. On Linux the dispatcher's
-  ## selector fd is additionally registered so async I/O wakes the loop
-  ## immediately (kqueue/IOCP expose no pollable equivalent, hence the
-  ## timeout cap there — same approach as httpx). Handlers set via
-  ## `asyncHandler` / `startAsync` may `await` directly. When the server
-  ## owns its loop it is closed on exit, mirroring `run`.
-  server.loop.beginRun()
-  let disp = getGlobalDispatcher()
-  # nimdoc forces the Windows PDispatcher (Handle) even on Linux,
-  # so getIoHandler().getFd() only compiles on a real Linux build.
-  when defined(linux) and not defined(nimdoc):
-    # Register the dispatcher so asyncdispatch wakes the loop on async I/O.
-    let dispFd = disp.getIoHandler().getFd()
-    server.loop.register(dispFd, {Read}) do (fd: int, events: set[EventType]):
-      pumpDispatcher(disp)
-  try:
-    while not server.loop.stopped():
-      # Never enter a blocking poll with queued callbacks pending —
-      # nothing else would run them.
-      if unlikely(disp.callbacks.len > 0):
+  proc runAsync*(server: HttpServer): Future[void] {.async.} =
+    ## Serve cooperatively with the `asyncdispatch` dispatcher until
+    ## `stop`/`close`: each turn blocks in `poll` (bounded by the
+    ## dispatcher's next timer), drains `asyncdispatch`, then yields so
+    ## the calling thread keeps progressing. On Linux the dispatcher's
+    ## selector fd is additionally registered so async I/O wakes the loop
+    ## immediately (kqueue/IOCP expose no pollable equivalent, hence the
+    ## timeout cap there — same approach as httpx). Handlers set via
+    ## `asyncHandler` / `startAsync` may `await` directly. When the server
+    ## owns its loop it is closed on exit, mirroring `run`.
+    server.loop.beginRun()
+    let disp = getGlobalDispatcher()
+    # nimdoc forces the Windows PDispatcher (Handle) even on Linux,
+    # so getIoHandler().getFd() only compiles on a real Linux build.
+    when defined(linux) and not defined(nimdoc):
+      # Register the dispatcher so asyncdispatch wakes the loop on async I/O.
+      let dispFd = disp.getIoHandler().getFd()
+      server.loop.register(dispFd, {Read}) do (fd: int, events: set[EventType]):
         pumpDispatcher(disp)
+    try:
+      while not server.loop.stopped():
+        # Never enter a blocking poll with queued callbacks pending —
+        # nothing else would run them.
+        if unlikely(disp.callbacks.len > 0):
+          pumpDispatcher(disp)
+          if server.loop.stopped():
+            break
+        # Bound the block by the dispatcher's next timer so `sleepAsync`
+        # fires on time. Async I/O wakes via the selector fd on Linux,
+        # via the cap expiry elsewhere.
+        let timeout =
+          if disp.timers.len > 0:
+            let ms = (disp.timers[0].finishAt - getMonoTime()).inMilliseconds.int
+            when defined(linux):
+              clamp(ms, 0, 100)
+            else:
+              clamp(ms, 0, 20)
+          else:
+            when defined(linux):
+              -1
+            else:
+              20
+        server.loop.poll(timeout)
         if server.loop.stopped():
           break
-      # Bound the block by the dispatcher's next timer so `sleepAsync`
-      # fires on time. Async I/O wakes via the selector fd on Linux,
-      # via the cap expiry elsewhere.
-      let timeout =
-        if disp.timers.len > 0:
-          let ms = (disp.timers[0].finishAt - getMonoTime()).inMilliseconds.int
-          when defined(linux):
-            clamp(ms, 0, 100)
-          else:
-            clamp(ms, 0, 20)
-        else:
-          when defined(linux):
-            -1
-          else:
-            20
-      server.loop.poll(timeout)
-      if server.loop.stopped():
-        break
-      pumpDispatcher(disp)
-      # Yield so the caller (e.g. `waitFor main()`) and the dispatcher's
-      # own pump keep progressing. This `await` is also what hands the
-      # `Future` back to the caller on the first turn — without it the
-      # loop would block the thread synchronously and deadlock.
-      await sleepAsync(0)
-  finally:
-    when defined(linux) and not defined(nimdoc):
-      server.loop.unregister(dispFd)
-    server.loop.endRun()
-    if server.ownsLoop and server.loop != nil and not server.loop.closed:
-      server.close()
+        pumpDispatcher(disp)
+        # Yield so the caller (e.g. `waitFor main()`) and the dispatcher's
+        # own pump keep progressing. This `await` is also what hands the
+        # `Future` back to the caller on the first turn — without it the
+        # loop would block the thread synchronously and deadlock.
+        await sleepAsync(0)
+    finally:
+      when defined(linux) and not defined(nimdoc):
+        server.loop.unregister(dispFd)
+      server.loop.endRun()
+      if server.ownsLoop and server.loop != nil and not server.loop.closed:
+        server.close()
 
 proc startAsync*(server: HttpServer, handler: OnAsyncRequestCallback,
                  port: Port): Future[void] =

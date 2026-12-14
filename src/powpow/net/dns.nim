@@ -35,7 +35,7 @@ when defined(features.powpow.asyncio):
   ## loop instead of `std/asyncdispatch` ones. Only `futures` (standalone)
   ## plus `asyncmacro`/`timers` (for the self-contained pump procs) are used
   ## here, so this never creates an import cycle with the net layer.
-  import powpow/asyncio/[futures, asyncmacro, timers]
+  import ../asyncio/[futures, asyncmacro, timers]
 else:
   import std/asyncdispatch
 import ../types

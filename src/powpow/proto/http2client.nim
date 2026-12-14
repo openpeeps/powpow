@@ -18,7 +18,11 @@
 ## `maxPerOrigin`) as needed. Overflow waits on the least-loaded
 ## connection's queue — natural backpressure, no extra timers.
 
-import std/[tables, strutils, asyncdispatch]
+import std/[tables, strutils]
+when defined(features.powpow.asyncio):
+  import ../asyncio/[futures, asyncmacro, timers]
+else:
+  import std/asyncdispatch
 
 import ../net/tcp
 import ../net/tls

@@ -78,8 +78,8 @@ task benchAsyncioAd, "Build (release) and run the std/asyncdispatch baseline ben
   exec "clue build examples/bench_gather_ad.nim --release --out:examples/bin/bench_gather_ad && ./examples/bin/bench_gather_ad"
   exec "clue build examples/bench_echo_ad.nim --release --out:examples/bin/bench_echo_ad && ./examples/bin/bench_echo_ad"
 
-task benchHttp, "Build both raw-HTTP servers (release); run wrk yourself":
-  exec "clue build examples/http_raw_asyncio.nim --release --out:examples/bin/http_raw_asyncio"
-  exec "clue build examples/http_raw_ad.nim --release --out:examples/bin/http_raw_ad"
-  echo "run: ./examples/bin/http_raw_asyncio & wrk -t4 -c100 -d10s http://127.0.0.1:9031/hello"
-  echo "run: ./examples/bin/http_raw_ad & wrk -t4 -c100 -d10s http://127.0.0.1:9032/hello"
+task benchHttp, "Build both HttpServer benchmark servers (release); run wrk yourself":
+  exec "clue build examples/asyncio_httpserver.nim --release --out:examples/bin/asyncio_http"
+  exec "clue build examples/asyn_httpserver.nim --release --out:examples/bin/asyn_http"
+  echo "run: ./examples/bin/asyncio_http & wrk -t4 -c100 -d10s http://127.0.0.1:9031/hello"
+  echo "run: ./examples/bin/asyn_http & wrk -t4 -c100 -d10s http://127.0.0.1:9032/hello"

@@ -25,7 +25,11 @@
 ## responses stream via `sendHeaders`/`sendChunk`/`finish`; per-stream
 ## inactivity timeouts are opt-in (`streamTimeoutMs`).
 
-import std/[tables, strutils, sequtils, base64, os, oids, asyncdispatch]
+import std/[tables, strutils, sequtils, base64, os, oids]
+when defined(features.powpow.asyncio):
+  import ../asyncio/[futures, asyncmacro, timers]
+else:
+  import std/asyncdispatch
 import pkg/multipart
 
 import ../net/tcp

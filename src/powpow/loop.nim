@@ -966,13 +966,25 @@ proc postToLoop*(loop: Loop, cb: Callback) =
   ## Thread-safe: run `cb` on the loop's thread at the next poll iteration.
   ## Used to hand work from other threads (e.g. the Windows Ctrl+C handler) to
   ## the loop thread. Requires `--threads:on` for real cross-thread safety.
+  ## The wake is coalesced: only an empty-to-non-empty transition arms it.
+  ## This is safe because the wake fd is level-triggered (a written byte
+  ## persists until `poll` drains it) and every `poll` drains the queue
+  ## before blocking — so a skipped wake always means the loop is awake and
+  ## about to drain our item anyway. Per-completion wakes otherwise cost a
+  ## lock + write + drain-read + a whole extra poll iteration each, which
+  ## fragments batching under future-heavy workloads (e.g. an asyncio
+  ## handler completing 2-3 futures per request).
+  var needsWake = false
   withLock(loop.postedLock):
+    needsWake = loop.postedCbs.len == 0
     loop.postedCbs.add(cb)
-    bumpStat(loop, wakes)
-  when iouEnabled:
-    loop.wake()
-  else:
-    loop.platform.wake()
+    if needsWake:
+      bumpStat(loop, wakes)
+  if needsWake:
+    when iouEnabled:
+      loop.wake()
+    else:
+      loop.platform.wake()
 
 # ── timers ───────────────────────────────────────────────────────────────────
 
