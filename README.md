@@ -1,6 +1,6 @@
 <p align="center">
   <img src="https://github.com/openpeeps/powpow/blob/main/.github/powpow_logo.png" width="80px"><br>
-  PowPow 💥  A high-performance event notification library for Nim
+  PowPow 💥 A high-performance event notification library for Nim
 </p>
 
 <p align="center">
@@ -8,8 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://openpeeps.github.io/powpow">API reference</a><br>
-  <img src="https://github.com/openpeeps/powpow/workflows/test/badge.svg" alt="Github Actions">  <img src="https://github.com/openpeeps/powpow/workflows/docs/badge.svg" alt="Github Actions">
+  <a href="https://openpeeps.github.io/powpow">API reference</a><br><br>
+  <img src="https://github.com/openpeeps/powpow/workflows/test/badge.svg" alt="Github Actions">  <img src="https://github.com/openpeeps/powpow/workflows/docs/badge.svg" alt="Github Actions"><br>
+                                                                                                   
+  <img src="https://web-frameworks-benchmark.vercel.app/frameworks/nim/powpow/badge.svg" alt="PowPow benchmark badge">
+  <img src="https://web-frameworks-benchmark.vercel.app/frameworks/nim/powpow/badge-language.svg" alt="PowPow benchmark badge in Nim language">
 </p>
 
 ## 😍 Key Features
