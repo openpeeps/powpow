@@ -279,24 +279,43 @@ proc openTunnel(px: HttpReverseProxy, req: HttpRequest, res: HttpResponse,
       if Read in ev or Hup in ev:
         var buf {.noInit.}: array[8192, byte]
         while true:
-          let n = sockRecv(conn.fd, addr buf[0], buf.len)
-          if n > 0:
-            if pair.upstream != nil:
-              discard pair.upstream.send(buf.toOpenArray(0, n - 1))
-            elif pair.pending.len + n <= 1024 * 1024:
-              let old = pair.pending.len
-              pair.pending.setLen(old + n)
-              copyMem(addr pair.pending[old], addr buf[0], n)
-            else:
+          when defined(windows):
+            let n = conn.loop.platform.getReadData(conn.fd.int,
+              cast[ptr UncheckedArray[byte]](addr buf[0]), buf.len)
+            if n > 0:
+              if pair.upstream != nil:
+                discard pair.upstream.send(buf.toOpenArray(0, n - 1))
+              elif pair.pending.len + n <= 1024 * 1024:
+                let old = pair.pending.len
+                pair.pending.setLen(old + n)
+                copyMem(addr pair.pending[old], addr buf[0], n)
+              else:
+                px.teardownTunnel(pair)
+                return
+            elif n == 0:
               px.teardownTunnel(pair)
               return
-          elif n == 0:
-            px.teardownTunnel(pair)
-            return
+            else:
+              break
           else:
-            if sockWouldBlock(): return
-            px.teardownTunnel(pair)
-            return
+            let n = sockRecv(conn.fd, addr buf[0], buf.len)
+            if n > 0:
+              if pair.upstream != nil:
+                discard pair.upstream.send(buf.toOpenArray(0, n - 1))
+              elif pair.pending.len + n <= 1024 * 1024:
+                let old = pair.pending.len
+                pair.pending.setLen(old + n)
+                copyMem(addr pair.pending[old], addr buf[0], n)
+              else:
+                px.teardownTunnel(pair)
+                return
+            elif n == 0:
+              px.teardownTunnel(pair)
+              return
+            else:
+              if sockWouldBlock(): return
+              px.teardownTunnel(pair)
+              return
   )
   px.loop.connect(host, port,
     onConnect = proc(upstream: Connection) =
