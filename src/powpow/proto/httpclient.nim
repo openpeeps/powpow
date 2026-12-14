@@ -102,6 +102,11 @@ type
     maxPerHost*: int
     maxTotal*: int
     idleTimeoutMs*: int
+    inflight*: Table[int, HttpReq]
+      ## fd -> in-flight request for the POSIX stable-watcher dispatch
+      ## (one shared watcher per connection instead of a re-register per
+      ## request). Absent = idle; the stable watcher then applies the
+      ## stale/idle semantics from `onFdImpl`.
 
   Cookie* = object
     ## One stored cookie (RFC 6265 subset).
@@ -288,6 +293,7 @@ proc pop*(pool: HttpConnPool, loop: Loop, key: PoolKey): PooledConn =
 
 proc removeFromPool*(pool: HttpConnPool, conn: Connection): bool =
   ## Drop `conn` from the pool (closing it). True when it was pooled.
+  pool.inflight.del(conn.fd.int)
   for key, list in pool.conns.mpairs:
     for i in 0 ..< list.len:
       if list[i].conn == conn:
@@ -305,6 +311,7 @@ proc closeAll*(pool: HttpConnPool) =
       closePooled(pc)
   pool.conns.clear()
   pool.totalIdle = 0
+  pool.inflight.clear()
 
 func idleConnections*(pool: HttpConnPool): int {.inline.} =
   pool.totalIdle
@@ -687,6 +694,7 @@ proc failReq(st: HttpReq, client: HttpClientBase, msg: string) =
       st.loop.cancelTimer(st.timer)
     st.timer = TimerId(0)
   if st.conn != nil:
+    client.pool.inflight.del(st.conn.fd.int)
     discard client.pool.removeFromPool(st.conn)
     st.conn.close()
   if not st.delivered and st.onError != nil:
@@ -699,6 +707,7 @@ proc deliverReq(st: HttpReq, client: HttpClientBase) =
   if st.timer != TimerId(0):
     st.conn.loop.cancelTimer(st.timer)
     st.timer = TimerId(0)
+  client.pool.inflight.del(st.conn.fd.int)
   st.delivered = true
   let res = HttpClientResponse(parser: st.parser, reqConn: st.conn)
   if client.keepAlive and st.conn.state == Connected and
@@ -739,6 +748,7 @@ proc retryFresh(st: HttpReq, client: HttpClientBase): bool =
   if st.timer != TimerId(0):
     st.conn.loop.cancelTimer(st.timer)
     st.timer = TimerId(0)
+  client.pool.inflight.del(st.conn.fd.int)
   discard client.pool.removeFromPool(st.conn)
   st.conn.close()
   st.conn = nil
@@ -828,7 +838,12 @@ proc beginConn(st: HttpReq, client: HttpClientBase, conn: Connection,
     if conn.tlsState != TlsHandshaking:
       # No handshake pending (plain TCP, pooled TLS, UDS): app bytes flow.
       st.connectDone = true
-      rearm(st, client)
+      if st.connectTimeoutMs > 0 or st.readTimeoutMs > 0:
+        # A connect/read window was shaping the schedule — switch to the
+        # total/read schedule now. Otherwise the requestImpl timer (total
+        # deadline, same absolute instant) already stands; re-arming just
+        # churns the wheel (alloc + cancel + insert per request).
+        rearm(st, client)
   # Re-register in place: register() already replaces the existing watcher.
   # Unregistering first would trash the fd state while its WSARecv is still
   # in flight on Windows/IOCP, so the response bytes would land in the trash
@@ -838,6 +853,9 @@ proc beginConn(st: HttpReq, client: HttpClientBase, conn: Connection,
   # {Read, Write} costs a spurious Write event + modify-back (2 kevent round
   # trips) per request. Backends that complete asynchronously keep Write.
   var ev: set[EventType] = {Read}
+  const stableWatch = not defined(windows) and not iouEnabled
+  when stableWatch:
+    client.pool.inflight[conn.fd.int] = st
   when not defined(windows):
     when iouEnabled:
       ev.incl(Write)
@@ -847,9 +865,29 @@ proc beginConn(st: HttpReq, client: HttpClientBase, conn: Connection,
         ev.incl(Write)
   else:
     ev.incl(Write)
-  conn.loop.register(conn.fd.int, ev, edgeTriggered = true,
-    callback = proc(fd: int, ev: set[EventType]) =
-      onFdImpl(st, client, fd, ev))
+  when stableWatch:
+    # One shared watcher per connection lifetime instead of a re-register
+    # (fcntl + kevent ADD + per-request closure) per request. Dispatch via
+    # the pool's fd -> request table; idle entries apply the same
+    # stale/idle semantics as the onFdImpl !active path.
+    if not conn.stableArmed:
+      conn.stableArmed = true
+      let poolCap = client.pool
+      let connCap = conn
+      conn.loop.register(conn.fd.int, ev, edgeTriggered = true,
+        callback = proc(rfd: int, rev: set[EventType]) =
+          let cur = poolCap.inflight.getOrDefault(rfd)
+          if cur == nil:
+            if Read in rev or Hup in rev or Error in rev:
+              if poolCap.removeFromPool(connCap):
+                if connCap.state != Closed:
+                  connCap.close()
+            return
+          onFdImpl(cur, cur.client, rfd, rev))
+  else:
+    conn.loop.register(conn.fd.int, ev, edgeTriggered = true,
+      callback = proc(fd: int, ev: set[EventType]) =
+        onFdImpl(st, client, fd, ev))
 
 proc connectFresh(st: HttpReq, client: HttpClientBase, loop: Loop) =
   ## Open a new TCP/UDS connection and run the request on it.
@@ -1000,9 +1038,11 @@ proc onFdImpl(st: HttpReq, client: HttpClientBase, fd: int,
   if not st.connectDone and not st.proxyPending and
      conn.tlsState != TlsHandshaking:
     # TCP + TLS + tunnel all up: switch from the connect window to the
-    # total/read schedule.
+    # total/read schedule (skipped when neither window is configured — the
+    # requestImpl total timer already stands at the same deadline).
     st.connectDone = true
-    rearm(st, client)
+    if st.connectTimeoutMs > 0 or st.readTimeoutMs > 0:
+      rearm(st, client)
   if Write in ev:
     if conn.flushWriteBuffer():
       if conn.state != Connected:

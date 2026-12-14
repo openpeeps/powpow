@@ -171,6 +171,11 @@ type
       ## `setBatching` — off by default so isolated sends (e.g. REQ/REP
       ## lockstep) still hit the wire immediately. No effect on the
       ## io_uring backend yet (POSIX only for now).
+    stableArmed*:     bool
+      ## httpclient stable-watcher marker (POSIX non-io_uring only): true
+      ## once the shared per-connection watcher replaced the transient
+      ## connect watcher. Never trust across object reuse — reset on
+      ## recycle; client conns are fresh objects, server conns never arm.
     closeAfterFlush:  bool
     sendFileFd*:      int
     sendFileOff*:     int64
@@ -1924,6 +1929,7 @@ when iouEnabled:
     conn.state = Closed
     conn.fd = SocketHandle(-1)
     conn.corked = false
+    conn.stableArmed = false
     conn.closeAfterFlush = false
     conn.closePending = false
     conn.tlsOutBuf.setLen(0)
@@ -3371,6 +3377,7 @@ else:
     conn.state = Closed
     conn.fd = SocketHandle(-1)
     conn.corked = false
+    conn.stableArmed = false
     conn.closeAfterFlush = false
     conn.sendFileFd = -1
     conn.sendFileOff = 0

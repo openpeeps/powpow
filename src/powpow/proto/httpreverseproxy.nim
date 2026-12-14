@@ -71,6 +71,7 @@
 
 import std/[tables, strutils, asyncdispatch, hashes]
 import std/httpcore except HttpMethod
+import pkg/buffalo
 import ../loop
 import ../types
 import ../net/tcp
@@ -1048,20 +1049,32 @@ proc emitLog(px: HttpReverseProxy, route: ProxyRoute, req: HttpRequest,
 
 proc buildForwardHeaders(px: HttpReverseProxy, req: HttpRequest,
                          route: ProxyRoute): seq[(string, string)] =
-  result = @[]
+  ## Single pass: forwardable headers + X-Forwarded-For chain in one scan,
+  ## presized (no growth reallocs). The XFF value is assembled once.
   let reqHdrs = req.getHeaders()
   let extra = connectionTokens(reqHdrs)
+  result = newSeqOfCap[(string, string)](reqHdrs.len + 5)
+  var xff = ""
+  var xffSet = false
   for k, v in reqHdrs.pairs():
+    if not xffSet and cmpIgnoreCase(k, "x-forwarded-for") == 0:
+      xff = v
+      xffSet = true
     if not isHopByHop(k, extra):
       result.add((k, v))
-  var xff = ""
-  for k, v in reqHdrs.pairs():
-    if cmpIgnoreCase(k, "x-forwarded-for") == 0:
-      xff = v
-      break
   let cip = req.clientIpOf()
-  result.add(("X-Forwarded-For",
-    if xff.len > 0: xff & ", " & cip else: cip))
+  buffaloScope:
+    var sb {.buffalo.}: StaticBuffer[byte, 512]
+    if xff.len > 0:
+      if xff.len + 2 + cip.len > 512:
+        result.add(("X-Forwarded-For", xff & ", " & cip))
+      else:
+        sb.appendMany(xff)
+        sb.appendMany(", ")
+        sb.appendMany(cip)
+        result.add(("X-Forwarded-For", sb.toString()))
+    else:
+      result.add(("X-Forwarded-For", cip))
   result.add(("X-Forwarded-Proto",
     if px.server.sslCtx != nil: "https" else: "http"))
   result.add(("X-Forwarded-Host", $req.getHeaderValue("host")))
@@ -1138,7 +1151,9 @@ proc handleProxyRequest(px: HttpReverseProxy, req: HttpRequest,
     px.openTunnel(req, res, fut, route)
     return fut
   if req.isWsUpgrade() and px.wsEnabled(route):
-    let outPath = applyRewrite(origUrl, rw)
+    let outPath =
+      if route == nil: origUrl
+      else: applyRewrite(origUrl, rw)
     var extraRules: seq[(string, string)] = @[]
     for r in px.upHeaderRules:
       if r.dir == HUp and r.action != HRemove:
@@ -1149,7 +1164,9 @@ proc handleProxyRequest(px: HttpReverseProxy, req: HttpRequest,
           extraRules.add((r.name, r.value))
     px.openWsTunnel(req, res, fut, route, outPath, extraRules)
     return fut
-  let outPath = applyRewrite(origUrl, rw)
+  let outPath =
+    if route == nil: origUrl
+    else: applyRewrite(origUrl, rw)
   var fwd = px.buildForwardHeaders(req, route)
   let retry = px.effectiveRetry(route)
   let totalMs =
@@ -1183,7 +1200,20 @@ proc handleProxyRequest(px: HttpReverseProxy, req: HttpRequest,
       (if (scheme == "http" and pick.port == 80) or
           (scheme == "https" and pick.port == 443): ""
        else: ":" & $pick.port)
-    let url = scheme & "://" & authority & outPath
+    # Single-alloc URL: scratch assembly + one copy-out (the owned string
+    # must outlive this scope into the async callbacks). Heap fallback
+    # past 2 KiB (absurd hosts/paths).
+    var url: string
+    if scheme.len + 3 + authority.len + outPath.len <= 2048:
+      buffaloScope:
+        var ub {.buffalo.}: StaticBuffer[byte, 2048]
+        ub.appendMany(scheme)
+        ub.appendMany("://")
+        ub.appendMany(authority)
+        ub.appendMany(outPath)
+        url = ub.toString()
+    else:
+      url = scheme & "://" & authority & outPath
     let savedConnect = px.client.connectTimeoutMs
     let savedRead = px.client.readTimeoutMs
     if routeConnectMs > 0: px.client.connectTimeoutMs = routeConnectMs
