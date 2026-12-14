@@ -249,6 +249,12 @@ const
   DefaultProxyCooldownMs* = 30_000
   DefaultProxyTimeoutMs* = 30_000
   DefaultProxyMaxBody* = 64 * 1024 * 1024
+  DefaultProxyMaxIdlePerHost* = 128
+    ## Upstream keep-alive pool: idle conns kept per origin. Sized for a
+    ## proxy (many concurrent frontend conns into few upstreams), not a
+    ## client — the `HttpClient` default (4) churns dials under fan-in.
+  DefaultProxyMaxIdleTotal* = 512
+    ## Cap on total idle upstream conns across origins.
 
   HopByHopReq = ["connection", "keep-alive", "proxy-authenticate",
     "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade",
@@ -1316,6 +1322,13 @@ proc runHealthChecks(px: HttpReverseProxy) =
 
 # ── Construction ─────────────────────────────────────────────────────────────
 
+proc sizeProxyPool*(px: HttpReverseProxy) =
+  ## Size the upstream keep-alive pool for proxy fan-in (many concurrent
+  ## frontend conns into few upstreams). Applied at construction; call
+  ## `setPoolSizes` to tune afterwards.
+  px.client.pool.maxPerHost = DefaultProxyMaxIdlePerHost
+  px.client.pool.maxTotal = DefaultProxyMaxIdleTotal
+
 proc newReverseProxy*(loop: Loop): HttpReverseProxy =
   ## Create a reverse proxy that uses `loop`. The loop is not owned.
   result = HttpReverseProxy(
@@ -1337,6 +1350,7 @@ proc newReverseProxy*(loop: Loop): HttpReverseProxy =
     wsPassthrough: true,
   )
   let px = result
+  px.sizeProxyPool()
   result.server.asyncHandler =
     proc(req: HttpRequest, res: HttpResponse): Future[void] {.closure.} =
       px.handleProxyRequest(req, res)
@@ -1370,6 +1384,7 @@ proc newReverseProxy*(upstreamHost: string, upstreamPort: int,
     wsPassthrough: true,
   )
   let px = result
+  px.sizeProxyPool()
   result.server.asyncHandler =
     proc(req: HttpRequest, res: HttpResponse): Future[void] {.closure.} =
       px.handleProxyRequest(req, res)
@@ -1418,6 +1433,14 @@ proc setMaxBodySize*(px: HttpReverseProxy, bytes: int) =
   ## Cap on buffered upstream response bodies (default 64 MiB); larger
   ## bodies fail the request with 502 rather than growing RAM without bound.
   px.client.maxBodySize = bytes
+
+proc setPoolSizes*(px: HttpReverseProxy, maxIdlePerHost, maxIdleTotal: int) =
+  ## Tune the upstream keep-alive pool. Defaults (`DefaultProxyMaxIdlePerHost`
+  ## / `DefaultProxyMaxIdleTotal`) suit proxy fan-in; raise them when
+  ## fronting more concurrent conns than idle slots, or the excess pays a
+  ## fresh dial per request.
+  px.client.pool.maxPerHost = max(maxIdlePerHost, 1)
+  px.client.pool.maxTotal = max(maxIdleTotal, 1)
 
 proc setVia*(px: HttpReverseProxy, value: string) =
   ## Value for the appended `Via` header ("" disables; default disabled).

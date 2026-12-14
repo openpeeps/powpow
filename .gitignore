@@ -3,6 +3,7 @@ nimcache/
 nimblecache/
 htmldocs/
 testresults/
+bench-l7proxy/
 /tests/*
 !/tests/*.nim
 !/tests/*.nims

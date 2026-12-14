@@ -833,7 +833,21 @@ proc beginConn(st: HttpReq, client: HttpClientBase, conn: Connection,
   # Unregistering first would trash the fd state while its WSARecv is still
   # in flight on Windows/IOCP, so the response bytes would land in the trash
   # and be lost (hanging the request or surfacing as a connection error).
-  conn.loop.register(conn.fd.int, {Read, Write}, edgeTriggered = true,
+  # Write interest only when there is output to flush or a handshake to
+  # drive: the common plain-HTTP pooled case drains inline, and a blanket
+  # {Read, Write} costs a spurious Write event + modify-back (2 kevent round
+  # trips) per request. Backends that complete asynchronously keep Write.
+  var ev: set[EventType] = {Read}
+  when not defined(windows):
+    when iouEnabled:
+      ev.incl(Write)
+    else:
+      if conn.pendingBytes() > 0 or conn.sendFileFd >= 0 or
+         conn.tlsState == TlsHandshaking:
+        ev.incl(Write)
+  else:
+    ev.incl(Write)
+  conn.loop.register(conn.fd.int, ev, edgeTriggered = true,
     callback = proc(fd: int, ev: set[EventType]) =
       onFdImpl(st, client, fd, ev))
 
