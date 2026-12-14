@@ -190,6 +190,9 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 
 - `timers_scheduler.nim` a guided tour of the timer wheel: one-shot timers, repeating intervals, deferred callbacks, and idle handlers, all ticking on the same loop for ~8 seconds before politely stopping
 
+- `http_raw_asyncio.nim` a minimal HTTP/1.1 server on `powpow/asyncio` (`AsyncStream` + `serve`, hand-rolled framing, keep-alive): the asyncio side of the wrk comparison above. No flag needed, the asyncio API is always available. `clue build examples/http_raw_asyncio.nim --release --out:examples/bin/http_raw_asyncio`
+- `http_raw_ad.nim` the identical server on stock `asyncdispatch` + `asyncnet` (unbuffered sockets, same response bytes): the baseline side. `clue build examples/http_raw_ad.nim --release --out:examples/bin/http_raw_ad`
+
 - `ws_chat.nim` a multi-client WebSocket chat with broadcast. Open `http://localhost:9006` in two browser tabs, type in one, and enjoy the other one agreeing with you. The browser page lives in `ws_chat.html`
 
 - `bench_await.nim` + `bench_await_ad.nim` the `powpow/asyncio` vs `std/asyncdispatch` await-cycle micro-benchmarks: 20k `sleepAsync(0)` round-trips, throughput + p50/p99 per await. The `_ad` twin runs the identical workload on the stock dispatcher for comparison
@@ -220,6 +223,26 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | gather 8k × `sleepAsync(1)` | 2.07M/s, 3.9ms wall | 1.96M/s, 4.1ms wall |
   | echo 1 conn × 5000 (64B) | 27.5k req/s, p50 35µs | 28.6k req/s, p50 33µs |
   | echo 8 conns × 1000 | **5.9k req/s**, p50 171µs | 4.4k req/s, p50 227µs |
+
+  Raw HTTP serving, same 12-byte body, `wrk -t4 -c100 -d10s` (macOS/kqueue,
+  release; `examples/http_raw_asyncio.nim` on asyncio + powpow TCP, built
+  with `--features:asyncio` so powpow's own async APIs use asyncio too, vs
+  `examples/http_raw_ad.nim` on stock `asyncdispatch` + `asyncnet`):
+
+  | server | req/s | avg latency |
+  |---|---|---|
+  | asyncio + powpow, `--features:asyncio` (`:9031/hello`) | **97,014** | 1.03ms |
+  | asyncio + powpow, no flag (`:9031/hello`) | 96,207 | 1.03ms |
+  | asyncdispatch + asyncnet (`:9032/hello`) | 74,339 | 1.34ms |
+
+  Same bytes, same tools: the asyncio stack serves ~30% more requests on
+  identical hardware, with or without the flag (the flag switches powpow's
+  own `resolve*Async` APIs to asyncio futures; the serving hot path is
+  asyncio-native either way). Note the asyncdispatch side needs unbuffered
+  sockets (`newAsyncSocket(buffered = false)`): stock buffered `recv(n)`
+  blocks for the full `n` bytes, which deadlocks request framing on
+  keep-alive connections — asyncio's `recvSome` returns available bytes by
+  design.
 
   Await scheduling runs ~4x leaner than the stock dispatcher (timer wheel +
   deferred queue vs selector churn); echo holds parity on one connection and
