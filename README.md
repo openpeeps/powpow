@@ -173,6 +173,8 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 
 - `tcp_proxy.nim` a TCP reverse proxy / load balancer: it accepts clients on `:9020`, opens an upstream connection to a backend on `:9021`, and pipes bytes both ways, buffering anything that arrives before the upstream is ready. `nc 127.0.0.1 9020`, type, watch the backend echo come back
 
+- `http_proxy.nim` an HTTP (L7) reverse proxy: code-first routing, header transforms, nginx-like retries, hooks, WS passthrough, TLS termination / re-encryption. Self-contained backends on `:9081/:9082`, frontend on `:9080`; `curl http://127.0.0.1:9080/api/hello`
+
 - `udp_echo.nim` UDP done politely: a bound socket that echoes every datagram back to its sender (`bindUdp` + `sendTo`), plus a `--client` mode that pings the server with `connectUdp`. `nc -u` works too
 
 - `static_server.nim` a static site server: `serveStatic` from `examples/www/` (zero-copy `sendFile`, path-traversal and symlink-escape safe), CORS headers on everything, and a tiny `/api/time` JSON endpoint. A whole website, served from one process and a folder of files
