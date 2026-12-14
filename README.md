@@ -187,74 +187,18 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 - `ws_chat.nim` a multi-client WebSocket chat with broadcast. Open `http://localhost:9006` in two browser tabs, type in one, and enjoy the other one agreeing with you. The browser page lives in `ws_chat.html`
 </details>
 
+## Benchmarks
 
+- Linux epoll vs io_uring (GitHub Actions `ubuntu-latest`, `wrk -t4 -c100 -d10s http://127.0.0.1:9000/hello`, run [49182769825](https://github.com/openpeeps/powpow/actions/runs/49182769825), commit `20d54cdb` 2026-12-14)
+  - Single-threaded: `examples/httpserver`
+  - Multi-threaded: `examples/httpserver_threads` (4 workers, `SO_REUSEPORT`)
 
-## Dummy Benchmarks
-**Pow Pow is the #1 fastest HTTP server** from [Web Framework Benchmarks](https://web-frameworks-benchmark.netlify.app/result). Find the wrk-based benchmark I manually ran via Github Actions ([see bench.yml](https://github.com/openpeeps/powpow/blob/main/.github/workflows/bench.yml))
-
-- Single-threaded (keep-alive)
-```
-💥 powpow HTTP server listening on http://localhost:9000
-  Press Ctrl+C to stop
-Running 5s test @ http://127.0.0.1:9000/
-  4 threads and 100 connections
-  Thread Stats   Avg      Stdev     Max   +/- Stdev
-    Latency     1.02ms   61.67us   3.25ms   81.86%
-    Req/Sec    24.63k   818.23    26.67k    68.00%
-  489946 requests in 5.00s, 277.55MB read
-Requests/sec:  97965.24
-Transfer/sec:     55.50MB
-```
-
-- Single-threaded (connection close)
-```
-💥 powpow HTTP server listening on http://localhost:9000
-  Press Ctrl+C to stop
-Running 5s test @ http://127.0.0.1:9000/
-  4 threads and 100 connections
-  Thread Stats   Avg      Stdev     Max   +/- Stdev
-    Latency     1.97ms  202.12us   4.22ms   80.09%
-    Req/Sec     9.13k     3.62k   18.16k    71.43%
-  184469 requests in 5.10s, 103.62MB read
-Requests/sec:  36174.22
-Transfer/sec:     20.32MB
-```
-
-- Multi-threaded (keep-alive)
-```
-  worker #0 ready
-  worker #2 ready
-💥 powpow accepting on 0.0.0.0:9000 with 4 workers (SO_REUSEPORT)
-  worker #1 ready
-  worker #3 ready
-Running 5s test @ http://127.0.0.1:9000/
-  4 threads and 100 connections
-  Thread Stats   Avg      Stdev     Max   +/- Stdev
-    Latency   786.79us    1.11ms  11.73ms   84.24%
-    Req/Sec    50.98k     3.97k   86.53k    91.50%
-  1018820 requests in 5.03s, 526.62MB read
-Requests/sec: 202743.27
-Transfer/sec:    104.80MB
-
-```
-
-- Multi-threaded (connection close)
-```
-  worker #0 ready
-  worker #2 ready
-💥 powpow accepting on 0.0.0.0:9000 with 4 workers (SO_REUSEPORT)
-  worker #3 ready
-  worker #1 ready
-Running 5s test @ http://127.0.0.1:9000/
-  4 threads and 100 connections
-  Thread Stats   Avg      Stdev     Max   +/- Stdev
-    Latency     1.31ms    0.95ms  15.44ms   67.66%
-    Req/Sec    13.24k   614.80    14.91k    81.50%
-  264133 requests in 5.01s, 135.27MB read
-Requests/sec:  52687.29
-Transfer/sec:     26.98MB
-
-```
+  | test | epoll (req/s) | io_uring (req/s) | delta |
+  | --- | --- | --- | --- |
+  | single-threaded keep-alive | 115144.37 | 150323.19 | +30.6% |
+  | single-threaded close | 38686.64 | 49298.12 | +27.4% |
+  | multi-threaded keep-alive | 224970.45 | 250153.77 | +11.2% |
+  | multi-threaded close | 47775.08 | 52730.01 | +10.4% |
 
 - Event loop concurrency (macOS kqueue, release build)
 
