@@ -83,3 +83,9 @@ task benchHttp, "Build both HttpServer benchmark servers (release); run wrk your
   exec "clue build examples/asyn_httpserver.nim --release --out:examples/bin/asyn_http"
   echo "run: ./examples/bin/asyncio_http & wrk -t4 -c100 -d10s http://127.0.0.1:9031/hello"
   echo "run: ./examples/bin/asyn_http & wrk -t4 -c100 -d10s http://127.0.0.1:9032/hello"
+
+task benchHttpMt, "Build both multithreaded HttpServer benchmark servers (release); run wrk yourself":
+  exec "clue build examples/asyncio_httpserver_threads.nim --threads:on --release --out:examples/bin/asyncio_http_mt"
+  exec "clue build examples/asyn_httpserver_threads.nim --threads:on --release --out:examples/bin/asyn_http_mt"
+  echo "run: ./examples/bin/asyncio_http_mt & wrk -t8 -c400 -d10s http://127.0.0.1:9041/hello"
+  echo "run: ./examples/bin/asyn_http_mt & wrk -t8 -c400 -d10s http://127.0.0.1:9042/hello"

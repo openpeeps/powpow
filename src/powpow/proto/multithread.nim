@@ -29,6 +29,10 @@ when not defined(windows):
   import ./httpserver
   import ./http2conn
   import ./hpack
+  when defined(features.powpow.asyncio):
+    import ../asyncio/tasks
+  else:
+    import std/asyncdispatch
 
   # Workers share ONE listen socket instead of each binding its own. Linux and
   # FreeBSD load-balance a SO_REUSEPORT group in the kernel, so one socket per
@@ -67,6 +71,7 @@ when not defined(windows):
     WorkerArgObj = object
       ctx:     WorkerCtx
       handler: OnRequestCallback
+      asyncHandler: OnAsyncRequestCallback
       idx:     int
       address: string
       ports:   seq[int]
@@ -78,6 +83,7 @@ when not defined(windows):
     MultiThreadHttpServer* = ref object
       numThreads*: int
       handler:     OnRequestCallback
+      asyncHandler: OnAsyncRequestCallback
       options:     HttpServerOptions
       onStartCb:   proc(numThreads: int) {.gcsafe.}
       threads:     seq[Thread[WorkerArg]]
@@ -107,6 +113,7 @@ when not defined(windows):
     {.gcsafe.}:
       let ctx     = arg.ctx
       let handler = arg.handler
+      let asyncHandler = arg.asyncHandler
       let address = arg.address
       let ports   = arg.ports
       let listenFds = arg.listenFds
@@ -114,8 +121,13 @@ when not defined(windows):
       freeWorkerArg(arg)
 
       let loop = newLoop()
-      let server = newHttpServer(loop, populate = false)
-      server.handler = handler
+      let useAsync = asyncHandler != nil
+      let server = if useAsync: newAsyncHttpServer(loop)
+                   else: newHttpServer(loop, populate = false)
+      if useAsync:
+        server.asyncHandler = asyncHandler
+      else:
+        server.handler = handler
       server.applyOptions(opts)
 
       loop.register(ctx.wakeRd.int, {Read}) do (fd: int, ev: set[EventType]):
@@ -142,7 +154,10 @@ when not defined(windows):
         # Opt-in warmup AFTER listen, so the connPool warms the live bound
         # server instead of a throwaway unbound one (see listen() migration).
         server.populatePools(WarmWorkerPoolSize)
-      loop.run()
+      if useAsync:
+        waitFor server.runAsync()
+      else:
+        loop.run()
       server.close()
       loop.close()
 
@@ -152,6 +167,7 @@ when not defined(windows):
     MultiThreadHttpServer(
       numThreads: n,
       handler:    nil,
+      asyncHandler: nil,
       options:    options,
       threads:    newSeq[Thread[WorkerArg]](n),
       contexts:   @[],
@@ -188,6 +204,7 @@ when not defined(windows):
         let arg = cast[WorkerArg](alloc0(sizeof(WorkerArgObj)))
         arg.ctx     = srv.contexts[i]
         arg.handler = srv.handler
+        arg.asyncHandler = srv.asyncHandler
         arg.idx     = i
         arg.address = address
         arg.ports   = @ports
@@ -225,6 +242,7 @@ when not defined(windows):
   proc start*(srv: MultiThreadHttpServer, cb: OnRequestCallback,
               address: string, port: int) =
     srv.handler = cb
+    srv.asyncHandler = nil
     srv.listen(address, port)
 
   proc start*(srv: MultiThreadHttpServer, cb: OnRequestCallback,
@@ -233,6 +251,7 @@ when not defined(windows):
     if ports.len == 0:
       raise newException(ValueError, "start: at least one port is required")
     srv.handler = cb
+    srv.asyncHandler = nil
     srv.listen(address, ports)
 
   proc start*(srv: MultiThreadHttpServer, cb: OnRequestCallback,
@@ -240,6 +259,7 @@ when not defined(windows):
     ## Port variant so the same call works for both `HttpServer` and
     ## `MultiThreadHttpServer`: `srv.start(handler, "0.0.0.0", Port(9000))`.
     srv.handler = cb
+    srv.asyncHandler = nil
     srv.listen(address, port.int)
 
   proc start*(srv: MultiThreadHttpServer, cb: OnRequestCallback,
@@ -248,6 +268,47 @@ when not defined(windows):
     if ports.len == 0:
       raise newException(ValueError, "start: at least one port is required")
     srv.handler = cb
+    srv.asyncHandler = nil
+    var intPorts = newSeq[int](ports.len)
+    for i, p in ports:
+      intPorts[i] = p.int
+    srv.listen(address, intPorts)
+
+  proc startAsync*(srv: MultiThreadHttpServer, cb: OnAsyncRequestCallback,
+              address: string, port: int) =
+    ## Async variant of `start`: every worker runs its `HttpServer` with
+    ## `asyncHandler` + the cooperative pump (`runAsync` on asyncdispatch,
+    ## shared-loop `waitFor` under `--features:asyncio`). Blocks until
+    ## `close` (like `start`). The callback must be thread-safe
+    ## (capture-nothing closures are ideal).
+    srv.handler = nil
+    srv.asyncHandler = cb
+    srv.listen(address, port)
+
+  proc startAsync*(srv: MultiThreadHttpServer, cb: OnAsyncRequestCallback,
+              address: string, ports: varargs[int]) =
+    ## Multi-port async variant.
+    if ports.len == 0:
+      raise newException(ValueError, "startAsync: at least one port is required")
+    srv.handler = nil
+    srv.asyncHandler = cb
+    srv.listen(address, ports)
+
+  proc startAsync*(srv: MultiThreadHttpServer, cb: OnAsyncRequestCallback,
+              address: string, port: Port) =
+    ## Port variant so the same call works for both `HttpServer` and
+    ## `MultiThreadHttpServer`.
+    srv.handler = nil
+    srv.asyncHandler = cb
+    srv.listen(address, port.int)
+
+  proc startAsync*(srv: MultiThreadHttpServer, cb: OnAsyncRequestCallback,
+              address: string, ports: varargs[Port]) =
+    ## Multi-port Port async variant.
+    if ports.len == 0:
+      raise newException(ValueError, "startAsync: at least one port is required")
+    srv.handler = nil
+    srv.asyncHandler = cb
     var intPorts = newSeq[int](ports.len)
     for i, p in ports:
       intPorts[i] = p.int

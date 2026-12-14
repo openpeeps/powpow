@@ -196,6 +196,9 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   `std/asyncdispatch` (`asyncHandler` + `runAsync`, same handler shape):
   the asyncdispatch side of the wrk comparison.
   `clue build examples/asyn_httpserver.nim --release --out:examples/bin/asyn_http`
+- `asyn_httpserver_threads.nim` the asyncdispatch server with one event-loop
+  worker per core (`MultiThreadHttpServer.startAsync`): the multithreaded
+  asyncdispatch side. `clue build examples/asyn_httpserver_threads.nim --threads:on --release --out:examples/bin/asyn_http_mt`
 - `asyncio_httpserver.nim` the same minimal server on `HttpServer` +
   `powpow/asyncio`, built with `--features:asyncio` (see
   `examples/asyncio_httpserver.nims`) so the whole library — server,
@@ -233,20 +236,27 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | echo 1 conn × 5000 (64B) | 27.5k req/s, p50 35µs | 28.6k req/s, p50 33µs |
   | echo 8 conns × 1000 | **5.9k req/s**, p50 171µs | 4.4k req/s, p50 227µs |
 
-  Minimal `HttpServer` serving, same 12-byte body, `wrk -t4 -c100 -d10s`
-  (macOS/kqueue, release; `examples/asyncio_httpserver.nim` on `HttpServer` +
-  `powpow/asyncio`, built with `--features:asyncio` so the whole library
-  switches to asyncio futures, vs `examples/asyn_httpserver.nim` on
-  `HttpServer` + stock `std/asyncdispatch`):
+  Minimal `HttpServer` serving, same 12-byte body
+  (`examples/asyncio_httpserver.nim` on `HttpServer` + `powpow/asyncio`,
+  built with `--features:asyncio` so the whole library switches to asyncio
+  futures, vs `examples/asyn_httpserver.nim` on `HttpServer` + stock
+  `std/asyncdispatch`; threaded twins `asyncio_httpserver_threads.nim` /
+  `asyn_httpserver_threads.nim` with one worker per core).
+  Single-threaded `wrk -t4 -c100 -d10s`, multi-threaded `wrk -t8 -c400 -d10s`
+  (12-core macOS/kqueue, release):
 
   | server | req/s | avg latency |
   |---|---|---|
   | asyncio + powpow `HttpServer` (`:9031/hello`) | **106,154** | 0.93ms |
   | asyncdispatch + powpow `HttpServer` (`:9032/hello`) | 99,565 | 1.00ms |
+  | asyncio + powpow `HttpServer` x12 (`:9041/hello`) | **147,175** | 2.67ms |
+  | asyncdispatch + powpow `HttpServer` x12 (`:9042/hello`) | 110,828 | 3.50ms |
 
   Same server, same bytes, same tools: only the future machinery differs
-  (`runAsync` + `asyncHandler` on each stack), and the asyncio side serves
-  ~7% more requests on identical hardware. The gap was larger before a
+  (`runAsync` + `asyncHandler` on each stack). asyncio leads by ~7%
+  single-threaded and ~33% with fan-out: completions ride the loop-local
+  deferred queue with batched wakeups instead of going through the stock
+  dispatcher's selector churn on every worker. The gap was larger before a
   wake-coalescing fix in `postToLoop`: every asyncio completion used to
   wake the loop individually, fragmenting poll batching (~84k req/s); now
   only empty-to-non-empty transitions arm the wake fd and both stacks

@@ -125,10 +125,57 @@ jobs:
             mt-ka.txt
             mt-close.txt
 
-  # ── A/B summary: epoll vs io_uring delta table ──────────────────────────────
+  # ── Async-driver A/B: asyncio vs asyncdispatch on full HttpServer ──────────
+  bench-async:
+    runs-on: ubuntu-latest
+    needs: iou-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        driver:
+          - { name: asyn-st,   file: asyn_httpserver,         port: 9032, buildflags: '',                                      wrkthreads: 4, wrkconns: 100 }
+          - { name: asyncio-st, file: asyncio_httpserver,      port: 9031, buildflags: '-d:features.powpow.asyncio',              wrkthreads: 4, wrkconns: 100 }
+          - { name: asyn-mt,   file: asyn_httpserver_threads, port: 9042, buildflags: '--threads:on',                          wrkthreads: 8, wrkconns: 400 }
+          - { name: asyncio-mt, file: asyncio_httpserver_threads, port: 9041, buildflags: '--threads:on -d:features.powpow.asyncio', wrkthreads: 8, wrkconns: 400 }
+    steps:
+      - uses: actions/checkout@v3
+      - uses: jiro4989/setup-nim-action@v1
+        with:
+          nim-version: stable
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: nimble install -Y
+      - run: sudo apt-get update && sudo apt-get install -y wrk
+      - run: nim c -d:release ${{ matrix.driver.buildflags }} ${{ inputs.compilation-flags }} examples/${{ matrix.driver.file }}.nim
+      - name: Record commit
+        run: |
+          echo "driver: ${{ matrix.driver.name }}" > async-driver.txt
+          echo "commit: $GITHUB_SHA" | tee -a async-results.txt
+          echo "commit-short: $(echo $GITHUB_SHA | cut -c1-8)" | tee -a async-results.txt
+          echo "ref: $GITHUB_REF" | tee -a async-results.txt
+          echo "commit-date: $(git show -s --format=%ci $GITHUB_SHA)" | tee -a async-results.txt
+          echo "params: duration=${{ inputs.duration }}s connections=${{ matrix.driver.wrkconns }} threads=${{ matrix.driver.wrkthreads }} path=${{ inputs.path }}" | tee -a async-results.txt
+      - name: wrk ${{ matrix.driver.name }}
+        run: |
+          ./examples/${{ matrix.driver.file }} & PID=$!; sleep 2
+          wrk -t${{ matrix.driver.wrkthreads }} -c${{ matrix.driver.wrkconns }} \
+              -d${{ inputs.duration }} http://127.0.0.1:${{ matrix.driver.port }}${{ inputs.path }} \
+              | tee ${{ matrix.driver.name }}-wrk.txt
+          grep -oE 'Requests/sec: *[0-9.]+' ${{ matrix.driver.name }}-wrk.txt | grep -oE '[0-9]+\.[0-9]+' > ${{ matrix.driver.name }}.txt || true
+          kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+          echo "${{ matrix.driver.name }}: $(cat ${{ matrix.driver.name }}.txt)" | tee -a async-results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-async-${{ matrix.driver.name }}
+          path: |
+            async-results.txt
+            async-driver.txt
+            ${{ matrix.driver.name }}.txt
+            ${{ matrix.driver.name }}-wrk.txt
+
+  # ── A/B summary: epoll vs io_uring + asyncio vs asyncdispatch tables ──────
   summary:
     runs-on: ubuntu-latest
-    needs: bench
+    needs: [bench, bench-async]
     if: always()
     steps:
       - uses: actions/checkout@v3
@@ -167,3 +214,26 @@ jobs:
           done
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Run both backends on the same commit/runner for a fair A/B." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "## asyncio vs asyncdispatch A/B (full HttpServer, 12-byte /hello)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| test | asyncdispatch | asyncio | delta |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for t in st mt; do
+            ad_raw=$(cat "artifacts/bench-async-asyn-$t/asyn-$t.txt" 2>/dev/null || echo "n/a")
+            aio_raw=$(cat "artifacts/bench-async-asyncio-$t/asyncio-$t.txt" 2>/dev/null || echo "n/a")
+            ad=$(echo "$ad_raw" | grep -oE '[0-9]+\.[0-9]+' | head -1)
+            aio=$(echo "$aio_raw" | grep -oE '[0-9]+\.[0-9]+' | head -1)
+            [ -z "$ad" ] && ad="n/a"
+            [ -z "$aio" ] && aio="n/a"
+            printf '| http-%s | %s | %s |' "$t" "$ad" "$aio" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$ad" != "n/a" ] && [ "$aio" != "n/a" ]; then
+              delta=$(python3 -c "print(f'{(float('$aio')/float('$ad')-1)*100:+.1f}%')")
+              printf ' %s |' "$delta" >> "$GITHUB_STEP_SUMMARY"
+            else
+              printf ' — |' >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Single-threaded runs wrk -t4 -c100, multi-threaded -t8 -c400; same duration/path inputs." >> "$GITHUB_STEP_SUMMARY"
