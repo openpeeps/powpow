@@ -109,6 +109,16 @@ type
     watcherPoolAllocs*: uint64
     bufPoolHits*:      uint64
     bufPoolAllocs*:    uint64
+    parserPoolHits*:   uint64
+    parserPoolAllocs*: uint64
+    reqPoolHits*:      uint64
+    reqPoolAllocs*:    uint64
+    resPoolHits*:      uint64
+    resPoolAllocs*:    uint64
+    sessPoolHits*:     uint64
+    sessPoolAllocs*:   uint64
+    tcpConnPoolHits*:  uint64
+    tcpConnPoolAllocs*: uint64
 
 template bumpStat*(loop, field: untyped) =
   ## Increment a `LoopStats` counter only under `-d:powpowEnableMetrics`.
@@ -133,7 +143,9 @@ type
       timeoutDeadline: int64
       timeoutTs:   KernelTimespec
       nextToken:   uint64
-      opCbs:       Table[uint64, OpCallback]
+      opVals:      seq[OpCallback]  # slot i holds the in-flight completion cb (nil = free)
+      opGens:      seq[uint32]      # slot generation; token = gen shl 32 | idx
+      opFree:      seq[int]         # stack of free slot indices
       watcherTokens: Table[uint64, int]
       writabilityHooks: seq[proc(fd: int) {.closure.}]
       writabilityTokens: Table[uint64, int]
@@ -150,7 +162,7 @@ type
         bufGroupCount: int
     else:
       platform*:   Platform
-    fdWatchers:    Table[int, FdWatcher]
+    fdWatchers:    seq[FdWatcher]  # live watchers indexed by fd (nil = none)
     nextGen:       int
     wheel:         array[WheelLevels, array[WheelSlots, TimerNode]]
     wheelBase:     int64
@@ -277,13 +289,34 @@ when iouEnabled:
     ## Returns nil when the SQ ring is full.
     loop.ring.getSqe()
 
-  proc commitOp*(loop: Loop, sqe: ptr IoUringSqe, onDone: OpCallback): uint64 {.gcsafe.} =
+  proc allocOpSlot(loop: Loop): int {.inline, gcsafe.} =
+    ## Pop a free completion slot, growing the tables when empty. In-flight ops
+    ## are bounded by the SQ ring size, so growth happens at most a few times
+    ## per loop lifetime and the steady state allocates nothing.
+    if loop.opFree.len == 0:
+      let old = loop.opVals.len
+      let add = max(256, old)
+      loop.opVals.setLen(old + add)
+      loop.opGens.setLen(old + add)
+      for i in countdown(old + add - 1, old):
+        loop.opFree.add(i)
+    result = loop.opFree.pop()
+
+  proc commitOp*(loop: Loop, sqe: ptr IoUringSqe, onDone: OpCallback): uint64 {.gcsafe, inline.} =
     ## Assign `user_data` to a claimed SQE and register its completion callback.
-    ## `onDone` is stored, never invoked here, so this is GC-safe.
-    inc loop.nextToken
-    let token = loop.nextToken
+    ## `onDone` is stored, never invoked here, so this is GC-safe. The token
+    ## encodes slot + generation (`gen shl 32 | idx`), so stale completions
+    ## from a previous slot lifecycle never match — the same guarantee the
+    ## old monotonic Table keys gave. Generations stay below bit 62 so op
+    ## tokens can never collide with the watcher/writability tag bits.
+    let idx = loop.allocOpSlot()
+    var gen = loop.opGens[idx] + 1
+    if gen == 0 or gen >= 0x40000000'u32:
+      gen = 1
+    loop.opGens[idx] = gen
+    loop.opVals[idx] = onDone
+    let token = (gen.uint64 shl 32) or idx.uint64
     sqe.userData = token
-    loop.opCbs[token] = onDone
     result = token
 
   proc submitOp*(loop: Loop, prep: proc(sqe: ptr IoUringSqe) {.closure.},
@@ -294,11 +327,15 @@ when iouEnabled:
     let sqe = loop.ring.getSqe()
     if sqe == nil:
       return 0
-    inc loop.nextToken
-    let token = loop.nextToken
+    let idx = loop.allocOpSlot()
+    var gen = loop.opGens[idx] + 1
+    if gen == 0 or gen >= 0x40000000'u32:
+      gen = 1
+    loop.opGens[idx] = gen
+    loop.opVals[idx] = onDone
+    let token = (gen.uint64 shl 32) or idx.uint64
     prep(sqe)
     sqe.userData = token
-    loop.opCbs[token] = onDone
     result = token
 
   proc cancelOp*(loop: Loop, token: uint64) {.gcsafe.} =
@@ -523,7 +560,7 @@ when iouEnabled:
 
 proc newLoop*(entries = 4096): Loop =
   result = Loop(
-    fdWatchers:  initTable[int, FdWatcher](1024),
+    fdWatchers:  newSeq[FdWatcher](256),
     nextGen:     1,
     wheelBase:   monoMs(),
     totalTimers: 0,
@@ -555,9 +592,13 @@ proc newLoop*(entries = 4096): Loop =
   initLock(result.postedLock)
   when iouEnabled:
     result.ring = initRing(entries)
-    # Preallocate the per-op completion table so the hot path never rehashes
-    # (the flat array insert/delete itself allocates nothing).
-    result.opCbs = initTable[uint64, OpCallback](16384)
+    # Preallocate the per-op completion slots so the hot path never allocates
+    # after warmup (slot pop/push moves no memory, unlike a Table rehash).
+    result.opVals = newSeq[OpCallback](1024)
+    result.opGens = newSeq[uint32](1024)
+    result.opFree = newSeqOfCap[int](1024)
+    for i in countdown(1023, 0):
+      result.opFree.add(i)
     result.watcherTokens = initTable[uint64, int](1024)
     result.writabilityTokens = initTable[uint64, int](64)
     result.takeoverCbs = initTable[int, proc() {.closure.}](64)
@@ -634,13 +675,14 @@ proc close*(loop: Loop) =
     cb()
   loop.cleanupCbs.setLen(0)
   loop.dns = nil
-  for fd, w in loop.fdWatchers:
-    if w.alive:
+  for fd in 0 ..< loop.fdWatchers.len:
+    let w = loop.fdWatchers[fd]
+    if w != nil and w.alive:
       when defined(windows):
         discard closesocket(fd)
       else:
         discard posix.close(fd.cint)
-  loop.fdWatchers.clear()
+  loop.fdWatchers.setLen(0)
   loop.deadCount = 0
   for buf in loop.bufPool:
     deallocShared(buf)
@@ -651,10 +693,12 @@ proc close*(loop: Loop) =
       loop.wakeFd = -1
     loop.ring.close()
     # Drop every retained closure/connection reference so a closed loop forms no
-    # reference cycles. If left populated, opCbs → callback → Connection → loop
+    # reference cycles. If left populated, opVals → callback → Connection → loop
     # keeps the whole object graph alive and the ORC cycle collector later
     # traverses (and crashes on) it under GC pressure.
-    loop.opCbs.clear()
+    loop.opVals.setLen(0)
+    loop.opGens.setLen(0)
+    loop.opFree.setLen(0)
     loop.watcherTokens.clear()
     loop.writabilityHooks.setLen(0)
     loop.writabilityTokens.clear()
@@ -724,13 +768,33 @@ proc cascade(loop: Loop; level: int) {.inline.} =
     node = next
 
 # ── fd watchers ──────────────────────────────────────────────────────────────
+# Fd numbers are small and dense (the kernel allocates the lowest free fd),
+# so watchers live in a seq indexed by fd: no hashing on the per-event data
+# path (`isCurrentWatcher` is one bounds check + pointer compare), no rehash
+# stalls under connection churn. A nil slot means "no registration" exactly
+# like a missing Table key; dead watchers are pooled and the slot cleared
+# eagerly (the `deadCount`/`sweepDead` machinery stays as a safety net for
+# orphaned registrations such as the EBADF early-return below).
+
+proc fdWatcherEnsure(loop: Loop, fd: int) {.inline.} =
+  ## Grow the table so `fd` is addressable. Growth is rare after warmup
+  ## (fds are reused), so the steady state allocates nothing.
+  if fd >= loop.fdWatchers.len:
+    loop.fdWatchers.setLen(max(loop.fdWatchers.len * 2, fd + 1))
+
+proc warmFdWatcherPool*(loop: Loop, n: int) =
+  ## Pre-allocate blank watcher shells so the first registrations don't
+  ## allocate. `register` overwrites every field (plus token/queued after),
+  ## so a blank object is safe to park here.
+  while loop.fdWatcherPool.len < n:
+    loop.fdWatcherPool.add(FdWatcher(fd: -1, alive: false))
 
 proc register*(loop: Loop, fd: int, events: set[EventType],
                callback: FdCallback, edgeTriggered = false,
                freshFd = false) =
   let gen = loop.nextGen
   inc loop.nextGen
-  if fd in loop.fdWatchers:
+  if fd >= 0 and fd < loop.fdWatchers.len and loop.fdWatchers[fd] != nil:
     let old = loop.fdWatchers[fd]
     if old.alive:
       old.alive = false
@@ -749,6 +813,7 @@ proc register*(loop: Loop, fd: int, events: set[EventType],
     FdWatcher(
       fd: fd, events: events, callback: callback,
       edgeTriggered: edgeTriggered, gen: gen, alive: true)
+  loop.fdWatcherEnsure(fd)
   loop.fdWatchers[fd] = watcher
   when iouEnabled:
     inc loop.nextToken
@@ -784,12 +849,13 @@ proc register*(loop: Loop, fd: int, events: set[EventType],
     loop.platform.ensureCapacity(loop.fdWatchers.len)
 
 proc unregister*(loop: Loop, fd: int) =
-  if fd in loop.fdWatchers:
+  if fd >= 0 and fd < loop.fdWatchers.len and loop.fdWatchers[fd] != nil:
     let w = loop.fdWatchers[fd]
     if not w.alive: return
     w.alive = false
     inc loop.deadCount
     loop.fdWatcherPool.add(w)
+    loop.fdWatchers[fd] = nil
     when iouEnabled:
       loop.cancelOp(w.token)
     else:
@@ -807,7 +873,7 @@ proc unregisterFd*(loop: Loop, fd: int) =
   ## watcher — pooling twice would hand the SAME watcher object to two live
   ## registrations, aliasing their fd/callback fields and silently swallowing
   ## one registration's events.
-  if fd notin loop.fdWatchers:
+  if fd < 0 or fd >= loop.fdWatchers.len or loop.fdWatchers[fd] == nil:
     return
   let w = loop.fdWatchers[fd]
   if w.alive:
@@ -821,21 +887,21 @@ proc unregisterFd*(loop: Loop, fd: int) =
         loop.platform.remove(fd)
   when iouEnabled:
     loop.watcherTokens.del(w.token)
-  loop.fdWatchers.del(fd)
+  loop.fdWatchers[fd] = nil
 
 proc isCurrentWatcher(loop: Loop, w: FdWatcher): bool {.inline.} =
   ## Stale-event guard: is `w` still the live registration for its own fd?
   ##
   ## Compares pointers rather than fields, and reaches the entry through `[]`
-  ## (which returns `lent`) instead of `getOrDefault` (which returns a copy).
-  ## The copy is not free: `FdWatcher` owns a closure, so every dispatched event
-  ## incs the watcher's refcount and the temporary's destructor decs it again.
-  if not loop.fdWatchers.hasKey(w.fd): return false
+  ## (a borrow, not a copy). The copy is not free: `FdWatcher` owns a closure,
+  ## so every dispatched event incs the watcher's refcount and the temporary's
+  ## destructor decs it again.
+  if w.fd < 0 or w.fd >= loop.fdWatchers.len: return false
   cast[pointer](loop.fdWatchers[w.fd]) == cast[pointer](w)
 
 proc modify*(loop: Loop, fd: int, events: set[EventType]) {.inline.} =
   when iouEnabled:
-    if fd in loop.fdWatchers:
+    if fd >= 0 and fd < loop.fdWatchers.len and loop.fdWatchers[fd] != nil:
       let w = loop.fdWatchers[fd]
       if w.alive:
         w.events = events
@@ -858,7 +924,7 @@ proc modify*(loop: Loop, fd: int, events: set[EventType]) {.inline.} =
         sqe.opFlags = uring.POLLOUT.uint32
         sqe.userData = token
   else:
-    if fd in loop.fdWatchers:
+    if fd >= 0 and fd < loop.fdWatchers.len and loop.fdWatchers[fd] != nil:
       let w = loop.fdWatchers[fd]
       if w.alive:
         w.events = events
@@ -878,7 +944,7 @@ when iouEnabled:
     loop.takeoverCbs.del(fd)
 
   proc isWatched*(loop: Loop, fd: int): bool {.inline, gcsafe.} =
-    loop.fdWatchers.hasKey(fd)
+    fd >= 0 and fd < loop.fdWatchers.len and loop.fdWatchers[fd] != nil
 
   proc pokeFdWatcher*(loop: Loop, fd: int) =
     ## Synchronously invoke the fd's watcher callback (with a synthetic Read
@@ -886,7 +952,8 @@ when iouEnabled:
     ## takeover watcher bytes that a still-armed multishot buffer-select RECV
     ## swallowed before its cancel settled — the socket itself is drained, so
     ## the watcher must be poked rather than waiting for a Read event.
-    let w = loop.fdWatchers.getOrDefault(fd)
+    let w = if fd >= 0 and fd < loop.fdWatchers.len: loop.fdWatchers[fd]
+              else: nil
     if w != nil and w.alive:
       w.callback(fd, {Read})
 
@@ -1219,11 +1286,12 @@ proc drainPosted(loop: Loop) {.inline.} =
 proc sweepDead(loop: Loop) {.inline.} =
   if loop.deadCount > 64:
     loop.deadFds.setLen(0)
-    for fd, w in loop.fdWatchers:
-      if not w.alive:
+    for fd in 0 ..< loop.fdWatchers.len:
+      let w = loop.fdWatchers[fd]
+      if w != nil and not w.alive:
         loop.deadFds.add(fd)
     for fd in loop.deadFds:
-      loop.fdWatchers.del(fd)
+      loop.fdWatchers[fd] = nil
     loop.deadCount = 0
 
 when iouEnabled:
@@ -1235,7 +1303,8 @@ when iouEnabled:
     if Hup in events: bumpStat(loop, eventsHup)
 
   proc dispatchWatcher(loop: Loop, fd: int, token: uint64, res: int32) =
-    let w = loop.fdWatchers.getOrDefault(fd)
+    let w = if fd >= 0 and fd < loop.fdWatchers.len: loop.fdWatchers[fd]
+              else: nil
     if w == nil or not w.alive or w.token != token:
       return
     if res >= 0:
@@ -1278,16 +1347,24 @@ when iouEnabled:
             for cb in loop.writabilityHooks:
               cb(wfd)
       else:
-        let cb = loop.opCbs.getOrDefault(ud)
-        if cb != nil:
-          if (fl and uring.IORING_CQE_F_MORE) == 0:
-            # Final completion: drop the callback. A multishot op (e.g. multishot
-            # ACCEPT) keeps its callback registered while IORING_CQE_F_MORE is
-            # set so it can dispatch subsequent completions.
-            loop.opCbs.del(ud)
-          bumpStat(loop, eventsTotal)
-          cb(ud, res, fl)
-          inc loop.reaped
+        # Slot-array lookup: no hashing. A token from a previous slot lifecycle
+        # (cancelled timeout, retired connection, reused slot) fails the
+        # generation check and is ignored, like a Table miss before.
+        if ud != 0:
+          let idx = (ud and 0xFFFFFFFF'u64).int
+          if idx < loop.opVals.len and
+             loop.opGens[idx] == (ud shr 32).uint32:
+            let cb = loop.opVals[idx]
+            if cb != nil:
+              if (fl and uring.IORING_CQE_F_MORE) == 0:
+                # Final completion: free the slot. A multishot op (e.g. multishot
+                # ACCEPT) keeps its slot while IORING_CQE_F_MORE is set so it
+                # can dispatch subsequent completions.
+                loop.opVals[idx] = nil
+                loop.opFree.add(idx)
+              bumpStat(loop, eventsTotal)
+              cb(ud, res, fl)
+              inc loop.reaped
 
 # ── main loop ────────────────────────────────────────────────────────────────
 

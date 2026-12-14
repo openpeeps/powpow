@@ -82,7 +82,7 @@ jobs:
           ./examples/httpserver & PID=$!; sleep 1
           wrk -t${{ inputs.threads }} -c${{ inputs.connections }} \
               -d${{ inputs.duration }} http://127.0.0.1:9000${{ inputs.path }} \
-              | grep -oE 'Requests/sec: *[0-9.]+' > st-ka.txt || true
+              | grep -oE 'Requests/sec: *[0-9.]+' | grep -oE '[0-9]+\.[0-9]+' > st-ka.txt || true
           kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
           echo "single-threaded keep-alive: $(cat st-ka.txt)" | tee -a bench-results.txt
 
@@ -92,7 +92,7 @@ jobs:
           wrk -t${{ inputs.threads }} -c${{ inputs.connections }} \
               -d${{ inputs.duration }} -H 'Connection: close' \
               http://127.0.0.1:9000${{ inputs.path }} \
-              | grep -oE 'Requests/sec: *[0-9.]+' > st-close.txt || true
+              | grep -oE 'Requests/sec: *[0-9.]+' | grep -oE '[0-9]+\.[0-9]+' > st-close.txt || true
           kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
           echo "single-threaded close: $(cat st-close.txt)" | tee -a bench-results.txt
 
@@ -101,7 +101,7 @@ jobs:
           ./examples/httpserver_threads & PID=$!; sleep 2
           wrk -t${{ inputs.threads }} -c${{ inputs.connections }} \
               -d${{ inputs.duration }} http://127.0.0.1:9000${{ inputs.path }} \
-              | grep -oE 'Requests/sec: *[0-9.]+' > mt-ka.txt || true
+              | grep -oE 'Requests/sec: *[0-9.]+' | grep -oE '[0-9]+\.[0-9]+' > mt-ka.txt || true
           kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
           echo "multi-threaded keep-alive: $(cat mt-ka.txt)" | tee -a bench-results.txt
 
@@ -111,7 +111,7 @@ jobs:
           wrk -t${{ inputs.threads }} -c${{ inputs.connections }} \
               -d${{ inputs.duration }} -H 'Connection: close' \
               http://127.0.0.1:9000${{ inputs.path }} \
-              | grep -oE 'Requests/sec: *[0-9.]+' > mt-close.txt || true
+              | grep -oE 'Requests/sec: *[0-9.]+' | grep -oE '[0-9]+\.[0-9]+' > mt-close.txt || true
           kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
           echo "multi-threaded close: $(cat mt-close.txt)" | tee -a bench-results.txt
 
@@ -131,6 +131,7 @@ jobs:
     needs: bench
     if: always()
     steps:
+      - uses: actions/checkout@v3
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -146,10 +147,17 @@ jobs:
           echo "| test | epoll | io_uring | delta |" >> "$GITHUB_STEP_SUMMARY"
           echo "| --- | --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
           for t in st-ka st-close mt-ka mt-close; do
-            e=$(cat "artifacts/bench-epoll/$t.txt" 2>/dev/null || echo "n/a")
-            i=$(cat "artifacts/bench-io_uring/$t.txt" 2>/dev/null || echo "n/a")
+            e_raw=$(cat "artifacts/bench-epoll/$t.txt" 2>/dev/null || echo "n/a")
+            i_raw=$(cat "artifacts/bench-io_uring/$t.txt" 2>/dev/null || echo "n/a")
+            # Artifacts may hold bare numbers ("197793.15") or the full wrk
+            # match ("Requests/sec:  197793.15"); extract just the number so
+            # float() never sees the label.
+            e=$(echo "$e_raw" | grep -oE '[0-9]+\.[0-9]+' | head -1)
+            i=$(echo "$i_raw" | grep -oE '[0-9]+\.[0-9]+' | head -1)
+            [ -z "$e" ] && e="n/a"
+            [ -z "$i" ] && i="n/a"
             printf '| %s | %s | %s |' "$t" "$e" "$i" >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$e" =~ [0-9] ]] && [[ "$i" =~ [0-9] ]]; then
+            if [ "$e" != "n/a" ] && [ "$i" != "n/a" ]; then
               delta=$(python3 -c "print(f'{(float('$i')/float('$e')-1)*100:+.1f}%')")
               printf ' %s |' "$delta" >> "$GITHUB_STEP_SUMMARY"
             else

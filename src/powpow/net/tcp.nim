@@ -18,7 +18,6 @@
 ##     before tearing the socket down.
 ## The public API, pooling, close semantics and connect fallback are shared.
 
-import std/[tables]
 import ../types
 when not defined(windows):
   import std/posix
@@ -280,7 +279,8 @@ type
     onData:    OnData
     onClose*:  OnClose
     connPool*: seq[Connection]
-    fdConn:    Table[int, Connection]
+    fdConn:    seq[Connection]  # live conns indexed by fd (nil = free slot)
+    fdConnCount: int            # live entries (for maxConnections)
     unixPath:  string
     maxConnections*: int
     sharedFd:  bool   # fd was adopted via adoptListenFd and is owned by the
@@ -333,6 +333,37 @@ proc getClientIp*(conn: Connection): string {.inline.} =
 proc getClientSockAddr*(conn: Connection): Sockaddr_storage {.inline.} =
   ## Return the client's raw socket address (set at accept/connect time).
   conn.clientAddr
+
+# ── fd-indexed connection table ──────────────────────────────────────────────
+# Fd numbers are small and dense (the kernel allocates the lowest free fd),
+# so a seq indexed by fd beats a hash table: no hashing, no rehash stalls,
+# and the epoll per-event lookup (`sharedCb`) becomes a bounds check + load.
+# `fdConnCount` tracks live entries for `maxConnections` (Table.len before).
+
+proc fdConnEnsure(server: TcpServer, fd: int) {.inline, gcsafe.} =
+  ## Grow the table so `fd` is addressable. Growth is rare after warmup
+  ## (fds are reused), so the steady state allocates nothing.
+  if fd >= server.fdConn.len:
+    server.fdConn.setLen(max(server.fdConn.len * 2, fd + 1))
+
+proc fdConnAdd(server: TcpServer, fd: int, conn: Connection) {.inline, gcsafe.} =
+  ## Index a live connection by fd (fresh accepts / injected fds).
+  server.fdConnEnsure(fd)
+  if server.fdConn[fd] == nil:
+    inc server.fdConnCount
+  server.fdConn[fd] = conn
+
+proc fdConnDel(server: TcpServer, fd: int) {.inline, gcsafe.} =
+  ## Remove an fd mapping (close paths). No-op on missing/empty slots so a
+  ## double teardown can't drift the count (same tolerance as Table.del).
+  if fd >= 0 and fd < server.fdConn.len and server.fdConn[fd] != nil:
+    server.fdConn[fd] = nil
+    dec server.fdConnCount
+
+proc fdConnGet(server: TcpServer, fd: int): Connection {.inline, gcsafe.} =
+  ## Lookup for the event/writability callbacks (nil = unknown fd).
+  if fd >= 0 and fd < server.fdConn.len:
+    result = server.fdConn[fd]
 
 proc setSendBufferSize*(conn: Connection, bytes: int) =
   ## Hint the kernel send-buffer size for this connection (see
@@ -448,7 +479,7 @@ when iouEnabled:
         {.cast(gcsafe).}:
           cb()
 
-  proc afterData(conn: Connection)
+  proc afterData(conn: Connection) {.inline.}
   proc handleTlsData(conn: Connection, data: ptr UncheckedArray[byte], n: int)
   proc tlsSend(conn: Connection, data: openArray[byte]) {.gcsafe.}
   proc sslPutRead(conn: Connection, buf: ptr UncheckedArray[byte], n: int) {.gcsafe.}
@@ -490,7 +521,7 @@ when iouEnabled:
       return
     conn.state = Closed
     if conn.server != nil:
-      conn.server.fdConn.del(conn.fd.int)
+      conn.server.fdConnDel(conn.fd.int)
     if conn.sendFileFd >= 0:
       # Teardown: an owned fd dies with the connection; a keep-open fd
       # belongs to the caller and is left untouched.
@@ -1517,6 +1548,39 @@ when iouEnabled:
       conn.state = Closing
       conn.ringShutdown()
 
+  proc finCloseNow(conn: Connection) {.gcsafe.} =
+    ## FIN + immediate close for `Connection: close` small responses (mirrors
+    ## the readiness backend). `shutdown(WR)` queues FIN after the already
+    ## flushed response bytes; the fd is freed right away instead of holding
+    ## `Closing` + SHUTDOWN op + RECV for the peer FIN. Only when the sync
+    ## fast path flushed everything (writeBuf empty, no SEND/sendfile/TLS in
+    ## flight, readToken already consumed by the dispatching completion).
+    if conn.state == Closed: return
+    if conn.state != Connected: return
+    if conn.sendFileFd >= 0:
+      if not conn.sendFileKeepOpen:
+        closeFile(conn.sendFileFd)
+      conn.sendFileFd = -1
+    if conn.corked:
+      setTcpCork(conn.fd, false)
+      conn.corked = false
+    conn.state = Closed
+    if conn.server != nil:
+      conn.server.fdConnDel(conn.fd.int)
+    conn.loop.unregisterFd(conn.fd.int)
+    conn.loop.clearTakeoverCb(conn.fd.int)
+    if conn.fixedFd:
+      conn.loop.unregisterFixedFd(conn.fd.int)
+      conn.fixedFd = false
+    # Graceful FIN (no SO_LINGER=0 RST): shutdown queues FIN after the queued
+    # response, plain close lets the kernel deliver data + FIN in background
+    # while the fd number is immediately reusable.
+    sockShutdown(conn.fd, shutWrVal())
+    sockClose(conn.fd)
+    conn.fd = SocketHandle(-1)
+    conn.writeBuf.setLen(0)
+    conn.writePos = 0
+
   proc closeAfterDrain*(conn: Connection) {.inline, gcsafe.} =
     if conn.state == Closed: return
     if conn.writeBuf.len == 0 and conn.sendFileFd < 0:
@@ -1534,9 +1598,21 @@ when iouEnabled:
       conn.armWrite()
 
   proc closeAfterSend*(conn: Connection) {.inline, gcsafe.} =
-    ## io_uring backend: same as closeAfterDrain (the FIN+close fast path is
-    ## readiness-only; op-driven teardown already drains via the ring).
-    conn.closeAfterDrain()
+    ## Fast teardown when the sync fast path already flushed the response
+    ## (writeBuf empty, no SEND/sendfile/TLS/ZC in flight): FIN + close inline,
+    ## no SHUTDOWN op + RECV round-trip. Otherwise fall back to closeAfterDrain.
+    if conn.state == Closed: return
+    if conn.state != Connected:
+      conn.closeAfterDrain()
+      return
+    if conn.writeBuf.len == 0 and conn.sendFileFd < 0 and
+       conn.writeToken == 0 and conn.sendFileToken == 0 and
+       conn.tlsWriteToken == 0 and conn.tlsState == TlsOff and
+       not conn.zcPending and conn.readToken == 0 and
+       conn.pendingBuf.len == 0:
+      conn.finCloseNow()
+    else:
+      conn.closeAfterDrain()
 
   proc closeAndRelease*(conn: Connection) {.inline, gcsafe.} =
     conn.close()
@@ -1561,7 +1637,7 @@ when iouEnabled:
       if conn.onCloseCb != nil: conn.onCloseCb(conn)
       conn.closeAndRelease()
 
-  proc afterData(conn: Connection) =
+  proc afterData(conn: Connection) {.inline.} =
     ## Post-`onData` semantics mirroring net/tcp.nim's handleClientRead: if the
     ## application changed the connection state while handling data (close /
     ## graceful close), notify onClose; release pooled connections once closed.
@@ -1796,6 +1872,7 @@ when iouEnabled:
 
   proc acquireConnection(server: TcpServer, fd: SocketHandle): Connection {.gcsafe.} =
     if server.connPool.len > 0:
+      bumpStat(server.loop, tcpConnPoolHits)
       result = server.connPool.pop()
       result.fd = fd
       result.sendFileFd = -1
@@ -1826,6 +1903,7 @@ when iouEnabled:
       result.tlsPending.setLen(0)
       result.pendingRead.setLen(0)
     else:
+      bumpStat(server.loop, tcpConnPoolAllocs)
       result = Connection(
         fd:        fd,
         loop:      server.loop,
@@ -1895,6 +1973,10 @@ when iouEnabled:
     sqe.fd = server.fd.int32
     if server.fixedFd:
       sqe.flags = IOSQE_FIXED_FILE.uint8
+    # Like accept4(SOCK_NONBLOCK|SOCK_CLOEXEC): the accepted fd arrives
+    # non-blocking, saving 1 ioctl per accept (strace: ioctl+setsockopt were
+    # 2/5 syscalls in Connection: close mode). setTcpNoDelay still runs.
+    sqe.opFlags = (Accept4Nonblock or Accept4Cloexec).uint32
     sqe.paddr = cast[uint64](addr server.acceptAddrs[slot])
     sqe.off = cast[uint64](addr server.acceptAddrLens[slot])  # kernel 5.15: socklen_t* in addr2
     server.acceptTokens[slot] = server.loop.commitOp(sqe, server.acceptCb)
@@ -1908,8 +1990,8 @@ when iouEnabled:
     when not defined(powpowNoMultishotAccept):
       if server.acceptMultishot:
         return
-      if not server.acceptMultishotFailed and kernelAtLeast(6, 0) and
-         server.loop.supportsOp(uring.IORING_OP_ACCEPT):
+      if not server.acceptMultishotFailed and server.loop.probeAuthoritative() and
+         kernelAtLeast(6, 0) and server.loop.supportsOp(uring.IORING_OP_ACCEPT):
         let sqe = server.loop.getOpSqe()
         if sqe == nil:
           server.loop.deferCall(proc() =
@@ -1921,8 +2003,10 @@ when iouEnabled:
         if server.fixedFd:
           sqe.flags = IOSQE_FIXED_FILE.uint8
         # addr/addrlen must be NULL for multishot accept (the client address is
-        # read via getpeername in the completion handler).
-        sqe.opFlags = IORING_ACCEPT_MULTISHOT.uint32
+        # read via getpeername in the completion handler). Accepted fds arrive
+        # non-blocking like accept4 (saves 1 ioctl per accept).
+        sqe.opFlags = (IORING_ACCEPT_MULTISHOT or
+          Accept4Nonblock.int or Accept4Cloexec.int).uint32
         server.acceptTokens[0] = server.loop.commitOp(sqe, server.acceptCb)
         server.acceptMultishot = true
         return
@@ -1969,10 +2053,10 @@ when iouEnabled:
           server.armAccept()
           return
         let clientFd = SocketHandle(res)
-        setNonBlocking(clientFd)
+        # Already non-blocking via ACCEPT SOCK_NONBLOCK flag; only NODELAY left.
         setTcpNoDelay(clientFd)
         if server.maxConnections > 0 and
-           server.fdConn.len >= server.maxConnections:
+           server.fdConnCount >= server.maxConnections:
           sockClose(clientFd)
         else:
           let conn = server.acquireConnection(clientFd)
@@ -1985,7 +2069,7 @@ when iouEnabled:
           if conn.state == Closed:
             server.releaseConnection(conn)
           else:
-            server.fdConn[clientFd.int] = conn
+            server.fdConnAdd(clientFd.int, conn)
             conn.armRead()
         if (flags and IORING_CQE_F_MORE.uint32) == 0:
           server.acceptTokens[slot] = 0
@@ -1997,10 +2081,10 @@ when iouEnabled:
       discard server.armAcceptSlot(slot)
       return
     let clientFd = SocketHandle(res)
-    setNonBlocking(clientFd)
+    # Already non-blocking via ACCEPT SOCK_NONBLOCK flag; only NODELAY left.
     setTcpNoDelay(clientFd)
     if server.maxConnections > 0 and
-       server.fdConn.len >= server.maxConnections:
+       server.fdConnCount >= server.maxConnections:
       sockClose(clientFd)
       discard server.armAcceptSlot(slot)
       return
@@ -2013,7 +2097,7 @@ when iouEnabled:
       server.releaseConnection(conn)
       discard server.armAcceptSlot(slot)
       return
-    server.fdConn[clientFd.int] = conn
+    server.fdConnAdd(clientFd.int, conn)
     conn.armRead()
     discard server.armAcceptSlot(slot)
 
@@ -2119,7 +2203,7 @@ when iouEnabled:
       server.onAccept(conn)
     if conn.state == Closed:
       return
-    server.fdConn[clientFd.int] = conn
+    server.fdConnAdd(clientFd.int, conn)
     conn.armRead()
 
   proc newTcpServer*(loop: Loop,
@@ -2134,7 +2218,8 @@ when iouEnabled:
       onData:   onData,
       onClose:  onClose,
       connPool: @[],
-      fdConn:   initTable[int, Connection](1024),
+      fdConn:   newSeq[Connection](256),
+      fdConnCount: 0,
       unixPath: "",
       maxConnections: 0,
     )
@@ -2145,7 +2230,7 @@ when iouEnabled:
     # io_uring backend turns that into a one-shot POLL_ADD Write poll and resumes
     # the sendfile pump here.
     loop.addWritabilityHook(proc(fd: int) =
-      let conn = srv.fdConn.getOrDefault(fd)
+      let conn = srv.fdConnGet(fd)
       if conn != nil and conn.sendFileFd >= 0:
         conn.pumpSendFile())
     srv
@@ -2497,7 +2582,7 @@ else:
       return
     conn.state = Closed
     if conn.server != nil:
-      conn.server.fdConn.del(conn.fd.int)
+      conn.server.fdConnDel(conn.fd.int)
     if conn.sendFileFd >= 0:
       # Teardown: an owned fd dies with the connection; a keep-open fd
       # belongs to the caller and is left untouched.
@@ -3080,7 +3165,7 @@ else:
       conn.corked = false
     conn.state = Closed
     if conn.server != nil:
-      conn.server.fdConn.del(conn.fd.int)
+      conn.server.fdConnDel(conn.fd.int)
     conn.loop.unregisterFd(conn.fd.int)
     if conn.ssl != nil:
       conn.tlsFree()
@@ -3262,6 +3347,7 @@ else:
   {.pop.}
   proc acquireConnection(server: TcpServer, fd: SocketHandle): Connection =
     if server.connPool.len > 0:
+      bumpStat(server.loop, tcpConnPoolHits)
       result = server.connPool.pop()
       result.fd = fd
       result.sendFileFd = -1
@@ -3270,6 +3356,7 @@ else:
       result.state = Connected
       result.resetTlsState()
     else:
+      bumpStat(server.loop, tcpConnPoolAllocs)
       result = Connection(
         fd:        fd,
         loop:      server.loop,
@@ -3374,7 +3461,8 @@ else:
                             cast[ptr Sockaddr](addr clientAddr), addr addrLen)
         setNonBlocking(SocketHandle(clientFd))
         setTcpNoDelay(SocketHandle(clientFd))
-        if server.maxConnections > 0 and server.fdConn.len >= server.maxConnections:
+        if server.maxConnections > 0 and
+           server.fdConnCount >= server.maxConnections:
           sockClose(SocketHandle(clientFd))
           continue
         let conn = acquireConnection(server, SocketHandle(clientFd))
@@ -3383,7 +3471,7 @@ else:
           server.onAccept(conn)
         if conn.state == Closed:
           continue
-        server.fdConn[clientFd.int] = conn
+        server.fdConnAdd(clientFd.int, conn)
         conn.loop.register(clientFd.int, {Read}, edgeTriggered = true,
                            callback = server.sharedCb, freshFd = true)
         conn.handleClientRead(server.onData, server.onClose)
@@ -3422,7 +3510,8 @@ else:
             return
           return
       
-        if server.maxConnections > 0 and server.fdConn.len >= server.maxConnections:
+        if server.maxConnections > 0 and
+           server.fdConnCount >= server.maxConnections:
           sockClose(clientFd)
           return
       
@@ -3434,7 +3523,7 @@ else:
         if conn.state == Closed:
           continue
 
-        server.fdConn[clientFd.int] = conn
+        server.fdConnAdd(clientFd.int, conn)
         conn.loop.register(clientFd.int, {Read}, edgeTriggered = true,
                            callback = server.sharedCb, freshFd = true)
         conn.handleClientRead(server.onData, server.onClose)
@@ -3569,7 +3658,7 @@ else:
     if conn.state == Closed:
       return
 
-    server.fdConn[clientFd.int] = conn
+    server.fdConnAdd(clientFd.int, conn)
     conn.loop.register(clientFd.int, {Read}, edgeTriggered = true,
                        callback = server.sharedCb)
 
@@ -3585,14 +3674,15 @@ else:
       onData:   onData,
       onClose:  onClose,
       connPool: @[],
-      fdConn:   initTable[int, Connection](1024),
+      fdConn:   newSeq[Connection](256),
+      fdConnCount: 0,
       sharedCb: nil,
       unixPath: "",
       maxConnections: 0,
     )
     # Create one shared callback for all connections — no closure allocation per accept
     srv.sharedCb = proc(fd: int, ev: set[EventType]) {.closure.} =
-      let conn = srv.fdConn.getOrDefault(fd)
+      let conn = srv.fdConnGet(fd)
       if conn == nil: return
       if Error in ev and (conn.tlsState == TlsHandshaking or
                              (Read notin ev and Hup notin ev)):

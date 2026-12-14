@@ -840,8 +840,15 @@ proc registerFixedFiles*(ring: Ring, wakeFd: int): bool {.gcsafe.} =
   ## then keep using direct fds; this is not an error.
   ##
   ## `-d:powpowNoFixedFiles` disables fixed files entirely (direct fds for
-  ## every op).
+  ## every op). Fixed files are also skipped when the IORING_REGISTER_PROBE
+  ## did not run (e.g. WSL2/seccomp where the probe returns -EINVAL): the
+  ## per-accept/per-close REGISTER_FILES_UPDATE flush then costs more than
+  ## the fd-lookup it saves (~30% on Connection: close, timeouts at -c100).
   when defined(powpowNoFixedFiles):
+    ring.fixedFilesEnabled = false
+    ring.fixedFilesSize = 0
+    return false
+  if not ring.probed:
     ring.fixedFilesEnabled = false
     ring.fixedFilesSize = 0
     return false

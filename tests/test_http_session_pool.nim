@@ -128,3 +128,70 @@ test "test_pending_slowloris_bounded_by_read_timeout":
   doAssert clientClosed, "stalled pre-first-response conn must be reaped by the sweep"
   doAssert server.pendingConns.len == 0, "reaped session must leave pending"
   doAssert server.connRoots.len == 0, "reaped session must not be in roots"
+
+test "test_steady_state_no_pool_allocs":
+  ## After warmup, a keep-alive stream must serve without allocating from any
+  ## pool (parser/req/res/session/tcp-conn/buf/watcher). Assertions are only
+  ## meaningful with `-d:powpowEnableMetrics` (counters compile out otherwise);
+  ## without it this still exercises the steady-state path functionally.
+  const WarmReqs = 200
+  const MainReqs = 1000
+  var responses = 0
+  var s0: LoopStats
+  var warmed = false
+  let loop = newLoop()
+  let server = newHttpServer(loop) # populate=true: pre-warmed pools
+  server.handler = proc(req: HttpRequest, res: HttpResponse) {.gcsafe.} =
+    res.status(Http200).header("Content-Type", "text/plain").send("Hello, World!")
+  server.listen("127.0.0.1", TestPort + 3)
+
+  proc countResponses(data: openArray[byte]): int =
+    var i = 0
+    while i + 9 <= data.len:
+      if data[i] == byte('H') and data[i+1] == byte('T') and
+         data[i+2] == byte('T') and data[i+3] == byte('P'):
+        inc result
+        i += 9
+      else:
+        inc i
+
+  proc sendOne(conn: Connection) =
+    discard conn.send("GET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
+
+  discard loop.addTimer(50) do (id: int):
+    loop.connect("127.0.0.1", TestPort + 3,
+      onConnect = proc(conn: Connection) = sendOne(conn),
+      onData = proc(conn: Connection, data: openArray[byte]) =
+        responses += countResponses(data)
+        if not warmed and responses >= WarmReqs:
+          warmed = true
+          s0 = loop.stats()
+        if warmed and responses >= WarmReqs + MainReqs:
+          let s1 = loop.stats()
+          when defined(powpowEnableMetrics):
+            doAssert s1.parserPoolAllocs == s0.parserPoolAllocs, "parser allocs moved"
+            doAssert s1.reqPoolAllocs == s0.reqPoolAllocs, "req allocs moved"
+            doAssert s1.resPoolAllocs == s0.resPoolAllocs, "res allocs moved"
+            doAssert s1.sessPoolAllocs == s0.sessPoolAllocs, "sess allocs moved"
+            doAssert s1.tcpConnPoolAllocs == s0.tcpConnPoolAllocs, "tcp allocs moved"
+            doAssert s1.bufPoolAllocs == s0.bufPoolAllocs, "buf allocs moved"
+            doAssert s1.watcherPoolAllocs == s0.watcherPoolAllocs, "watcher allocs moved"
+            doAssert s1.reqPoolHits - s0.reqPoolHits == MainReqs, "req hits mismatch"
+            doAssert s1.resPoolHits - s0.resPoolHits == MainReqs, "res hits mismatch"
+          conn.close()
+          server.close()
+          loop.stop()
+        else:
+          sendOne(conn)
+      ,
+      onClose = proc(conn: Connection) = discard,
+    )
+
+  discard loop.addTimer(30_000) do (id: int):
+    server.close()
+    loop.stop()
+
+  loop.run()
+  loop.close()
+  doAssert warmed, "warmup phase must complete"
+  doAssert responses >= WarmReqs + MainReqs, "all requests must complete"

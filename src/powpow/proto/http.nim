@@ -1602,7 +1602,7 @@ proc getRequest*(p: HttpParser): HttpRequest =
 proc getMethod*(req: HttpRequest): HttpMethod {.inline.} =
   req.httpMethod
 
-proc getPath*(req: HttpRequest): lent string =
+proc getPath*(req: HttpRequest): lent string {.inline.} =
   let p = req.parser
   if p.pathCache.len == 0 and p.pathEnd > p.pathStart:
     let buf = cast[ptr UncheckedArray[byte]](addr p.buf[0])
@@ -1611,7 +1611,7 @@ proc getPath*(req: HttpRequest): lent string =
     copyMem(addr p.pathCache[0], addr buf[p.pathStart], plen)
   p.pathCache
 
-proc getQuery*(req: HttpRequest): lent string =
+proc getQuery*(req: HttpRequest): lent string {.inline.} =
   let p = req.parser
   if p.queryCache.len == 0 and p.queryStart >= 0:
     let buf = cast[ptr UncheckedArray[byte]](addr p.buf[0])
