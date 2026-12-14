@@ -20,17 +20,33 @@ import ./asyncio/asyncmacro
 import ./asyncio/eventloop
 import ./asyncio/timers
 import ./asyncio/tasks
-import ./asyncio/streams
 import ./asyncio/sync
 import ./asyncio/resolve
 import ./asyncio/datagrams
+from ./types import iouEnabled
+from ./net/tcp import AsyncStream, AsyncServer, AsyncStreamClosedError,
+  connectAsync, serve, recvSome, recvExactly, recvLine, send, isClosed, close
+when not iouEnabled:
+  from ./net/tcp import serveSharedFd
 
 export futures
 export asyncmacro
 export eventloop
 export timers
 export tasks
-export streams
+export AsyncStream
+export AsyncServer
+export AsyncStreamClosedError
+export connectAsync
+export serve
+export recvSome
+export recvExactly
+export recvLine
+export send
+export isClosed
+export close
+when not iouEnabled:
+  export serveSharedFd
 export sync
 export resolve
 export datagrams
