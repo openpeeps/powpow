@@ -25,6 +25,13 @@ feature "io_uring":
   ## `nimble --features:io_uring <cmd>` or depend via `requires "powpow[io_uring]"`.
   ## Guarded in code with `when defined(features.powpow.io_uring)`.
 
+feature "asyncio":
+  ## `powpow/asyncio` future framework (`{.async.}`, `await`, `Future[T]`) as
+  ## the async API instead of `std/asyncdispatch`: build with
+  ## `nimble --features:asyncio <cmd>` or depend via `requires "powpow[asyncio]"`.
+  ## Guarded in code with `when defined(features.powpow.asyncio)`. The
+  ## `import powpow/asyncio` module itself always works without the flag.
+
 # Tasks
 
 # task test, "Run the unit test suite":
@@ -60,3 +67,13 @@ task testThreads, "Thread-safety smoke tests (--threads:on)":
   exec "nim c -r --threads:on tests/test_ratelimit_threads.nim"
   exec "nim c -r --threads:on tests/test_ws_threads.nim"
   exec "nim c -r --threads:on tests/test_threadpool.nim"
+
+task benchAsyncio, "Build (release) and run the powpow/asyncio benchmarks":
+  exec "clue build examples/bench_await.nim --release --out:examples/bin/bench_await && ./examples/bin/bench_await"
+  exec "clue build examples/bench_gather.nim --release --out:examples/bin/bench_gather && ./examples/bin/bench_gather"
+  exec "clue build examples/bench_echo.nim --release --out:examples/bin/bench_echo && ./examples/bin/bench_echo"
+
+task benchAsyncioAd, "Build (release) and run the std/asyncdispatch baseline benchmarks":
+  exec "clue build examples/bench_await_ad.nim --release --out:examples/bin/bench_await_ad && ./examples/bin/bench_await_ad"
+  exec "clue build examples/bench_gather_ad.nim --release --out:examples/bin/bench_gather_ad && ./examples/bin/bench_gather_ad"
+  exec "clue build examples/bench_echo_ad.nim --release --out:examples/bin/bench_echo_ad && ./examples/bin/bench_echo_ad"

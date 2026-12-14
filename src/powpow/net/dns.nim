@@ -28,7 +28,16 @@
 ##     `SENDMSG` — with `IORING_FEAT_FAST_POLL` the kernel arms an internal
 ##     poll when the socket is not ready, so no readiness watcher is needed).
 
-import std/[tables, os, strutils, asyncdispatch]
+import std/[tables, os, strutils]
+when defined(features.powpow.asyncio):
+  ## Opt-in `powpow/asyncio` future framework (`--features:asyncio`): the
+  ## `resolve*Async` API below returns asyncio futures driven by the powpow
+  ## loop instead of `std/asyncdispatch` ones. Only `futures` (standalone)
+  ## plus `asyncmacro`/`timers` (for the self-contained pump procs) are used
+  ## here, so this never creates an import cycle with the net layer.
+  import powpow/asyncio/[futures, asyncmacro, timers]
+else:
+  import std/asyncdispatch
 import ../types
 import ../loop
 import common
@@ -1583,12 +1592,14 @@ proc closeDns*(loop: Loop) =
         r.loop.cancelTimer(q.timer)
     r.queries.clear()
 
-# ── Awaitable API (std/asyncdispatch Futures) ─────────────────────────────────
+# ── Awaitable API (asyncdispatch or asyncio Futures) ────────────────────────────
 #
 # `resolve*Async` procs return a `Future` for use with `await`/`waitFor`.
+# Default: `std/asyncdispatch` futures. With `--features:asyncio` they return
+# `powpow/asyncio` futures instead (see the import above).
 # Loop-taking forms wrap the callback API on the caller's loop (the caller
 # drives it); loop-less forms own a private loop, pumped cooperatively with
-# the asyncdispatch dispatcher until the query settles, then closed.
+# the async dispatcher until the query settles, then closed.
 # Failures raise `DnsError`; the callback API reports them as `err` instead.
 
 proc resolveAddrAsync*(loop: Loop; address: string; port: int;
@@ -1641,7 +1652,10 @@ proc resolveAddrAsync*(address: string; port: int;
     while not done:
       loop.poll(0)
       if not done:
-        await sleepAsync(1)
+        when defined(features.powpow.asyncio):
+          await sleepAsync(1, loop)
+        else:
+          await sleepAsync(1)
     loop.close()
     if outErr.len > 0:
       fut.fail(newException(DnsError, outErr))
@@ -1680,7 +1694,10 @@ proc resolveMxAsync*(domain: string): Future[seq[MxRecord]] =
     while not done:
       loop.poll(0)
       if not done:
-        await sleepAsync(1)
+        when defined(features.powpow.asyncio):
+          await sleepAsync(1, loop)
+        else:
+          await sleepAsync(1)
     loop.close()
     if outErr.len > 0:
       fut.fail(newException(DnsError, outErr))
@@ -1717,7 +1734,10 @@ proc resolveTxtAsync*(hostname: string): Future[seq[TxtRecord]] =
     while not done:
       loop.poll(0)
       if not done:
-        await sleepAsync(1)
+        when defined(features.powpow.asyncio):
+          await sleepAsync(1, loop)
+        else:
+          await sleepAsync(1)
     loop.close()
     if outErr.len > 0:
       fut.fail(newException(DnsError, outErr))
@@ -1771,7 +1791,10 @@ proc resolveAddrBothAsync*(address: string; port: int):
     while not done:
       loop.poll(0)
       if not done:
-        await sleepAsync(1)
+        when defined(features.powpow.asyncio):
+          await sleepAsync(1, loop)
+        else:
+          await sleepAsync(1)
     loop.close()
     if outErr.len > 0:
       fut.fail(newException(DnsError, outErr))

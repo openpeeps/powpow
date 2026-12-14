@@ -24,6 +24,7 @@
 - **DTLS 1.2** over UDP, one socket, per-peer sessions, stateless cookie exchange
 - **Threadpool**: a self-managed worker pool. Submit CPU-bound or blocking work off a live event loop without blocking any single thread
 - **Signal/Relay** system for in-process event dispatch
+- **`asyncio`** (`import powpow/asyncio`): `{.async.}`/`await`/`Future[T]` framework on the loop — `std/asyncdispatch`-style API (`waitFor`, `sleepAsync`, `gather`, `AsyncStream`, `AsyncUdpSocket`, `resolveHost`) with no `std` dependency. `--features:asyncio` switches powpow's own `resolve*Async` helpers to asyncio futures
 - Built-in **rate limiting** per client IP with multi-window support
 - **HTTP over Unix Domain Sockets** (UDS) support for super fast local IPC
 - **Zero-copy file transmission** using `sendfile` (Unix) and `TransmitFile` (Windows)
@@ -190,6 +191,10 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 - `timers_scheduler.nim` a guided tour of the timer wheel: one-shot timers, repeating intervals, deferred callbacks, and idle handlers, all ticking on the same loop for ~8 seconds before politely stopping
 
 - `ws_chat.nim` a multi-client WebSocket chat with broadcast. Open `http://localhost:9006` in two browser tabs, type in one, and enjoy the other one agreeing with you. The browser page lives in `ws_chat.html`
+
+- `bench_await.nim` + `bench_await_ad.nim` the `powpow/asyncio` vs `std/asyncdispatch` await-cycle micro-benchmarks: 20k `sleepAsync(0)` round-trips, throughput + p50/p99 per await. The `_ad` twin runs the identical workload on the stock dispatcher for comparison
+- `bench_gather.nim` + `bench_gather_ad.nim` capacity scaling with N concurrent one-shot timers, gathered at once — the same style of table as the event-loop concurrency bench above
+- `bench_echo.nim` + `bench_echo_ad.nim` TCP echo over `AsyncStream` (vs `AsyncSocket`): sequential ping-pong then 8 concurrent connections, req/s + p50/p99 round-trip latency. Builds need `--release` for meaningful numbers; run via `clue task benchAsyncio` / `clue task benchAsyncioAd`
 </details>
 
 ## Benchmarks
@@ -204,6 +209,31 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | single-threaded close | 38686.64 | 49298.12 | +27.4% |
   | multi-threaded keep-alive | 224970.45 | 250153.77 | +11.2% |
   | multi-threaded close | 47775.08 | 52730.01 | +10.4% |
+
+- `powpow/asyncio` vs `std/asyncdispatch` (macOS kqueue, release builds,
+  same workloads on both stacks — `clue task benchAsyncio` /
+  `clue task benchAsyncioAd`, `examples/bench_*.nim`)
+
+  | bench | asyncio | asyncdispatch |
+  |---|---|---|
+  | await cycle (20k `sleepAsync(0)`) | **595k/s**, p50 1.6µs | 138k/s, p50 13.0µs |
+  | gather 8k × `sleepAsync(1)` | 2.07M/s, 3.9ms wall | 1.96M/s, 4.1ms wall |
+  | echo 1 conn × 5000 (64B) | 27.5k req/s, p50 35µs | 28.6k req/s, p50 33µs |
+  | echo 8 conns × 1000 | **5.9k req/s**, p50 171µs | 4.4k req/s, p50 227µs |
+
+  Await scheduling runs ~4x leaner than the stock dispatcher (timer wheel +
+  deferred queue vs selector churn); echo holds parity on one connection and
+  pulls ahead with concurrency.
+
+  Takeaway: the gap follows from architecture, not tuning. powpow multiplexes
+  timers (hierarchical wheel), readiness (edge-triggered `epoll`/`kqueue`/
+  `IOCP`, optional `io_uring`) and continuations (single deferred queue with
+  batched wakeups) instead of routing everything through one selector, so
+  await-heavy and fan-out workloads scale better while single-connection
+  throughput stays kernel-bound (hence parity there). The loop's pooling,
+  zero-copy sends and compile-out-when-disabled observability come along
+  for free — asyncio inherits that depth, including the connection-pooling
+  discipline its own `serve` relies on.
 
 - Event loop concurrency (macOS kqueue, release build)
 

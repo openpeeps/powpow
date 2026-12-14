@@ -158,6 +158,11 @@
 ## - `powpow/threadpool` — self-managed worker pool (`newThreadPool`, ...)
 ## - `powpow/fswatch` — file system monitoring (`newFileWatcher`, ...)
 ## - `powpow/signal` — in-process relay + OS signals (`newSignalRelay`, ...)
+## - `powpow/asyncio` — `{.async.}`/`await`/`Future[T]` framework on the loop
+##   (`waitFor`, `sleepAsync`, `gather`, `AsyncStream`, `AsyncUdpSocket`, ...),
+##   a `std/asyncdispatch`-style API with no `std` dependency. Works without
+##   any flag; `--features:asyncio` additionally switches powpow's own
+##   `resolve*Async` helpers to asyncio futures.
 ## Importing them directly keeps the default `import powpow` surface lean:
 ##
 ##   import powpow
