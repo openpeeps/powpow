@@ -89,6 +89,17 @@ type
     cb*:      ObserverCallback
     alive:    bool
 
+  RawNode = object
+    ## Unmanaged MPSC queue node for `postRaw`. Lives in shared-heap memory
+    ## (`allocShared`) so any thread can allocate, link and free it — Nim
+    ## managed heaps are per-thread, and a worker-side `seq.add` realloc of a
+    ## loop-owned queue frees/allots the wrong thread's heap (verified
+    ## use-after-join heap corruption). Never touch the payload here; the
+    ## loop-thread callback owns its interpretation.
+    next: ptr RawNode
+    cb:   RawCallback
+    data: pointer
+
   LoopStats* = object
     ## Value-copy snapshot of loop activity. Counters only move when
     ## compiled with `-d:powpowEnableMetrics`; otherwise they stay zero
@@ -170,6 +181,10 @@ type
     nextTimerId:   int
     cancelled:     HashSet[TimerId]
     deferred:      Deque[Callback]
+    microtasks:    Deque[Callback]  # loop-thread continuations, drained first
+    maxMicrotasksPerTurn*: int      # bound per drain; overflow waits for next turn
+    slowThresholdMs*: int64         # >0 enables slow-callback reporting
+    slowCb*:       proc(name: string, elapsedMs: int64) {.closure.}
     idleCbs:       Table[int, Callback]
     nextIdleId:    int
     deadCount:     int
@@ -195,12 +210,39 @@ type
     turnHookTags:  HashSet[string]              # dedupe tags for addTurnEndHook
     closed*:       bool                         # set once close() runs
     stats*:        LoopStats                    # activity counters (gated)
-    postedLock:    Lock                         # guards postedCbs (cross-thread)
-    postedCbs:     seq[Callback]                # callbacks posted from other threads
+    postedLock:    Lock                         # guards postedCbs + postedHead/Count
+    postedCbs:     seq[Callback]                # loop-thread posts (managed closures)
+    postedHead:   ptr RawNode                  # MPSC stack of unmanaged postRaw nodes
+    postedCount*: int                          # queued raw nodes (under postedLock)
     ownerThread:   int                          # id of the creating thread (-1 w/o threads)
       ## Set to the creating thread's id so higher layers (e.g. WebSocket sends)
       ## can detect calls from other threads and defer them to the loop via
       ## `postToLoop` instead of racing the loop thread's connection state.
+
+  AsyncHandle* = ref object
+    ## Cancellable handle for a cross-thread `callSoonThreadsafe` post.
+    ## `cancel` is best-effort: if the callback already ran it has no effect.
+    loop*:      Loop
+    cancelled*: bool
+    fired*:     bool
+
+  LoopInfo* = object
+    ## Point-in-time inspector snapshot. Cheap counts only, safe to call
+    ## from the loop thread at any time.
+    timers*:    int
+    paused*:    int
+    fdsAlive*:  int
+    fdsSlots*:  int
+    deferred*:  int
+    microtasks*: int
+    posted*:    int
+    observers*: int
+    idle*:      int
+    turnEnd*:   int
+    nextDeadlineMs*: int64  # ms until next timer, -1 when none
+    running*:   bool
+    stopped*:   bool
+    closed*:    bool
 
 # ── Timer wheel helpers ──────────────────────────────────────────────────────
 
@@ -567,6 +609,10 @@ proc newLoop*(entries = 4096): Loop =
     nextTimerId: 0,
     cancelled:   initHashSet[TimerId](1024),
     deferred:    initDeque[Callback](16),
+    microtasks:   initDeque[Callback](16),
+    maxMicrotasksPerTurn: 512,
+    slowThresholdMs: 0,
+    slowCb:       nil,
     idleCbs:     initTable[int, Callback](),
     nextIdleId:  0,
     deadCount:   0,
@@ -587,6 +633,8 @@ proc newLoop*(entries = 4096): Loop =
     cleanupCbs:  @[],
     closed:      false,
     postedCbs:   @[],
+    postedHead:  nil,
+    postedCount: 0,
     ownerThread: (when defined(threads): cast[int](getThreadId()) else: -1),
   )
   initLock(result.postedLock)
@@ -715,6 +763,17 @@ proc close*(loop: Loop) =
     loop.platform.close()
 
   loop.deferred.clear()
+  loop.microtasks.clear()
+  loop.postedCbs.setLen(0)
+  var h: ptr RawNode
+  withLock(loop.postedLock):
+    h = loop.postedHead
+    loop.postedHead = nil
+    loop.postedCount = 0
+  while h != nil:  # payloads are caller-owned; nodes are always ours to free
+    let nxt = h.next
+    deallocShared(h)
+    h = nxt
   loop.idleCbs.clear()
   for level in 0 ..< 4:
     for slot in 0 ..< 256:
@@ -964,8 +1023,13 @@ proc deferCall*(loop: Loop, cb: Callback) {.inline.} =
 
 proc postToLoop*(loop: Loop, cb: Callback) =
   ## Thread-safe: run `cb` on the loop's thread at the next poll iteration.
-  ## Used to hand work from other threads (e.g. the Windows Ctrl+C handler) to
-  ## the loop thread. Requires `--threads:on` for real cross-thread safety.
+  ## Loop-thread callers (the common case: `runUntilComplete`'s wake, deferred
+  ## work) may capture anything. Calls from other threads must NOT capture
+  ## managed (GC-tracked) state created off the loop thread — worker-created
+  ## closures capturing strings, seqs, refs or futures corrupt ORC's
+  ## per-thread cycle registry (verified crash) — and even captureless worker
+  ## closures risk a cross-heap seq realloc of this queue. Workers must use
+  ## `postRaw` / `completeThreadsafe` / `failThreadsafe` for payloads.
   ## The wake is coalesced: only an empty-to-non-empty transition arms it.
   ## This is safe because the wake fd is level-triggered (a written byte
   ## persists until `poll` drains it) and every `poll` drains the queue
@@ -976,7 +1040,7 @@ proc postToLoop*(loop: Loop, cb: Callback) =
   ## handler completing 2-3 futures per request).
   var needsWake = false
   withLock(loop.postedLock):
-    needsWake = loop.postedCbs.len == 0
+    needsWake = loop.postedCbs.len + loop.postedCount == 0
     loop.postedCbs.add(cb)
     if needsWake:
       bumpStat(loop, wakes)
@@ -985,6 +1049,146 @@ proc postToLoop*(loop: Loop, cb: Callback) =
       loop.wake()
     else:
       loop.platform.wake()
+
+proc postRaw*(loop: Loop, cb: RawCallback, data: pointer) =
+  ## Sound cross-thread post: queues a static function pointer plus an
+  ## unmanaged `data` pointer, run as `cb(data)` on the loop thread at the
+  ## next poll iteration. Safe from any thread — no closure environment and
+  ## no Nim-heap allocation happen on the poster: the queue node lives in
+  ## shared-heap memory. `data` is caller-owned: it must stay valid until
+  ## `cb` runs (typically an `allocShared` slot the callback frees). Drained
+  ## before `postedCbs` (cross-thread signals first). Same coalesced-wake
+  ## discipline as `postToLoop`.
+  let n = cast[ptr RawNode](allocShared(sizeof(RawNode)))
+  n.cb = cb
+  n.data = data
+  var needsWake = false
+  withLock(loop.postedLock):
+    n.next = loop.postedHead
+    loop.postedHead = n
+    if loop.postedCbs.len + loop.postedCount == 0:
+      needsWake = true
+      bumpStat(loop, wakes)
+    inc loop.postedCount
+  if needsWake:
+    when iouEnabled:
+      loop.wake()
+    else:
+      loop.platform.wake()
+
+proc isLoopThread*(loop: Loop): bool {.inline.} =
+  ## True when called on the thread that created the loop.
+  ## Cross-thread callers must use `postToLoop` / `callSoonThreadsafe`
+  ## instead of `deferCall` / `nextTick`.
+  when defined(threads):
+    if loop.ownerThread == -1: true
+    else: cast[int](getThreadId()) == loop.ownerThread
+  else:
+    true
+
+proc nextTick*(loop: Loop, cb: Callback) {.inline.} =
+  ## Queue `cb` on the microtask queue, drained before timers and I/O.
+  ## Loop-thread only for managed captures; off-thread callers are rerouted
+  ## to `postToLoop` (same capture constraint: no managed state — use
+  ## `postRaw` for payloads) so no wake is lost.
+  if loop.isLoopThread():
+    loop.microtasks.addLast(cb)
+  else:
+    loop.postToLoop(cb)
+
+proc drainMicrotasks(loop: Loop) {.inline.} =
+  ## Drain at most `maxMicrotasksPerTurn` callbacks queued at entry.
+  ## Re-queues during the drain wait for the next turn (no starvation).
+  let bound = min(loop.microtasks.len, loop.maxMicrotasksPerTurn)
+  var i = 0
+  while i < bound:
+    let cb = loop.microtasks.popFirst()
+    if loop.slowThresholdMs > 0:
+      let t0 = monoMs()
+      cb()
+      let dt = monoMs() - t0
+      if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+        loop.slowCb("microtask", dt)
+    else:
+      cb()
+    inc i
+
+proc callSoonThreadsafe*(loop: Loop, cb: Callback): AsyncHandle =
+  ## Fire-once post with a best-effort `cancel` handle. The wrapper closure
+  ## is built on the calling thread, so `cb` (and the call itself) must
+  ## originate on the loop thread for managed captures — only `cancel` is
+  ## meant to run off-thread. Delivery is `postToLoop` with coalesced wake.
+  result = AsyncHandle(loop: loop)
+  let h = result
+  loop.postToLoop(proc() =
+    if h.cancelled or h.fired: return
+    h.fired = true
+    if loop.slowThresholdMs > 0:
+      let t0 = monoMs()
+      cb()
+      let dt = monoMs() - t0
+      if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+        loop.slowCb("postToLoop", dt)
+    else:
+      cb())
+
+proc cancel*(h: AsyncHandle) =
+  ## Best-effort cancel. Safe from any thread.
+  if h == nil or h.fired: return
+  when defined(threads):
+    withLock(h.loop.postedLock):
+      h.cancelled = true
+  else:
+    h.cancelled = true
+
+proc setSlowHook*(loop: Loop, thresholdMs: int64,
+    cb: proc(name: string, elapsedMs: int64) {.closure.}) {.inline.} =
+  ## Report any single callback taking >= `thresholdMs` (0 disables).
+  ## Hook runs on the loop thread right after the slow callback.
+  loop.slowThresholdMs = thresholdMs
+  loop.slowCb = cb
+
+proc info*(loop: Loop): LoopInfo =
+  ## Cheap inspector snapshot. `posted` is read under the posted lock and may
+  ## be one turn stale under concurrent posters; all other counts are exact
+  ## on the loop thread.
+  var alive = 0
+  for w in loop.fdWatchers:
+    if w != nil and w.alive: inc alive
+  var posted = 0
+  withLock(loop.postedLock):
+    posted = loop.postedCbs.len + loop.postedCount
+  let nd = if loop.totalTimers == 0: -1'i64
+           elif loop.nextDead == int64.high: -1'i64
+           else: max(0'i64, loop.nextDead - monoMs())
+  LoopInfo(
+    timers: loop.totalTimers,
+    paused: loop.pausedList.len,
+    fdsAlive: alive,
+    fdsSlots: loop.fdWatchers.len,
+    deferred: loop.deferred.len,
+    microtasks: loop.microtasks.len,
+    posted: posted,
+    observers: loop.observers.len,
+    idle: loop.idleCbs.len,
+    turnEnd: loop.turnEndCbs.len,
+    nextDeadlineMs: nd,
+    running: loop.running,
+    stopped: loop.stopFlag,
+    closed: loop.closed,
+  )
+
+proc dump*(loop: Loop): string =
+  ## Human-readable one-line inspector summary for logs / REPL.
+  let i = loop.info()
+  "timers=" & $i.timers & " paused=" & $i.paused &
+    " fds=" & $i.fdsAlive & "/" & $i.fdsSlots &
+    " deferred=" & $i.deferred & " microtasks=" & $i.microtasks &
+    " posted=" & $i.posted & " observers=" & $i.observers &
+    " idle=" & $i.idle & " turnEnd=" & $i.turnEnd &
+    " nextDeadlineMs=" & $i.nextDeadlineMs &
+    " running=" & $i.running & " stopped=" & $i.stopped &
+    " closed=" & $i.closed
 
 # ── timers ───────────────────────────────────────────────────────────────────
 
@@ -1198,7 +1402,14 @@ proc processTimers(loop: Loop; now: int64) =
           loop.timerMap.del(node.id)
         else:
           bumpStat(loop, timersFired)
-          node.callback(node.id.int)
+          if loop.slowThresholdMs > 0:
+            let t0 = monoMs()
+            node.callback(node.id.int)
+            let dt = monoMs() - t0
+            if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+              loop.slowCb("timer", dt)
+          else:
+            node.callback(node.id.int)
           if node.interval > 0:
             node.deadline = now + node.interval
             addToWheel(loop, node)
@@ -1279,19 +1490,60 @@ proc processDeferred(loop: Loop) {.inline.} =
   while i < count:
     let cb = loop.deferred.popFirst()
     bumpStat(loop, deferredRun)
-    cb()
+    if loop.slowThresholdMs > 0:
+      let t0 = monoMs()
+      cb()
+      let dt = monoMs() - t0
+      if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+        loop.slowCb("deferred", dt)
+    else:
+      cb()
     inc i
 
 proc drainPosted(loop: Loop) {.inline.} =
-  ## Run callbacks posted from other threads (postToLoop).
-  if loop.postedCbs.len > 0:
-    var batch: seq[Callback]
-    withLock(loop.postedLock):
+  ## Run callbacks posted from other threads (postToLoop) plus unmanaged
+  ## raw posts (postRaw MPSC stack, drained first — cross-thread signals
+  ## before loop-thread chatter, reversed to FIFO). The emptiness check and
+  ## the batch move run under the same lock acquisition: a concurrent `add`
+  ## may realloc the seq, so a lock-free length peek paired with a later
+  ## locked copy can tear the header and iterate garbage.
+  var batch: seq[Callback]
+  var head: ptr RawNode = nil
+  var hasWork = false
+  withLock(loop.postedLock):
+    if loop.postedCbs.len + loop.postedCount > 0:
       batch = loop.postedCbs
       loop.postedCbs.setLen(0)
-    for cb in batch:
-      bumpStat(loop, postedRun)
-      cb()
+      head = loop.postedHead
+      loop.postedHead = nil
+      loop.postedCount = 0
+      hasWork = true
+  if not hasWork:
+    return
+  var rev: ptr RawNode = nil  # reverse the LIFO stack to FIFO, in place
+  var cur = head
+  while cur != nil:
+    let nxt = cur.next
+    cur.next = rev
+    rev = cur
+    cur = nxt
+  cur = rev
+  while cur != nil:
+    let nxt = cur.next
+    bumpStat(loop, postedRun)
+    if loop.slowThresholdMs > 0:
+      let t0 = monoMs()
+      cur.cb(cur.data)
+      let dt = monoMs() - t0
+      if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+        loop.slowCb("postRaw", dt)
+    else:
+      cur.cb(cur.data)
+    deallocShared(cur)
+    cur = nxt
+  for cb in batch:
+    bumpStat(loop, postedRun)
+    cb()
 
 # ── internal: sweep dead watchers ────────────────────────────────────────────
 
@@ -1386,12 +1638,17 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
   pollNowMs = now
   sampleWallClock(now)
 
+  loop.drainMicrotasks()
   processDeferred(loop)
   drainPosted(loop)
   if loop.stopFlag: return
 
   processTimers(loop, now)
   if loop.stopFlag: return
+  # Continuations queued by deferred/posted/timer callbacks must run before
+  # the blocking wait — otherwise a loop-thread `nextTick` during this same
+  # poll() would sleep until the next wake. Bounded, overflow waits one turn.
+  loop.drainMicrotasks()
 
   var timeout = timeoutMs
   if timeout < 0:
@@ -1457,8 +1714,18 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
         if Write in pev[].events: bumpStat(loop, eventsWrite)
         if Error in pev[].events: bumpStat(loop, eventsError)
         if Hup in pev[].events: bumpStat(loop, eventsHup)
-        w.callback(w.fd, pev[].events)
+        if loop.slowThresholdMs > 0:
+          let t0 = monoMs()
+          w.callback(w.fd, pev[].events)
+          let dt = monoMs() - t0
+          if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+            loop.slowCb("fd", dt)
+        else:
+          w.callback(w.fd, pev[].events)
   if loop.stopFlag: return
+  # Continuations scheduled during I/O run before post-wait timers so a
+  # settled future does not wait a full extra turn.
+  loop.drainMicrotasks()
 
   if loop.totalTimers > 0:
     # Timers may have expired during the I/O wait — recompute and fire them.

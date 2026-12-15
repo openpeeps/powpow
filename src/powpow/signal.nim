@@ -283,15 +283,20 @@ when defined(linux):
 
 elif defined(windows):
   var gWinLoop: Loop
+  proc consoleSignalFn(data: pointer) {.nimcall.} =
+    let loop = cast[Loop](data)
+    if loop != nil and not loop.closed:
+      let src = cast[SignalSource](loop.sigSource)
+      if src != nil:
+        src.onSignal(WinSigInt)
   proc consoleHandler(dwCtrlType: DWORD): int32 {.stdcall.} =
     if dwCtrlType == CTRL_C_EVENT:
-      let loop = gWinLoop
-      if loop != nil:
-        loop.postToLoop(proc() =
-          let src = cast[SignalSource](loop.sigSource)
-          if src != nil:
-            src.onSignal(WinSigInt)
-        )
+      # OS thread: transient chains only (never bind the foreign ref to a
+      # named local — cross-thread `eqdestroy`). `gWinLoop` keeps the loop
+      # alive; the callback runs on the loop thread.
+      let p = cast[pointer](gWinLoop)
+      if p != nil:
+        cast[Loop](p).postRaw(consoleSignalFn, p)
     return 1  # handled
 
   proc armSignal(src: SignalSource, sig: int) =

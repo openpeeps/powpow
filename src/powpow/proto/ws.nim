@@ -431,24 +431,62 @@ proc sendDeflated(ws: WsConnection, opcode: int, data: openArray[byte]) =
   except CatchableError:
     ws.writeFrameFor(opcode, data)
 
+type WsSendSlot = object  # unmanaged; allocShared on sender, freed on loop
+  wsP: pointer
+  connP: pointer
+  opcode: int
+  len: int
+  buf: pointer  # allocShared payload bytes, nil when len == 0
+
+proc wsSendFn(data: pointer) {.nimcall.} =
+  let s = cast[ptr WsSendSlot](data)
+  let ws = cast[WsConnection](s.wsP)
+  let conn = cast[Connection](s.connP)
+  if ws != nil and conn != nil and ws.conn == conn and
+      conn.state == Connected:
+    var payload = newSeq[byte](s.len)
+    if s.len > 0:
+      copyMem(addr payload[0], s.buf, s.len)
+    ws.writeFrameFor(s.opcode, payload)
+  if s.buf != nil:
+    deallocShared(s.buf)
+  deallocShared(s)
+
 proc sendSafe(ws: WsConnection, opcode: int, data: openArray[byte]) =
   ## Thread-safe frame write. When called from a thread other than the loop's
   ## (e.g. a background file-watcher thread notifying clients), the write is
-  ## deferred to the loop thread via `postToLoop` so the connection's buffers,
-  ## the fd watcher and `ws.conn` are only ever touched on the loop thread.
-  ## The deferred closure re-checks that the ws still owns the same connection
-  ## and that it is still open, so a recycled/closed ws is never written to.
+  ## deferred to the loop thread via `postRaw` so the connection's buffers,
+  ## the fd watcher and `ws.conn` are only ever touched on the loop thread —
+  ## no managed memory crosses threads (payload bytes are copied through an
+  ## unmanaged slot). The loop side re-checks that the ws still owns the same
+  ## connection and that it is still open, so a recycled/closed ws is never
+  ## written to. The caller must guarantee `ws`/`conn` outlive the post
+  ## (e.g. join notifier threads before closing the server): raw pointers do
+  ## not keep them alive, and a post racing `close()` is dropped.
+  ##
+  ## Ownership rule: the off-loop-thread branch uses transient chains only —
+  ## never bind `ws.conn` to a named local there (cross-thread `eqdestroy`).
+  when defined(threads):
+    if ws.conn != nil and
+        not cast[Loop](cast[pointer](ws.conn.loop)).isLoopThread():
+      if cast[Connection](cast[pointer](ws.conn)).state != Connected:
+        return
+      let s = cast[ptr WsSendSlot](allocShared(sizeof(WsSendSlot)))
+      var buf: pointer = nil
+      if data.len > 0:
+        buf = allocShared(data.len)
+        copyMem(buf, unsafeAddr data[0], data.len)
+      s.wsP = cast[pointer](ws)
+      s.connP = cast[pointer](ws.conn)
+      s.opcode = opcode
+      s.len = data.len
+      s.buf = buf
+      let loopP = cast[pointer](ws.conn.loop)
+      cast[Loop](loopP).postRaw(wsSendFn, s)
+      return
   let conn = ws.conn
   if conn == nil or conn.state != Connected:
     return
-  when defined(threads):
-    if conn.loop.ownerThread != cast[int](getThreadId()):
-      let payload = @data
-      let loop = conn.loop
-      loop.postToLoop(proc() =
-        if ws.conn == conn and conn.state == Connected:
-          ws.writeFrameFor(opcode, payload))
-      return
   ws.writeFrameFor(opcode, data)
 
 proc sendText*(ws: WsConnection, s: string) {.inline.} =

@@ -1,7 +1,8 @@
 # Async synchronization primitives: locks, events, queues, semaphores.
 #
 # Single-loop affinity: create and use each primitive from one thread/loop.
-# Cross-thread wakeups can use `powpow.postToLoop`; not wrapped here in v1.
+# Cross-thread completion uses `completeThreadsafe`/`failThreadsafe`
+# (raw-pointer handoff, no managed captures on workers); not wrapped here.
 
 import ./futures
 import ./asyncmacro

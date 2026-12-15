@@ -52,5 +52,11 @@ type
   TimerCallback* = proc(id: int) {.closure.}
   ObserverCallback* = proc(value: uint64) {.closure.}
   TimerId* = distinct int
+  RawCallback* = proc(data: pointer) {.nimcall, gcsafe.}
+    ## Unmanaged cross-thread callback: a static function pointer plus an
+    ## unmanaged `data` pointer. No closure environment is created, so no
+    ## GC-tracked memory crosses threads — the only sound way to hand work
+    ## from a worker thread to the loop (worker-created closures capturing
+    ## managed state corrupt ORC's per-thread cycle registry).
 
 proc `==`*(a, b: TimerId): bool {.borrow.}
