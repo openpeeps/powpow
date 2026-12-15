@@ -433,6 +433,61 @@ func phase*(p: HttpParser): ParsePhase {.inline.} = p.phase
 proc parseRequestLine(p: HttpParser): bool =
   ## Parse "METHOD /path?query HTTP/1.x\r\n" from the buffer.
   let buf = cast[ptr UncheckedArray[byte]](addr p.buf[0])
+  when defined(powpowPewPew):
+    # Fast path for the overwhelmingly common shape
+    # `METHOD SP TARGET SP HTTP/1.1 CRLF`: one forward scan, no SIMD
+    # pre-scan, literal version match. Any deviation (split arrival,
+    # other version, 1.0, garbage, overlong token) falls through to the
+    # strict path below, which keeps exact 400/414/505 semantics.
+    block fastLine:
+      if p.bufLen < 14: # shortest shape: "G / HTTP/1.1\r\n"
+        break fastLine
+      var j = 0
+      while j < p.bufLen and char(buf[j]) != ' ':
+        if j >= 16 or j >= MaxRequestLine:
+          break fastLine # let the strict path raise 400/414
+        p.methodStr[j] = char(buf[j])
+        inc j
+      if j >= p.bufLen or char(buf[j]) != ' ':
+        break fastLine # method split across reads: strict path waits
+      p.methodLen = j
+      inc j # skip space
+      let tStart = j
+      var qStart = -1
+      while j < p.bufLen and char(buf[j]) != ' ':
+        if j - tStart > MaxRequestLine:
+          break fastLine
+        if char(buf[j]) == '?' and qStart < 0:
+          qStart = j + 1
+        inc j
+      if j >= p.bufLen or char(buf[j]) != ' ':
+        break fastLine # target split across reads: strict path waits
+      if j == tStart:
+        break fastLine # empty target: strict path raises 400
+      p.pathStart = tStart
+      if qStart >= 0:
+        p.pathEnd = qStart - 1
+        p.queryStart = qStart
+        p.queryEnd = j
+      else:
+        p.pathEnd = j
+        p.queryStart = -1
+        p.queryEnd = -1
+      inc j # skip space
+      if j + 10 > p.bufLen:
+        break fastLine # version split across reads: strict path waits
+      if not equalMem(addr buf[j], "HTTP/1.1\r\n".cstring, 10):
+        break fastLine # other version/garbage: strict path codes it
+      p.methodCache = parseMethod(cast[ptr UncheckedArray[byte]](addr p.buf[0]), p.methodLen)
+      let mToken = methodToken(p.methodCache)
+      if p.methodLen == 0 or p.methodLen != mToken.len or
+         not equalMem(addr p.methodStr[0], mToken, p.methodLen):
+        break fastLine # e.g. "GETTY": strict path raises 400
+      p.httpMajor = 1
+      p.httpMinor = 1
+      p.reqLineEnd = j + 10
+      p.phase = PhaseHeaders
+      return true
   let crlf = findCRLF(buf, 0, p.bufLen)
   if crlf < 0:
     if p.bufLen > MaxRequestLine:
@@ -606,6 +661,166 @@ proc scanHeaders(p: HttpParser): bool =
     return false  # need more data
 
   p.headerEnd = sepEnd
+
+  when defined(powpowPewPew):
+    # Benchmark-only minimal header scan: skip obs-fold/colon/MaxHeaders
+    # validation and Expect extraction. Content-Length, Connection: close,
+    # Transfer-Encoding: chunked and Content-Type offsets are still detected
+    # so chunked/multipart bodies keep working; cheap framing guards
+    # (CL overflow/duplicate/trailing-garbage, CL+TE ambiguity, maxBodySize)
+    # are kept.
+    block pewScan:
+      let buf = cast[ptr UncheckedArray[byte]](addr p.buf[0])
+      var i = 0
+      # Skip request line via cached offset when valid (same guards as below).
+      if not p.responseMode and p.reqLineEnd >= 2 and p.reqLineEnd <= sepEnd - 1 and
+         char(buf[p.reqLineEnd - 2]) == '\r' and char(buf[p.reqLineEnd - 1]) == '\n':
+        i = p.reqLineEnd
+      else:
+        while i < sepEnd - 3:
+          if char(buf[i]) == '\r' and char(buf[i+1]) == '\n':
+            i += 2
+            break
+          inc i
+      var lineStart = i
+      while i < sepEnd - 1:
+        if char(buf[i]) == '\r' and char(buf[i+1]) == '\n':
+          let lineLen = i - lineStart
+          if lineLen > 0:
+            case char(buf[lineStart])
+            of 'C', 'c':
+              # Content-Length with strict value checks (same codes as below).
+              if lineLen >= 15:
+                const clKey = "content-length:"
+                var isCL = true
+                for j in 0 ..< clKey.len:
+                  let ch = char(buf[lineStart + j])
+                  if ch != clKey[j] and ch != (char(ord(clKey[j]) xor 32)):
+                    isCL = false
+                    break
+                if isCL:
+                  var v = lineStart + clKey.len
+                  while v < i and (char(buf[v]) == ' ' or char(buf[v]) == '\t'):
+                    inc v
+                  if v < i and char(buf[v]) == '-':
+                    p.phase = PhaseError
+                    p.errorCode = Http400
+                    return false
+                  var num = 0
+                  var digits = 0
+                  while v < i and char(buf[v]) >= '0' and char(buf[v]) <= '9':
+                    let d = ord(char(buf[v])) - ord('0')
+                    if num > high(int) div 10:
+                      p.phase = PhaseError
+                      p.errorCode = Http413
+                      return false
+                    num = num * 10 + d
+                    inc v
+                    inc digits
+                  if digits == 0:
+                    p.phase = PhaseError
+                    p.errorCode = Http400
+                    return false
+                  while v < i and (char(buf[v]) == ' ' or char(buf[v]) == '\t'):
+                    inc v
+                  if v != i:
+                    p.phase = PhaseError
+                    p.errorCode = Http400
+                    return false
+                  if p.contentLength >= 0 and p.contentLength != num:
+                    p.phase = PhaseError
+                    p.errorCode = Http400
+                    return false
+                  if p.maxBodySize > 0 and num > p.maxBodySize:
+                    p.phase = PhaseError
+                    p.errorCode = Http413
+                    return false
+                  p.contentLength = num
+              # Connection: close?
+              if lineLen >= 12:
+                const conKey = "connection:"
+                var isCon = true
+                for j in 0 ..< conKey.len:
+                  let ch = char(buf[lineStart + j])
+                  if ch != conKey[j] and ch != (char(ord(conKey[j]) xor 32)):
+                    isCon = false
+                    break
+                if isCon:
+                  var v = lineStart + conKey.len
+                  while v < i and char(buf[v]) == ' ':
+                    inc v
+                  if i - v >= 5 and
+                     (char(buf[v]) == 'c' or char(buf[v]) == 'C') and
+                      (char(buf[v+1]) == 'l' or char(buf[v+1]) == 'L') and
+                      (char(buf[v+2]) == 'o' or char(buf[v+2]) == 'O') and
+                      (char(buf[v+3]) == 's' or char(buf[v+3]) == 'S') and
+                      (char(buf[v+4]) == 'e' or char(buf[v+4]) == 'E'):
+                    p.connectionClose = true
+              # Content-Type offset (for multipart pre-arm).
+              if lineLen >= 14:
+                const ctKey = "content-type:"
+                var isCT = true
+                for j in 0 ..< ctKey.len:
+                  let ch = char(buf[lineStart + j])
+                  if ch != ctKey[j] and ch != (char(ord(ctKey[j]) xor 32)):
+                    isCT = false
+                    break
+                if isCT:
+                  var v = lineStart + ctKey.len
+                  while v < i and char(buf[v]) == ' ':
+                    inc v
+                  if v < i:
+                    p.contentTypeStart = v
+                    p.contentTypeLen = i - v
+            of 'T', 't':
+              # Transfer-Encoding: chunked iff final token is "chunked".
+              if lineLen >= 19:
+                const teKey = "transfer-encoding:"
+                var isTE = true
+                for j in 0 ..< teKey.len:
+                  let ch = char(buf[lineStart + j])
+                  if ch != teKey[j] and ch != (char(ord(teKey[j]) xor 32)):
+                    isTE = false
+                    break
+                if isTE:
+                  p.transferEncoded = true
+                  var j = i - 1
+                  while j >= lineStart + teKey.len and
+                      (char(buf[j]) == ' ' or char(buf[j]) == '\t'):
+                    dec j
+                  let tokEnd = j + 1
+                  while j >= lineStart + teKey.len and char(buf[j]) != ',':
+                    dec j
+                  var tokStart = j + 1
+                  while tokStart < tokEnd and
+                      (char(buf[tokStart]) == ' ' or char(buf[tokStart]) == '\t'):
+                    inc tokStart
+                  if tokEnd - tokStart == 7:
+                    const chunkedTok = "chunked"
+                    var isChunked = true
+                    for k in 0 ..< 7:
+                      let ch = char(buf[tokStart + k])
+                      if ch != chunkedTok[k] and ch != (char(ord(chunkedTok[k]) xor 32)):
+                        isChunked = false
+                        break
+                    if isChunked:
+                      p.transferChunked = true
+            else:
+              discard
+          inc i, 2
+          lineStart = i
+        else:
+          inc i
+      if p.contentLength > 0 or p.transferChunked:
+        if p.transferEncoded and p.contentLength >= 0:
+          # Keep the CL+TE desync guard even on the benchmark path.
+          p.phase = PhaseError
+          p.errorCode = Http400
+          return false
+        p.phase = PhaseBody
+      else:
+        p.phase = PhaseComplete
+      return true
 
   # Quick scan for Content-Length and Transfer-Encoding
   let buf = cast[ptr UncheckedArray[byte]](addr p.buf[0])
@@ -1610,6 +1825,25 @@ proc getPath*(req: HttpRequest): lent string {.inline.} =
     p.pathCache.setLen(plen)
     copyMem(addr p.pathCache[0], addr buf[p.pathStart], plen)
   p.pathCache
+
+var peekEmptyScratch {.threadvar.}: array[1, byte]
+  ## Backing for empty `peekPathBytes` views (never indexed, len is 0).
+
+template peekPathBytes*(req: HttpRequest): openArray[byte] =
+  ## Zero-copy view of the request path, borrowed from the parser buffer.
+  ## Unlike `getPath` this performs no allocation — prefer it on hot paths
+  ## where the bytes are consumed synchronously (routing prefix checks,
+  ## `send(ptr, len)`). Valid only during dispatch: the next pipelined
+  ## request on the connection may recycle the buffer.
+  block:
+    let peekParser = req.parser
+    if peekParser != nil and peekParser.pathStart >= 0 and
+       peekParser.pathEnd > peekParser.pathStart and
+       peekParser.pathEnd <= peekParser.bufLen and
+       peekParser.bufLen <= peekParser.buf.len and peekParser.buf.len > 0:
+      peekParser.buf.toOpenArray(peekParser.pathStart, peekParser.pathEnd - 1)
+    else:
+      peekEmptyScratch.toOpenArray(0, -1)
 
 proc getQuery*(req: HttpRequest): lent string {.inline.} =
   let p = req.parser

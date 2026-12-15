@@ -51,6 +51,11 @@ task benchAsyncioAd, "Build (release) and run the std/asyncdispatch baseline ben
   exec "clue build examples/bench_gather_ad.nim --release --out:examples/bin/bench_gather_ad && ./examples/bin/bench_gather_ad"
   exec "clue build examples/bench_echo_ad.nim --release --out:examples/bin/bench_echo_ad && ./examples/bin/bench_echo_ad"
 
+task benchChronos, "Compile and run the pkg/chronos baseline benchmarks (nim c -r; flags in examples/*.nims)":
+  exec "nim c -r examples/bench_await_chronos.nim"
+  exec "nim c -r examples/bench_gather_chronos.nim"
+  exec "nim c -r examples/bench_echo_chronos.nim"
+
 task benchHttp, "Build both HttpServer benchmark servers (release); run wrk yourself":
   exec "clue build examples/asyncio_httpserver.nim --release --out:examples/bin/asyncio_http"
   exec "clue build examples/asyn_httpserver.nim --release --out:examples/bin/asyn_http"

@@ -19,11 +19,12 @@ when defined(release):
   switch("opt", "speed")
 
   # Benchmark-only speed flags, gated behind powpowPewPew so normal release
-  # builds (and all downstream consumers) keep every runtime check on
+  # builds (and all downstream consumers) keep every runtime check on.
+  # NOTE: no -march=native here: it miscompiles threadvar access with
+  # Apple clang on some x86_64 hosts (startup EXC_BAD_ACCESS in tlv_get_addr)
+  # and benchmark binaries should not be tied to the build host's CPU.
   when defined(powpowPewPew):
     switch("define", "danger")
     switch("assertions", "off")
     switch("boundChecks", "off")
     switch("overflowChecks", "off")
-    switch("passC", "-march=native")
-    switch("passL", "-march=native")

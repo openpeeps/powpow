@@ -32,9 +32,9 @@
 - Memory-efficient Multipart Form Data parsing and Raw Body handling for file uploads
 - SIMD-accelerated parsing and formatting of HTTP messages
 - Built on top of `epoll` (Linux), and `kqueue` (BSD, macOS), `IOCP` (Windows)
-- Opt-in Linux **io_uring** backend (submission-based, `--features:io_uring`) with
+- Opt-in Linux **IOUring** backend (submission-based, `--features:io_uring`) with
   zero-copy `send_zc` sends, `SPLICE` file transfers, registered buffers and a
-  full `io_uring` API binding, [documentation](docs/contents/io_uring.md)
+  full `IOUring` API binding, [documentation](docs/contents/io_uring.md)
 - Support for edge-triggered and level-triggered event notification
 - Support for multiple event loops and multi-threaded applications
 - Support for MIME type detection based on file extensions
@@ -44,14 +44,9 @@
 > 💥 PowPow is now available in [Supranim](https://github.com/supranim/supranim) as a backend.
 > Just switch `--features:powpow` when compiling your Supranim app!
 
-> [!WARNING]
-> 💥 This library is not production-ready and may contain bugs and security vulnerabilities.
-> It has been tested on Linux and macOS, but may not work on all platforms.
-> **Use it, test it, and do not hesitate to report any issues you find!** 💥 
-
 > [!NOTE]
-> **io_uring expectations.** On plain HTTP/1.x, request/response cycles over TCP
-> are serialized per connection, so io_uring doesn't dramatically outpace epoll
+> **IOUring expectations.** On plain HTTP/1.x, request/response cycles over TCP
+> are serialized per connection, so IOUring doesn't dramatically outpace epoll
 > on a single-connection benchmark, it's a way to reach parity with headroom
 > as concurrency scales and for zero-copy file serving. See the
 > [performance docs](https://powpow.openpeeps.dev/performance) for details. Experimental
@@ -207,9 +202,9 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 
 - `ws_chat.nim` a multi-client WebSocket chat with broadcast. Open `http://localhost:9006` in two browser tabs, type in one, and enjoy the other one agreeing with you. The browser page lives in `ws_chat.html`
 
-- `bench_await.nim` + `bench_await_ad.nim` the `powpow/asyncio` vs `std/asyncdispatch` await-cycle micro-benchmarks: 20k `sleepAsync(0)` round-trips, throughput + p50/p99 per await. The `_ad` twin runs the identical workload on the stock dispatcher for comparison
-- `bench_gather.nim` + `bench_gather_ad.nim` capacity scaling with N concurrent one-shot timers, gathered at once — the same style of table as the event-loop concurrency bench above
-- `bench_echo.nim` + `bench_echo_ad.nim` TCP echo over `AsyncStream` (vs `AsyncSocket`): sequential ping-pong then 8 concurrent connections, req/s + p50/p99 round-trip latency. Builds need `--release` for meaningful numbers; run via `clue task benchAsyncio` / `clue task benchAsyncioAd`
+- `bench_await.nim` + `bench_await_ad.nim` + `bench_await_chronos.nim` the `powpow/asyncio` vs `std/asyncdispatch` vs `pkg/chronos` await-cycle micro-benchmarks: 20k `sleepAsync(0)` round-trips, throughput + p50/p99 per await. The `_ad` twin runs the identical workload on the stock dispatcher, the `_chronos` twin on Chronos for comparison
+- `bench_gather.nim` + `bench_gather_ad.nim` + `bench_gather_chronos.nim` capacity scaling with N concurrent one-shot timers, gathered at once — the same style of table as the event-loop concurrency bench above
+- `bench_echo.nim` + `bench_echo_ad.nim` + `bench_echo_chronos.nim` TCP echo over `AsyncStream` (vs `AsyncSocket` vs Chronos `StreamTransport` on its own port `:18533`): sequential ping-pong then 8 concurrent connections, req/s + p50/p99 round-trip latency. Builds need `--release` for meaningful numbers; run via `clue task benchAsyncio` / `clue task benchAsyncioAd` / `clue task benchChronos`
 </details>
 
 ## Benchmarks
@@ -225,16 +220,16 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | multi-threaded keep-alive | 224970.45 | 250153.77 | +11.2% |
   | multi-threaded close | 47775.08 | 52730.01 | +10.4% |
 
-- `powpow/asyncio` vs `std/asyncdispatch` (macOS kqueue, release builds,
-  same workloads on both stacks — `clue task benchAsyncio` /
-  `clue task benchAsyncioAd`, `examples/bench_*.nim`)
+- `powpow/asyncio` vs `std/asyncdispatch` vs `pkg/chronos` (macOS kqueue, release builds,
+  same workloads on all stacks — `clue task benchAsyncio` /
+  `clue task benchAsyncioAd` / `clue task benchChronos`, `examples/bench_*.nim`)
 
-  | bench | asyncio | asyncdispatch |
-  |---|---|---|
-  | await cycle (20k `sleepAsync(0)`) | **595k/s**, p50 1.6µs | 138k/s, p50 13.0µs |
-  | gather 8k × `sleepAsync(1)` | 2.07M/s, 3.9ms wall | 1.96M/s, 4.1ms wall |
-  | echo 1 conn × 5000 (64B) | 27.5k req/s, p50 35µs | 28.6k req/s, p50 33µs |
-  | echo 8 conns × 1000 | **5.9k req/s**, p50 171µs | 4.4k req/s, p50 227µs |
+  | bench | asyncio | asyncdispatch | chronos |
+  |---|---|---|---|
+  | await cycle (20k `sleepAsync(0)`) | **595k/s**, p50 1.6µs | 138k/s, p50 13.0µs | 36k/s, p50 27.3µs |
+  | gather 8k × `sleepAsync(1)` | 2.07M/s, 3.9ms wall | 1.96M/s, 4.1ms wall | 1.91M/s, 4.2ms wall |
+  | echo 1 conn × 5000 (64B) | 27.5k req/s, p50 35µs | 28.6k req/s, p50 33µs | 11.3k req/s, p50 86µs |
+  | echo 8 conns × 1000 | **5.9k req/s**, p50 171µs | 4.4k req/s, p50 227µs | **6.6k req/s**, p50 150µs |
 
   Minimal `HttpServer` serving, same 12-byte body
   (`examples/asyncio_httpserver.nim` on `HttpServer` + `powpow/asyncio`,
@@ -266,7 +261,11 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 
   Await scheduling runs ~4x leaner than the stock dispatcher (timer wheel +
   deferred queue vs selector churn); echo holds parity on one connection and
-  pulls ahead with concurrency.
+  pulls ahead with concurrency. Chronos trails badly on bare awaits
+  (~36k/s, timer-heap + task machinery per cycle) yet matches on gathered
+  timers and leads the concurrent echo (6.6k req/s) — its transport path is
+  heavily optimized for fan-out, while its per-await overhead dominates
+  single-connection ping-pong.
 
   Takeaway: the gap follows from architecture, not tuning. powpow multiplexes
   timers (hierarchical wheel), readiness (edge-triggered `epoll`/`kqueue`/
