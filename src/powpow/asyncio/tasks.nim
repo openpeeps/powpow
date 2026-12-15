@@ -48,21 +48,32 @@ proc race*[T](futs: seq[Future[T]]): Future[T] {.async.} =
   ## Complete with the first settled future (value or error).
   if futs.len == 0:
     raise newException(ValueError, "race() requires at least one future")
-  let done = acquireVoidFuture("race")
-  var winner = -1
+  # Same lifetime rule as withTimeout: loser callbacks fire after we return
+  # (cancelled losers settle via callSoon) and must not touch a pooled future
+  # that a later race/withTimeout has reused. Dedicated heap barrier instead.
+  type Barrier = ref object
+    winner: int
+    done: Future[void]
+  let bar = Barrier(winner: -1, done: newFuture[void]("race"))
   for i, f in futs:
     let idx = i
     let ff = f
+    let b = bar
     ff.addCallback(proc() {.closure, gcsafe.} =
-      if not done.finished:
-        winner = idx
-        done.complete())
+      if not b.done.finished:
+        b.winner = idx
+        b.done.complete())
   for f in futs:
-    if f.finished and not done.finished:
-      done.complete()
+    if f.finished and not bar.done.finished:
+      bar.winner = 0
+      for i, ff in futs:
+        if ff.finished:
+          bar.winner = i
+          break
+      bar.done.complete()
       break
-  await done
-  releaseVoidFuture(done)
+  await bar.done
+  var winner = bar.winner
   if winner < 0:
     winner = 0
     for i, f in futs:

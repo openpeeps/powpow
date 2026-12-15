@@ -32,26 +32,34 @@ proc withTimeout*[T](fut: Future[T], timeoutMs: int,
     return await fut
   let lp = resolveLoop(loop)
   let timeoutFut = sleepAsync(timeoutMs, lp)
-  var winner: int = -1
-  let wf = acquireVoidFuture("withTimeout.race")
-  proc onDone(idx: int): CallbackFunc =
-    result = proc() {.closure, gcsafe.} =
-      if not wf.finished:
-        winner = idx
-        wf.complete()
-  let cb0 = onDone(0)
-  let cb1 = onDone(1)
-  fut.addCallback(cb0)
-  timeoutFut.addCallback(cb1)
-  if fut.finished and not wf.finished:
-    winner = 0
-    wf.complete()
-  elif timeoutFut.finished and not wf.finished:
-    winner = 1
-    wf.complete()
-  await wf
-  releaseVoidFuture(wf)
-  if winner == 0:
+  # Barrier must outlive this proc: the loser's callback fires after we
+  # return (e.g. a 2s sleep outliving a fast win) and still touches the
+  # barrier. A pooled void future would be reused by then, so the stale
+  # callback would complete a *new* barrier early (or corrupt its winner).
+  # Use a dedicated heap barrier + non-pooled future instead; stale
+  # callbacks observe `done.finished` and become harmless no-ops.
+  type Barrier = ref object
+    winner: int
+    done: Future[void]
+  let bar = Barrier(winner: -1, done: newFuture[void]("withTimeout.race"))
+  let b0 = bar
+  fut.addCallback(proc() {.closure, gcsafe.} =
+    if not b0.done.finished:
+      b0.winner = 0
+      b0.done.complete())
+  let b1 = bar
+  timeoutFut.addCallback(proc() {.closure, gcsafe.} =
+    if not b1.done.finished:
+      b1.winner = 1
+      b1.done.complete())
+  if fut.finished and not bar.done.finished:
+    bar.winner = 0
+    bar.done.complete()
+  elif timeoutFut.finished and not bar.done.finished:
+    bar.winner = 1
+    bar.done.complete()
+  await bar.done
+  if bar.winner == 0:
     return fut.read()
   else:
     if not fut.finished:

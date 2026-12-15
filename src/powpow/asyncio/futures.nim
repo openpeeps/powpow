@@ -56,10 +56,14 @@ proc newFutureVar*[T](fromProc = "unspecified"): FutureVar[T] =
   result = FutureVar[T](fo)
 
 # ── Internal void-future pool ─────────────────────────────────────────────────
-# Scope-local one-shot waiters (locks, events, queues, stream reads,
-# withTimeout/race barriers) are created, awaited exactly once and dropped.
-# Recycling those instead of allocating per wait is safe precisely because
-# they never escape: no user code can hold, re-await or read them afterwards.
+# Scope-local one-shot waiters (locks, events, queues, stream reads) are
+# created, awaited exactly once and dropped. Recycling those instead of
+# allocating per wait is safe precisely because they never escape: no user
+# code can hold, re-await or read them afterwards, and no callback outlives
+# the wait (wakeOne removes the waiter before completing it).
+# withTimeout/race barriers are deliberately NOT pooled: the loser's callback
+# stays registered after the winner resumes us and would complete a recycled
+# object belonging to a later barrier (see timers.withTimeout, tasks.race).
 # Leaks are always in the safe direction (a missed release just allocates).
 
 const MaxVoidPoolSize* = 256
