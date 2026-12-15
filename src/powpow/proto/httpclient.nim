@@ -43,7 +43,7 @@
 ## down the client's private loop.
 
 import std/httpcore except HttpMethod
-import std/[base64, deques, options, strutils, tables, times]
+import std/[base64, deques, options, os, strutils, tables, times]
 when defined(features.powpow.asyncio):
   import ../asyncio/[futures, asyncmacro, timers]
 else:
@@ -55,6 +55,9 @@ import ../net/tls
 import ../loop
 import ../types
 import ./http
+import pkg/archive/gzipf
+import pkg/archive/formats/brotli
+from pkg/archive/io import openInputString, newOutput, take
 
 # ── Types ────────────────────────────────────────────────────────────────────
 
@@ -127,6 +130,24 @@ type
     ## domain/path-matching origins (Secure only over https).
     cookies*: seq[Cookie]
 
+  RedirectPolicy* = enum
+    ## How 3xx redirects are followed (when `maxRedirects > 0`).
+    rpFollow = "follow"               ## follow all, strip auth cross-origin
+    rpSameOriginOnly = "sameOrigin"   ## follow same scheme/host/port only
+    rpDisabled = "disabled"           ## never follow (return 3xx as-is)
+
+  ETagEntry* = object
+    ## One cached GET entry for conditional revalidation.
+    etag*: string
+    lastModified*: string
+    body*: seq[byte]
+
+  ETagCache* = ref object
+    ## In-memory ETag/Last-Modified cache. Attach with
+    ## `client.etagCache = newETagCache()` to send `If-None-Match` /
+    ## `If-Modified-Since` and serve 304s from memory.
+    entries*: Table[string, ETagEntry]
+
   HttpClientBase* = ref object of RootObj
     tlsCtx*: SslContext
     keepAlive*: bool
@@ -135,6 +156,12 @@ type
     defaultHeaders*: seq[(string, string)]
     pool*: HttpConnPool     ## Idle keep-alive connections by origin
     maxRedirects*: int      ## Follow 301/302/303/307/308 (0 = return as-is)
+    redirectPolicy*: RedirectPolicy ## follow / same-origin-only / disabled
+    maxRetries*: int         ## transport/503/429 retries (0 = stale-pool only)
+    retryBackoffMs*: int    ## base backoff between retries (0 = no wait)
+    retryNonIdempotent*: bool ## also retry POST/PATCH bodies (default false)
+    autoDecompress*: bool   ## decode gzip bodies transparently (default false)
+    etagCache*: ETagCache   ## conditional-GET cache (nil = disabled)
     cookieJar*: CookieJar   ## Cookie store (nil = disabled)
     proxyUrl*: string        ## http://[user:pass@]host[:port] proxy ("" = direct)
     connectTimeoutMs*: int  ## connect+handshake deadline (0 = total governs)
@@ -153,6 +180,10 @@ type
     ## request reuses the connection.
     parser*: HttpParser
     reqConn*: Connection
+    decodedBody*: seq[byte] ## gzip-decoded body (when autoDecompress hit)
+    decodedReady*: bool     ## true when decodedBody holds the body
+    cachedBody*: seq[byte]  ## ETag-cache body used for a 304 answer
+    fromCache*: bool        ## true when the body came from the ETag cache
 
   ServerEvent* = object
     ## One Server-Sent Event parsed by `StreamedResponse.nextEvent`.
@@ -219,6 +250,18 @@ type
     reqHeaders: string        # serialized request head (built once)
     bodyBytes: seq[byte]      # request body copy (sent after reqHeaders)
     uncappedBody: bool        # streaming consumer: lift the total body cap
+
+const DefaultMaxRetries* = 0
+  ## Default transport/status retry count (0 = no retries beyond the single
+  ## stale keep-alive recovery).
+const DefaultRetryBackoffMs* = 100
+  ## Base backoff between retries (exponential, capped).
+const DefaultMaxRetryBackoffMs* = 5_000
+  ## Cap for exponential backoff and `Retry-After` waits.
+
+proc newETagCache*(): ETagCache =
+  ## Create an empty ETag cache.
+  ETagCache(entries: initTable[string, ETagEntry]())
 
 # ── Connection pool ──────────────────────────────────────────────────────────
 
@@ -580,6 +623,150 @@ proc rewriteForRedirect(meth: HttpMethod, code: HttpCode,
       continue
     nh.add((k, v))
   (nmeth, if dropBody: @[] else: @body, nh)
+
+# ── Client policy: redirects / retry / cache / decode ───────────────────
+
+proc sameOrigin*(aUrl, bUrl: string): bool =
+  ## True when both URLs share scheme/host/port (case-insensitive host).
+  try:
+    let (s1, h1, _, p1) = parseHttpUrl(aUrl)
+    let (s2, h2, _, p2) = parseHttpUrl(bUrl)
+    s1 == s2 and h1.toLowerAscii() == h2.toLowerAscii() and p1 == p2
+  except HttpError:
+    false
+
+proc isIdempotent*(meth: HttpMethod): bool {.inline.} =
+  ## Methods safe to retry automatically (no user-visible duplication).
+  meth in {HttpMethod.HttpGet, HttpMethod.HttpHead, HttpMethod.HttpOptions,
+           HttpMethod.HttpPut, HttpMethod.HttpDelete}
+
+proc isRetryableTransportError*(msg: string): bool =
+  ## Transport errors worth one more attempt (server never saw the bytes or
+  ## sent nothing back). Validation errors (URL, headers, body caps) never
+  ## retry — they fail deterministically.
+  let m = msg.toLowerAscii()
+  if "invalid url" in m or "unsupported url scheme" in m or
+     "control character" in m or "cr/lf in http header" in m or
+     "response headers too large" in m or "invalid http response" in m or
+     "proxy authentication required" in m or "proxy tunnel" in m or
+     "proxy with unixsocket" in m or "https requested but no tlsctx" in m:
+    return false
+  "connection closed" in m or "recv error" in m or "connection error" in m or
+  "timed out" in m or "timeout" in m or "proxy connection closed" in m or
+  "connection closed while writing" in m or "connection closed during request" in m
+
+proc parseRetryAfterMs*(res: HttpClientResponse): int =
+  ## `Retry-After` delay in ms (delta-seconds or HTTP-date), 0 when absent or
+  ## unparseable. Capped by the caller to `DefaultMaxRetryBackoffMs`.
+  let v = res.getHeaderValue("retry-after").strip()
+  if v.len == 0:
+    return 0
+  var allDigits = v.len > 0
+  for ch in v:
+    if ch < '0' or ch > '9':
+      allDigits = false
+      break
+  if allDigits:
+    try:
+      return max(parseInt(v), 0) * 1_000
+    except ValueError:
+      return 0
+  parseHttpDateMs(v) - monoMs()
+
+proc retryDelayMs*(attempt: int, baseMs: int, retryAfterMs = 0): int =
+  ## Exponential backoff (`base * 2^attempt`) with a small deterministic
+  ## jitter, capped at `DefaultMaxRetryBackoffMs`. A server `Retry-After`
+  ## overrides the computed wait (also capped).
+  if retryAfterMs > 0:
+    return min(retryAfterMs, DefaultMaxRetryBackoffMs)
+  if baseMs <= 0:
+    return 0
+  var d = int64(baseMs) shl min(attempt, 10)
+  d += int64((attempt * 13) mod max(baseMs, 1))
+  min(d, int64(DefaultMaxRetryBackoffMs)).int
+
+proc etagCacheKey(meth: HttpMethod, url: string): string {.inline.} =
+  $meth & " " & url
+
+proc maybeDecompressBody(client: HttpClientBase,
+    res: HttpClientResponse) =
+  ## Fill `res.decodedBody` when `autoDecompress` and the wire encoding is
+  ## gzip or brotli. Unknown encodings (e.g. zstd, no vendored decoder) stay
+  ## raw; corrupt bodies fall back to raw so a mislabelled origin never
+  ## breaks the caller.
+  if not client.autoDecompress or res.decodedReady:
+    return
+  let enc = res.getHeaderValue("content-encoding").strip().toLowerAscii()
+  if enc.len == 0 or enc == "identity":
+    return
+  let raw = res.parser.getBody()
+  if raw.len == 0:
+    res.decodedBody = @[]
+    res.decodedReady = true
+    return
+  if "gzip" in enc or "x-gzip" in enc:
+    var s = newString(raw.len)
+    copyMem(addr s[0], unsafeAddr raw[0], raw.len)
+    try:
+      let dec = gzipDecompress(s)
+      res.decodedBody = newSeq[byte](dec.len)
+      if dec.len > 0:
+        copyMem(addr res.decodedBody[0], unsafeAddr dec[0], dec.len)
+      res.decodedReady = true
+    except CatchableError:
+      discard
+    return
+  var isBr = enc == "br"
+  if not isBr:
+    for tok in enc.split(','):
+      if tok.strip() == "br":
+        isBr = true
+        break
+  if isBr:
+    # Brotli via archive's wrapper (nbrotli backend, no C bindings).
+    try:
+      var s = newString(raw.len)
+      copyMem(addr s[0], unsafeAddr raw[0], raw.len)
+      var dst = newOutput(raw.len)
+      brotliDecompressInto(openInputString(s), dst)
+      let dec = take(dst)
+      res.decodedBody = newSeq[byte](dec.len)
+      if dec.len > 0:
+        copyMem(addr res.decodedBody[0], unsafeAddr dec[0], dec.len)
+      res.decodedReady = true
+    except CatchableError:
+      discard
+    return
+  # zstd / unknown: no vendored decoder — leave raw.
+
+proc storeETagEntry(client: HttpClientBase, meth: HttpMethod, url: string,
+    res: HttpClientResponse) =
+  ## Remember a 200 ETag/Last-Modified entry (GET only, cache attached).
+  if client.etagCache == nil or meth != HttpGet:
+    return
+  if res.getStatusCode() != Http200:
+    return
+  let etag = res.getHeaderValue("etag").strip()
+  let lastMod = res.getHeaderValue("last-modified").strip()
+  if etag.len == 0 and lastMod.len == 0:
+    return
+  client.etagCache.entries[etagCacheKey(meth, url)] = ETagEntry(
+    etag: etag, lastModified: lastMod, body: res.parser.getBody())
+
+proc applyCached304(client: HttpClientBase, meth: HttpMethod, url: string,
+    res: HttpClientResponse): bool =
+  ## On a 304 with a cache entry, attach the cached body. Returns true when
+  ## the caller may serve the body from cache.
+  if client.etagCache == nil or meth != HttpGet:
+    return false
+  if res.getStatusCode() != Http304:
+    return false
+  let key = etagCacheKey(meth, url)
+  if key notin client.etagCache.entries:
+    return false
+  res.cachedBody = client.etagCache.entries[key].body
+  res.fromCache = true
+  true
 
 # ── URL parsing ──────────────────────────────────────────────────────────────
 
@@ -1089,10 +1276,11 @@ proc onFdImpl(st: HttpReq, client: HttpClientBase, fd: int,
           # must still be rejected.
           failReq(st, client, "response headers too large")
           return
-        if st.parser.headersDone and st.parser.getStatusCode() == Http100:
-          # Interim "100 Continue" (e.g. after we sent Expect: 100-continue):
-          # not the final answer. Drop it, replay any already-buffered bytes,
-          # and keep reading until the real response arrives.
+        if st.parser.headersDone and st.parser.getStatusCode() in {Http100, Http103}:
+          # Interim 1xx ("100 Continue" after `Expect: 100-continue`, or
+          # "103 Early Hints" ahead of the final response): not the final
+          # answer. Drop it, replay any already-buffered bytes, and keep
+          # reading until the real response arrives.
           st.parser.resetForNext()
           st.parser.tryAdvance()
           if st.parser.isError():
@@ -1307,6 +1495,35 @@ proc injectCookieHeaders(client: HttpClientBase, url: string,
       return
   result.add(("Cookie", ch))
 
+proc injectBufferedHeaders(client: HttpClientBase, meth: HttpMethod,
+    url: string,
+    headers: openArray[(string, string)]): seq[(string, string)] =
+  ## Buffered-request headers: cookies + ETag revalidation + Accept-Encoding.
+  ## Streams stay cookie-only (raw bytes, no 304 substitution).
+  result = injectCookieHeaders(client, url, headers)
+  if client.etagCache != nil and meth == HttpGet:
+    let key = etagCacheKey(meth, url)
+    if key in client.etagCache.entries:
+      let e = client.etagCache.entries[key]
+      var hasInm = false
+      var hasIms = false
+      for (k, _) in result:
+        let lk = k.toLowerAscii()
+        if lk == "if-none-match": hasInm = true
+        elif lk == "if-modified-since": hasIms = true
+      if not hasInm and e.etag.len > 0:
+        result.add(("If-None-Match", e.etag))
+      if not hasIms and e.lastModified.len > 0:
+        result.add(("If-Modified-Since", e.lastModified))
+  if client.autoDecompress:
+    var hasAe = false
+    for (k, _) in result:
+      if k.toLowerAscii() == "accept-encoding":
+        hasAe = true
+        break
+    if not hasAe:
+      result.add(("Accept-Encoding", "gzip, br"))
+
 proc extractResponseCookies(client: HttpClientBase, url: string,
     res: HttpClientResponse) =
   ## Store `res` cookies into the jar. Never raises (a malformed cookie
@@ -1318,20 +1535,40 @@ proc extractResponseCookies(client: HttpClientBase, url: string,
   except CatchableError:
     discard
 
+proc finalizeBufferedResponse(client: HttpClientBase, meth: HttpMethod,
+    url: string, res: HttpClientResponse) =
+  ## End-of-request policy: cookies, ETag store/304 substitution, gzip decode.
+  ## Never raises — a cache/decode failure must not fail a good response.
+  extractResponseCookies(client, url, res)
+  try:
+    if res.getStatusCode() == Http304:
+      discard applyCached304(client, meth, url, res)
+    else:
+      storeETagEntry(client, meth, url, res)
+    maybeDecompressBody(client, res)
+  except CatchableError:
+    discard
+
 proc redirectHop(client: HttpClientBase, meth: HttpMethod, url: string,
     body: openArray[byte], headers: openArray[(string, string)],
     res: HttpClientResponse, hopsLeft: int):
     tuple[follow: bool, meth: HttpMethod, url: string, body: seq[byte],
       headers: seq[(string, string)]] =
   ## One redirect step: returns follow=false when `res` is not a followed
-  ## 3xx (or hops are exhausted). Raises HttpError on invalid `Location`.
+  ## 3xx (or hops are exhausted, or policy forbids it). Raises HttpError on
+  ## invalid `Location`.
   if hopsLeft <= 0 or res.getStatusCode() notin redirectCodes:
+    return (false, meth, "", @[], @[])
+  if client.maxRedirects <= 0 or client.redirectPolicy == rpDisabled:
+    # maxRedirects == 0 keeps the historical "return as-is" behaviour.
     return (false, meth, "", @[], @[])
   let loc = res.getHeaderValue("location")
   if loc.len == 0:
     return (false, meth, "", @[], @[])
   let nextUrl = resolveRedirectUrl(url, loc)
   if nextUrl.len == 0:
+    return (false, meth, "", @[], @[])
+  if client.redirectPolicy == rpSameOriginOnly and not sameOrigin(url, nextUrl):
     return (false, meth, "", @[], @[])
   let (nmeth, nbody, nheaders) = rewriteForRedirect(meth,
     res.getStatusCode(), body, headers, url, nextUrl)
@@ -1347,9 +1584,10 @@ proc doRequest(client: HttpClientBase, loop: Loop, meth: HttpMethod,
   ## around the call and 3xx redirect chasing after it. Recursion here is
   ## safe — `requestImpl` never blocks, so no poll loop ever nests.
   let bodySeq = @body  # owned copy: the response closure below may re-send it
+  let userHeaders = @headers  # owned copy: capturable, re-injected per hop
   var effHeaders: seq[(string, string)]
   try:
-    effHeaders = injectCookieHeaders(client, url, headers)
+    effHeaders = injectBufferedHeaders(client, meth, url, headers)
   except HttpError as e:
     onError(e.msg)
     return nil
@@ -1357,11 +1595,14 @@ proc doRequest(client: HttpClientBase, loop: Loop, meth: HttpMethod,
     result = requestImpl(client, loop, meth, url, bodySeq, effHeaders,
         unixSocket, timeoutMs,
       onResponse = proc(res: HttpClientResponse) =
-        extractResponseCookies(client, url, res)
+        finalizeBufferedResponse(client, meth, url, res)
         var hop: tuple[follow: bool, meth: HttpMethod, url: string,
           body: seq[byte], headers: seq[(string, string)]]
         try:
-          hop = redirectHop(client, meth, url, bodySeq, effHeaders, res,
+          # Pass the caller headers (not effHeaders): jar/ETag/encoding are
+          # re-injected per hop so per-URL matching stays correct and Cookie
+          # never duplicates (sync path already does this via cheaders).
+          hop = redirectHop(client, meth, url, bodySeq, userHeaders, res,
             redirectsLeft)
         except HttpError as e:
           onError(e.msg)
@@ -1379,6 +1620,69 @@ proc doRequest(client: HttpClientBase, loop: Loop, meth: HttpMethod,
     onError(e.msg)
     return nil
 
+proc shouldRetryStatus(client: HttpClientBase, meth: HttpMethod,
+    res: HttpClientResponse, retryLeft: int): bool =
+  ## 429/503 with retries left and a replayable method.
+  if retryLeft <= 0 or client.maxRetries <= 0:
+    return false
+  if res.getStatusCode() notin {Http429, Http503}:
+    return false
+  if not isIdempotent(meth) and not client.retryNonIdempotent:
+    return false
+  true
+
+proc shouldRetryTransport(client: HttpClientBase, meth: HttpMethod,
+    msg: string, retryLeft: int): bool =
+  if retryLeft <= 0 or client.maxRetries <= 0:
+    return false
+  if not isIdempotent(meth) and not client.retryNonIdempotent:
+    return false
+  isRetryableTransportError(msg)
+
+proc doRequestWithRetry(client: HttpClientBase, loop: Loop, meth: HttpMethod,
+    url: string, body: seq[byte], headers: seq[(string, string)],
+    unixSocket: string, timeoutMs: int, redirectsLeft, retryLeft,
+    attempt: int,
+    onResponse: proc(res: HttpClientResponse) {.closure.},
+    onBodyData: HttpBodyCallback,
+    onError: proc(err: string) {.closure.}) =
+  ## Redirects + transport/status retries with backoff (async path).
+  ## `body`/`headers` are owned copies safe to re-send.
+  discard doRequest(client, loop, meth, url, body, headers, unixSocket,
+      timeoutMs, redirectsLeft,
+    onResponse = proc(res: HttpClientResponse) =
+      if shouldRetryStatus(client, meth, res, retryLeft):
+        let waitMs = retryDelayMs(attempt, client.retryBackoffMs,
+          parseRetryAfterMs(res))
+        if waitMs <= 0:
+          doRequestWithRetry(client, loop, meth, url, body, headers,
+            unixSocket, timeoutMs, redirectsLeft, retryLeft - 1, attempt + 1,
+            onResponse, onBodyData, onError)
+        else:
+          discard loop.addTimer(waitMs) do (id: int):
+            doRequestWithRetry(client, loop, meth, url, body, headers,
+              unixSocket, timeoutMs, redirectsLeft, retryLeft - 1, attempt + 1,
+              onResponse, onBodyData, onError)
+        return
+      onResponse(res)
+    ,
+    onBodyData = onBodyData,
+    onError = proc(err: string) =
+      if shouldRetryTransport(client, meth, err, retryLeft):
+        let waitMs = retryDelayMs(attempt, client.retryBackoffMs)
+        if waitMs <= 0:
+          doRequestWithRetry(client, loop, meth, url, body, headers,
+            unixSocket, timeoutMs, redirectsLeft, retryLeft - 1, attempt + 1,
+            onResponse, onBodyData, onError)
+        else:
+          discard loop.addTimer(waitMs) do (id: int):
+            doRequestWithRetry(client, loop, meth, url, body, headers,
+              unixSocket, timeoutMs, redirectsLeft, retryLeft - 1, attempt + 1,
+              onResponse, onBodyData, onError)
+        return
+      onError(err)
+  )
+
 # ── Response accessors ───────────────────────────────────────────────────────
 
 proc getStatusText*(res: HttpClientResponse): lent string {.inline.} =
@@ -1388,9 +1692,27 @@ proc getHeaders*(res: HttpClientResponse): HttpHeaders {.inline.} =
   res.parser.getHeaders()
 
 proc getBody*(res: HttpClientResponse): seq[byte] {.inline.} =
+  if res.decodedReady:
+    return res.decodedBody
+  if res.fromCache and res.cachedBody.len > 0 and
+     res.getStatusCode() == Http304:
+    return res.cachedBody
   res.parser.getBody()
 
 proc getBodyString*(res: HttpClientResponse): string =
+  if res.decodedReady:
+    let b = res.decodedBody
+    if b.len == 0: return ""
+    result = newString(b.len)
+    copyMem(addr result[0], unsafeAddr b[0], b.len)
+    return result
+  if res.fromCache and res.cachedBody.len > 0 and
+     res.getStatusCode() == Http304:
+    let b = res.cachedBody
+    if b.len == 0: return ""
+    result = newString(b.len)
+    copyMem(addr result[0], unsafeAddr b[0], b.len)
+    return result
   let b = res.parser.getBody()
   if b.len == 0: return ""
   result = newString(b.len)
@@ -1547,6 +1869,11 @@ proc newAsyncHttpClient*(tlsCtx: SslContext = nil,
                          maxIdleTotal: int = DefaultMaxIdleTotal,
                          idleTimeoutMs: int = DefaultIdleTimeoutMs,
                          maxRedirects: int = 0,
+                         redirectPolicy: RedirectPolicy = rpFollow,
+                         maxRetries: int = DefaultMaxRetries,
+                         retryBackoffMs: int = DefaultRetryBackoffMs,
+                         retryNonIdempotent: bool = false,
+                         autoDecompress: bool = false,
                          proxyUrl: string = "",
                          connectTimeoutMs: int = 0,
                          readTimeoutMs: int = 0): AsyncHttpClient =
@@ -1567,6 +1894,11 @@ proc newAsyncHttpClient*(tlsCtx: SslContext = nil,
     defaultHeaders: @[],
     pool: newHttpConnPool(maxIdlePerHost, maxIdleTotal, idleTimeoutMs),
     maxRedirects: maxRedirects,
+    redirectPolicy: redirectPolicy,
+    maxRetries: maxRetries,
+    retryBackoffMs: retryBackoffMs,
+    retryNonIdempotent: retryNonIdempotent,
+    autoDecompress: autoDecompress,
     proxyUrl: proxyUrl,
     connectTimeoutMs: connectTimeoutMs,
     readTimeoutMs: readTimeoutMs,
@@ -1579,6 +1911,11 @@ proc newHttpClient*(tlsCtx: SslContext = nil, keepAlive: bool = true,
                     maxIdleTotal: int = DefaultMaxIdleTotal,
                     idleTimeoutMs: int = DefaultIdleTimeoutMs,
                     maxRedirects: int = 0,
+                    redirectPolicy: RedirectPolicy = rpFollow,
+                    maxRetries: int = DefaultMaxRetries,
+                    retryBackoffMs: int = DefaultRetryBackoffMs,
+                    retryNonIdempotent: bool = false,
+                    autoDecompress: bool = false,
                     proxyUrl: string = "",
                     connectTimeoutMs: int = 0,
                     readTimeoutMs: int = 0): HttpClient =
@@ -1594,6 +1931,11 @@ proc newHttpClient*(tlsCtx: SslContext = nil, keepAlive: bool = true,
     defaultHeaders: @[],
     pool: newHttpConnPool(maxIdlePerHost, maxIdleTotal, idleTimeoutMs),
     maxRedirects: maxRedirects,
+    redirectPolicy: redirectPolicy,
+    maxRetries: maxRetries,
+    retryBackoffMs: retryBackoffMs,
+    retryNonIdempotent: retryNonIdempotent,
+    autoDecompress: autoDecompress,
     proxyUrl: proxyUrl,
     connectTimeoutMs: connectTimeoutMs,
     readTimeoutMs: readTimeoutMs,
@@ -1654,9 +1996,11 @@ proc request*(
     else:
       fut.fail(newException(HttpError, "request did not complete"))
   try:
-    discard doRequest(client, client.loop, meth, url, body, headers,
+    doRequestWithRetry(client, client.loop, meth, url, @body,
+                        @headers,
                         unixSocket, timeoutMs,
                         min(client.maxRedirects, MaxRedirectHops),
+                        client.maxRetries, 0,
       onResponse = proc(res: HttpClientResponse) =
         resp = res
         finish()
@@ -1965,6 +2309,121 @@ streamVerb(headStream, HttpHead)
 streamVerb(patchStream, HttpPatch)
 streamVerb(optionsStream, HttpOptions)
 
+# ── Resumable Server-Sent Events ─────────────────────────────────────────────
+
+const DefaultSseRetryMs* = 3000
+  ## Reconnect delay when the server sent no `retry:` field (spec default).
+const DefaultSseMaxRetryMs* = 30_000
+  ## Cap for server-directed and default reconnect delays.
+
+type SseClient* = ref object
+  ## Resumable Server-Sent Events subscription over `requestStream`.
+  ## Reconnects forever until `close` (infinite policy): transport failures
+  ## re-establish the stream carrying `Last-Event-ID: <last seen id>`, so
+  ## the server can replay missed events. A clean end-of-stream (server
+  ## terminator) is NOT retried — `nextEvent` returns `none` once.
+  client*: AsyncHttpClient
+  meth*: HttpMethod
+  url*: string
+  headers*: seq[(string, string)]  ## user headers (cookies injected per connect)
+  unixSocket*: string
+  maxQueueBytes*: int
+  inactivityTimeoutMs*: int
+  defaultRetryMs*: int  ## delay when the server sent no `retry:` field
+  maxRetryMs*: int      ## cap for server-directed and default delays
+  lastEventId: string   ## last delivered event id (sent as Last-Event-ID)
+  serverRetryMs: int    ## last server-directed `retry:` (0 = none seen)
+  current: StreamedResponse
+  closed: bool
+
+func sseWaitMs*(defaultRetryMs, maxRetryMs, serverRetryMs: int): int {.inline.} =
+  ## Reconnect delay: the server-directed `retry:` when seen, else the
+  ## default — always capped at `maxRetryMs`.
+  min(if serverRetryMs > 0: serverRetryMs else: defaultRetryMs, maxRetryMs)
+
+proc openSseClient*(
+    client: AsyncHttpClient,
+    url: string,
+    meth: HttpMethod = HttpMethod.HttpGet,
+    headers: openArray[(string, string)] = [],
+    unixSocket: string = "",
+    maxQueueBytes: int = DefaultMaxStreamQueue,
+    inactivityTimeoutMs: int = -1,
+    lastEventId = "",
+    defaultRetryMs = DefaultSseRetryMs,
+    maxRetryMs = DefaultSseMaxRetryMs,
+): SseClient =
+  ## Create a resumable SSE subscription. No I/O happens here — the first
+  ## stream is established on the first `nextEvent` (connect errors surface
+  ## there and are retried). `lastEventId` seeds resume on the first
+  ## connect; afterwards the latest delivered id is sent automatically.
+  SseClient(client: client, meth: meth, url: url, headers: @headers,
+            unixSocket: unixSocket, maxQueueBytes: maxQueueBytes,
+            inactivityTimeoutMs: inactivityTimeoutMs, lastEventId: lastEventId,
+            defaultRetryMs: defaultRetryMs, maxRetryMs: maxRetryMs)
+
+proc lastEventId*(c: SseClient): string {.inline.} =
+  ## The latest delivered event id ("" when none seen yet).
+  c.lastEventId
+
+proc close*(c: SseClient) =
+  ## Terminate the subscription: abort the in-flight stream (in-flight
+  ## `nextEvent` calls settle with `none`) and stop reconnecting. Safe to
+  ## call after completion (no-op). Infinite policy ends here.
+  c.closed = true
+  if c.current != nil:
+    c.current.close()
+    c.current = nil
+
+proc nextEvent*(c: SseClient): Future[Option[ServerEvent]] {.async.} =
+  ## Await the next Server-Sent Event, reconnecting transparently across
+  ## transport failures (infinite until `close`). Returns `none` on clean
+  ## end-of-stream (server terminator) or after `close`; raises `HttpError`
+  ## only for errors that occur while `close`d races deliver (never for
+  ## retried failures). Each reconnect sends
+  ## `Last-Event-ID: <last delivered id>` when one is known, and waits
+  ## `sseWaitMs` (server `retry:` or default, capped) first.
+  while true:
+    if c.closed:
+      return none(ServerEvent)
+    if c.current == nil:
+      var hdrs = c.headers
+      if c.lastEventId.len > 0:
+        hdrs.add(("Last-Event-ID", c.lastEventId))
+      try:
+        c.current = await c.client.requestStream(
+          c.meth, c.url, [], hdrs, c.unixSocket,
+          c.maxQueueBytes, c.inactivityTimeoutMs)
+      except HttpError:
+        c.current = nil
+      if c.closed:
+        return none(ServerEvent)
+      if c.current == nil:
+        await sleepAsync(sseWaitMs(c.defaultRetryMs, c.maxRetryMs,
+                                   c.serverRetryMs))
+        continue
+    var ev: Option[ServerEvent]
+    try:
+      ev = await c.current.nextEvent()
+    except HttpError:
+      c.current = nil
+      if c.closed:
+        return none(ServerEvent)
+      await sleepAsync(sseWaitMs(c.defaultRetryMs, c.maxRetryMs,
+                                 c.serverRetryMs))
+      continue
+    if ev.isNone:
+      # Clean end-of-stream: the server closed the event stream
+      # deliberately — do not reconnect.
+      c.current = nil
+      return none(ServerEvent)
+    let e = ev.get
+    if e.id.len > 0:
+      c.lastEventId = e.id
+    if e.retry > 0:
+      c.serverRetryMs = e.retry
+    return ev
+
 # ── Sync API ─────────────────────────────────────────────────────────────────
 
 proc request*(
@@ -1979,43 +2438,73 @@ proc request*(
   ## Blocking HTTP request. Returns the response or raises `HttpError`.
   ## `timeoutMs`: -1 = client default, 0 = no timeout, >0 = override.
   ## Redirect hops run as an explicit loop of single-shot requests (never
-  ## nested poll loops).
-  var cmeth = meth
-  var curl = url
-  var cbody = @body
-  var cheaders = @headers
-  var hops = min(client.maxRedirects, MaxRedirectHops)
+  ## nested poll loops). Transport (closed/recv/timeout) and 429/503 retries
+  ## honour `maxRetries`/`retryBackoffMs` with `Retry-After` (idempotent
+  ## methods, or all when `retryNonIdempotent`).
+  var retryLeft = client.maxRetries
+  var attempt = 0
   while true:
-    let effHeaders = injectCookieHeaders(client, curl, cheaders)
-    var done = false
-    var resp: HttpClientResponse
-    var errMsg = ""
-    discard requestImpl(client, client.syncLoop, cmeth, curl, cbody,
-        effHeaders, unixSocket, timeoutMs,
-      onResponse = proc(res: HttpClientResponse) =
-        resp = res
-        done = true
-      ,
-      onBodyData = nil,
-      onError = proc(err: string) =
-        errMsg = err
-        done = true
-    )
-    while not done:
-      client.syncLoop.poll()
-    if errMsg.len > 0:
-      raise newException(HttpError, errMsg)
-    if resp == nil:
+    var cmeth = meth
+    var curl = url
+    var cbody = @body
+    var cheaders = @headers
+    var hops = min(client.maxRedirects, MaxRedirectHops)
+    var finalRes: HttpClientResponse = nil
+    var transportErr = ""
+    while true:
+      let effHeaders = injectBufferedHeaders(client, cmeth, curl, cheaders)
+      var done = false
+      var resp: HttpClientResponse
+      var errMsg = ""
+      discard requestImpl(client, client.syncLoop, cmeth, curl, cbody,
+          effHeaders, unixSocket, timeoutMs,
+        onResponse = proc(res: HttpClientResponse) =
+          resp = res
+          done = true
+        ,
+        onBodyData = nil,
+        onError = proc(err: string) =
+          errMsg = err
+          done = true
+      )
+      while not done:
+        client.syncLoop.poll()
+      if errMsg.len > 0:
+        transportErr = errMsg
+        break
+      if resp == nil:
+        transportErr = "request did not complete"
+        break
+      finalizeBufferedResponse(client, cmeth, curl, resp)
+      let hop = redirectHop(client, cmeth, curl, cbody, cheaders, resp, hops)
+      if not hop.follow:
+        finalRes = resp
+        break
+      cmeth = hop.meth
+      curl = hop.url
+      cbody = hop.body
+      cheaders = hop.headers
+      dec hops
+    if transportErr.len > 0:
+      if shouldRetryTransport(client, meth, transportErr, retryLeft):
+        let waitMs = retryDelayMs(attempt, client.retryBackoffMs)
+        if waitMs > 0:
+          os.sleep(waitMs)
+        dec retryLeft
+        inc attempt
+        continue
+      raise newException(HttpError, transportErr)
+    if finalRes == nil:
       raise newException(HttpError, "request did not complete")
-    extractResponseCookies(client, curl, resp)
-    let hop = redirectHop(client, cmeth, curl, cbody, cheaders, resp, hops)
-    if not hop.follow:
-      return resp
-    cmeth = hop.meth
-    curl = hop.url
-    cbody = hop.body
-    cheaders = hop.headers
-    dec hops
+    if shouldRetryStatus(client, meth, finalRes, retryLeft):
+      let waitMs = retryDelayMs(attempt, client.retryBackoffMs,
+        parseRetryAfterMs(finalRes))
+      if waitMs > 0:
+        os.sleep(waitMs)
+      dec retryLeft
+      inc attempt
+      continue
+    return finalRes
 
 proc request*(
     client: HttpClient,

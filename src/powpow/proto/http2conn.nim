@@ -18,7 +18,8 @@
 ## `OnRequestCallback` is M5 work.
 ##
 ## Deliberate simplifications, all documented at the call site:
-## - PRIORITY is validated and ignored (no scheduling).
+## - PRIORITY is validated and stored as a per-stream weight for deficit
+##   round-robin DATA scheduling (the dependency tree is not tracked).
 ## - PUSH_PROMISE is a connection error (push deferred).
 ##
 ## Request bodies spill to tempfiles past `streamThreshold` (bounded RAM);
@@ -55,6 +56,7 @@ type
     clientCb*: H2ClientCallback
     recvWindow*: int32
     sendWindow*: int32
+    weight*: int               ## DATA scheduling weight (1..256, default 16)
     bodyFile*: File            ## tempfile while a big upload spills (server)
     bodyPath*: string          ## its path ("" when buffered)
     bodyStreamed*: bool        ## body bytes went/are going to `bodyFile`
@@ -150,7 +152,13 @@ type
     goawaySent*: bool
     autotuneCap*: int32    ## per-stream receive-window growth bound
     initialWindow*: int32  ## per-stream initial receive window
+    connAutotuneCap*: int32 ## connection receive-window growth bound
+    connWindowBase*: int32  ## autotuned connection receive window
+    connZeroStalls*: int    ## consecutive saturated-window conn top-ups
     pending*: seq[H2PendingWrite]
+    pendingBytes*: int       ## queued (unframed) DATA bytes across streams
+    fragFrags*: int          ## CONTINUATION frames in the current header block
+    fragBombs*: int          ## lifetime header-block budget violations
     onRequest*: OnH2RequestCallback
     onRequestAsync*: OnAsyncH2RequestCallback
       ## Per-connection snapshot of `H2Server.asyncHandler` at accept time
@@ -192,6 +200,7 @@ type
     enableConnectProtocol*: bool  ## RFC 8441 extended CONNECT (default true)
     autotuneCap*: int          ## per-stream receive-window growth bound
     initialWindow*: int32      ## per-stream initial receive window
+    connAutotuneCap*: int      ## connection receive-window growth bound
     draining*: bool            ## graceful shutdown in progress
     drainTimer: TimerId        ## force-close deadline while draining
     drainChecker: TimerId      ## completion poll while draining
@@ -211,6 +220,21 @@ const
     ## Spill request bodies past this size (mirrors H1 MinStreamBodySize).
   H2AutotuneCap* = 4 * 1024 * 1024
     ## Receive-window autotune ceiling (flow-control growth bound).
+  H2MaxPendingBytes* {.intdefine.} = 16 * 1024 * 1024
+    ## Cap for queued (unframed) response DATA per connection: a stalled
+    ## peer (tiny/closed windows) cannot grow `pending` without bound.
+    ## Exceeding it resets the stream (INTERNAL_ERROR). Tune with
+    ## `-d:H2MaxPendingBytes=<bytes>`.
+  H2MaxBlockFrags* {.intdefine.} = 128
+    ## Max CONTINUATION frames per header block: more fragments than this
+    ## is a flood, not a header (each fragment carries at least the 9-byte
+    ## frame header against the byte budget too). Tune with
+    ## `-d:H2MaxBlockFrags=<n>`.
+  H2FragBombLimit* {.intdefine.} = 2
+    ## Header-block budget violations before the connection dies: the first
+    ## kills only the offending stream (COMPRESSION_ERROR), the Nth is a
+    ## connection error (COMPRESSION_ERROR + GOAWAY). Tune with
+    ## `-d:H2FragBombLimit=<n>`.
   H2WindowTopUpAt = 32768
   H2SniffCap = 8192
   H2SendBufCap* {.intdefine.} = 65536
@@ -335,6 +359,17 @@ proc discardStreamBody(stream: H2Stream) {.gcsafe.}
 
 # ── Connection / stream teardown ────────────────────────────────────
 
+proc purgePending(h2: H2Conn, sid: int32) {.gcsafe.} =
+  ## Drop queued bytes for a retired stream so the pending-bytes cap
+  ## accounting stays exact (flushPending otherwise only meets them lazily).
+  var i = 0
+  while i < h2.pending.len:
+    if h2.pending[i].sid == sid:
+      h2.pendingBytes -= h2.pending[i].data.len - h2.pending[i].offset
+      h2.pending.delete(i)
+    else:
+      inc i
+
 proc connError(h2: H2Conn, code: H2ErrorCode) =
   ## Connection error: GOAWAY + TCP close. Idempotent.
   ## The GOAWAY must reach the peer before the socket tears down: an abortive
@@ -373,6 +408,7 @@ proc streamError(h2: H2Conn, sid: int32, code: H2ErrorCode) =
     h2.streams[sid].discardStreamBody()
     h2.streams.del(sid)
     dec h2.openCount
+  h2.purgePending(sid)
   if h2.state != CsClosed:
     h2.stageFrame(encodeRstStream(sid, code))
   h2.maybeDrain()
@@ -382,21 +418,43 @@ proc closeStream(h2: H2Conn, sid: int32) =
     h2.streams[sid].discardStreamBody()
     h2.streams.del(sid)
     dec h2.openCount
+  h2.purgePending(sid)
   h2.maybeDrain()
+
+proc queuePending(h2: H2Conn, sid: int32, data: seq[byte], offset: int,
+                  endStream: bool): bool =
+  ## Append an owned queue entry, enforcing the pending-bytes cap. Returns
+  ## false when the cap would blow: the stream is reset (INTERNAL_ERROR)
+  ## and its other queued bytes are dropped.
+  let queued = data.len - offset
+  if h2.pendingBytes + queued > H2MaxPendingBytes:
+    h2.streamError(sid, H2InternalError)
+    h2.purgePending(sid)
+    return false
+  h2.pending.add(H2PendingWrite(sid: sid, data: data, offset: offset,
+                                endStream: endStream))
+  h2.pendingBytes += queued
+  true
 
 proc sendWindowUpdate(h2: H2Conn, sid: int32, increment: uint32) =
   h2.stageFrame(encodeWindowUpdate(sid, increment))
 
 proc topUpRecv(h2: H2Conn, sid: int32, stream: H2Stream) =
   ## Restore connection- and stream-level receive windows past the
-  ## threshold so well-behaved senders never stall. The stream window
-  ## autotunes: when a sender keeps the pipe full (two consecutive
-  ## top-ups from below two max-frames), the window doubles up to
-  ## `autotuneCap` — bulk uploads converge on fewer WINDOW_UPDATEs without
-  ## unbounded per-stream receive buffering.
+  ## threshold so well-behaved senders never stall. Both levels autotune:
+  ## when a sender keeps the pipe full (two consecutive top-ups from below
+  ## two max-frames), the window doubles up to its cap — bulk uploads
+  ## converge on fewer WINDOW_UPDATEs without unbounded receive buffering.
   if h2.recvWindow < H2WindowTopUpAt:
-    let inc = uint32(H2DefaultWindowSize - int(h2.recvWindow))
-    h2.recvWindow = H2DefaultWindowSize
+    if h2.recvWindow < 2 * h2.peerMaxFrame:
+      inc h2.connZeroStalls
+      if h2.connZeroStalls >= 2:
+        h2.connZeroStalls = 0
+        h2.connWindowBase = min(h2.connWindowBase * 2, h2.connAutotuneCap)
+    else:
+      h2.connZeroStalls = 0
+    let inc = uint32(int(h2.connWindowBase) - int(h2.recvWindow))
+    h2.recvWindow = h2.connWindowBase
     h2.sendWindowUpdate(0, inc)
   if stream.recvWindow < H2WindowTopUpAt:
     if stream.recvWindow < 2 * h2.peerMaxFrame:
@@ -471,48 +529,85 @@ proc handleSettings(h2: H2Conn, f: H2Frame) =
 {.push gcsafe.}
 
 proc flushPending(h2: H2Conn) =
-  ## Drain queued DATA while connection and stream windows allow.
-  ## Order is preserved: the head blocks the queue. Frames are staged
-  ## straight into `sendBuf` (no per-chunk frame allocation).
-  while h2.pending.len > 0:
+  ## Drain queued DATA with deficit round-robin across backlogged streams
+  ## (RFC 7540 §5.3, flat weights — no dependency tree): each stream sends
+  ## up to `weight/16` max-frames per round. Per-stream byte order is
+  ## preserved; a stream stalled on its own window never blocks other
+  ## streams (only connection-window exhaustion stops the drain). Frames are
+  ## staged straight into `sendBuf` (no per-chunk frame allocation).
+  if h2.pending.len == 0:
+    return
+  # Prune retired streams up front (their bytes are dropped, cap refunded).
+  var k = 0
+  while k < h2.pending.len:
+    if h2.streams.hasKey(h2.pending[k].sid):
+      inc k
+    else:
+      h2.pendingBytes -= h2.pending[k].data.len - h2.pending[k].offset
+      h2.pending.delete(k)
+  if h2.pending.len == 0:
+    h2.checkSendCap()
+    return
+  # Backlogged streams in first-appearance order (stable across rounds).
+  var order: seq[int32] = @[]
+  for p in h2.pending:
+    if p.sid notin order:
+      order.add(p.sid)
+  var madeProgress = true
+  while madeProgress and h2.pending.len > 0:
     if h2.state == CsClosed:
       return
-    var head = h2.pending[0]
-    if not h2.streams.hasKey(head.sid):
-      h2.pending.delete(0)
-      continue
-    let stream = h2.streams[head.sid]
-    let avail = min([h2.sendWindow, stream.sendWindow,
-                     int32(h2.peerMaxFrame)])
-    if avail <= 0:
-      return
-    let n = min(avail, int32(head.data.len - head.offset))
-    let last = head.offset + int(n) == head.data.len and head.endStream
-    var flags: uint8 = 0
-    if last:
-      flags = flags or H2FlagEndStream
-    markStaged(h2)
-    encodeFrameInto(h2.sendBuf, 0, flags, head.sid,
-      head.data.toOpenArray(head.offset, head.offset + int(n) - 1))
-    h2.sendWindow -= n
-    stream.sendWindow -= n
-    head.offset += int(n)
-    if head.offset >= head.data.len:
-      h2.pending.delete(0)
-      if last and h2.streams.hasKey(head.sid):
-        # Mirror sendDataChunked: only a half-closed (remote) stream is
-        # done; otherwise we are half-closed (local) and still expect
-        # the peer's END_STREAM (client request path).
-        if h2.streams[head.sid].state == HsHalfClosedRemote:
-          h2.closeStream(head.sid)
+    madeProgress = false
+    if h2.sendWindow <= 0:
+      break # connection window blocks every stream
+    for sid in order:
+      if h2.state == CsClosed or h2.sendWindow <= 0:
+        break
+      if not h2.streams.hasKey(sid):
+        continue
+      let stream = h2.streams[sid]
+      var quantum = max(1, stream.weight * h2.peerMaxFrame div 16)
+      while quantum > 0:
+        if h2.sendWindow <= 0:
+          break
+        var idx = -1
+        for i in 0 ..< h2.pending.len:
+          if h2.pending[i].sid == sid:
+            idx = i
+            break
+        if idx < 0:
+          break # stream drained this round
+        var head = h2.pending[idx]
+        let avail = min([h2.sendWindow, stream.sendWindow,
+                         int32(h2.peerMaxFrame), int32(quantum)])
+        if avail <= 0:
+          break # stream window shut: next stream, same round
+        let n = min(avail, int32(head.data.len - head.offset))
+        let last = head.offset + int(n) == head.data.len and head.endStream
+        var flags: uint8 = 0
+        if last:
+          flags = flags or H2FlagEndStream
+        markStaged(h2)
+        encodeFrameInto(h2.sendBuf, 0, flags, head.sid,
+          head.data.toOpenArray(head.offset, head.offset + int(n) - 1))
+        h2.sendWindow -= n
+        stream.sendWindow -= n
+        h2.pendingBytes -= int(n)
+        quantum -= int(n)
+        madeProgress = true
+        head.offset += int(n)
+        if head.offset >= head.data.len:
+          h2.pending.delete(idx)
+          if last and h2.streams.hasKey(head.sid):
+            # Mirror sendDataChunked: only a half-closed (remote) stream is
+            # done; otherwise we are half-closed (local) and still expect
+            # the peer's END_STREAM (client request path).
+            if h2.streams[head.sid].state == HsHalfClosedRemote:
+              h2.closeStream(head.sid)
+            else:
+              h2.streams[head.sid].state = HsHalfClosedLocal
         else:
-          h2.streams[head.sid].state = HsHalfClosedLocal
-    else:
-      # Keep draining while window allows (like sendDataChunked): parking
-      # after one frame per WINDOW_UPDATE deadlocks against autotuned
-      # (large-window, sparse-update) peers. Progress is guaranteed —
-      # every pass sends at least one byte.
-      h2.pending[0] = head
+          h2.pending[idx] = head
   h2.checkSendCap()
 
 proc sendDataChunked(h2: H2Conn, sid: int32, body: openArray[byte],
@@ -531,8 +626,9 @@ proc sendDataChunked(h2: H2Conn, sid: int32, body: openArray[byte],
       var owned = newSeq[byte](body.len - offset)
       if owned.len > 0:
         copyMem(addr owned[0], unsafeAddr body[offset], owned.len)
-      h2.pending.add(H2PendingWrite(sid: sid, data: owned, offset: 0,
-                                    endStream: endStream))
+      # Cap-checked queueing: a stalled peer cannot grow `pending` without
+      # bound (a tripped cap resets the stream inside queuePending).
+      discard h2.queuePending(sid, owned, 0, endStream)
       return
     let n = min(avail, int32(body.len - offset))
     let last = offset + int(n) == body.len and endStream
@@ -642,8 +738,7 @@ proc endStreamData(h2: H2Conn, sid: int32) =
   ## staged immediately.
   for p in h2.pending:
     if p.sid == sid:
-      h2.pending.add(H2PendingWrite(sid: sid, data: @[], offset: 0,
-                                   endStream: true))
+      discard h2.queuePending(sid, @[], 0, true)
       return
   h2.stageFrame(encodeData(sid, emptyH2Body, endStream = true))
   if h2.streams.hasKey(sid):
@@ -992,6 +1087,39 @@ proc fragBlockTooBig(h2: H2Conn, addLen: int): bool {.inline.} =
   ## RAM at ~2x budget instead of unbounded (CONTINUATION bomb).
   h2.fragBuf.len + addLen > h2.maxHeaderList + H2DefaultMaxFrameSize
 
+proc failClientStream*(h2: H2Conn, sid: int32, err: string,
+                       code = H2Cancelled)
+  ## Forward: RST the stream and deliver exactly one error to its callback
+  ## (defined below, next to finishClientStream).
+
+proc fragBomb(h2: H2Conn, sid: int32) =
+  ## Header-block budget blown (bytes or fragment count): drop the block and
+  ## refuse the stream. The Nth lifetime offense (H2FragBombLimit) kills the
+  ## connection instead — one oversize block is a client bug, a repeat is a
+  ## flood. A legit block never trips this: completed blocks are checked
+  ## against maxHeaderList exactly (431 path), so only wire that could never
+  ## decode cleanly lands here.
+  inc h2.fragBombs
+  h2.fragStream = -1
+  h2.fragEndStream = false
+  h2.fragFrags = 0
+  if h2.fragBombs >= H2FragBombLimit:
+    h2.connError(H2CompressionError)
+  else:
+    h2.streamError(sid, H2CompressionError)
+
+proc fragBombClient(h2: H2Conn, sid: int32) =
+  ## Client-role twin of fragBomb: fail the response stream (exact-once
+  ## callback), kill the connection on repeat offenses.
+  inc h2.fragBombs
+  h2.fragStream = -1
+  h2.fragEndStream = false
+  h2.fragFrags = 0
+  if h2.fragBombs >= H2FragBombLimit:
+    h2.connError(H2CompressionError)
+  else:
+    h2.failClientStream(sid, "header block too large", H2CompressionError)
+
 proc decodeFragBlock(h2: H2Conn, sid: int32,
                      decoded: var seq[HpackHeader]): bool =
   ## HPACK-decode `fragBuf`. Returns false after raising a stream error.
@@ -1008,21 +1136,38 @@ proc decodeFragBlock(h2: H2Conn, sid: int32,
     return false
   true
 
+proc headersWeight(h2: H2Conn, sid: int32, fragment: var seq[byte]): int =
+  ## Strip PRIORITY octets from a HEADERS fragment, returning the scheduling
+  ## weight (1..256, default 16 when absent). Connection-errors on a short
+  ## block or self-dependency — the caller must bail when `h2.state ==
+  ## CsClosed` afterwards. The dependency tree itself is not tracked (flat
+  ## weighted fair queueing); the exclusive bit is ignored.
+  if fragment.len < 5:
+    h2.connError(H2ProtocolError)
+    return 16
+  let dep = int32(((uint32(fragment[0]) and 0x7F) shl 24) or
+                  (uint32(fragment[1]) shl 16) or
+                  (uint32(fragment[2]) shl 8) or uint32(fragment[3]))
+  if dep == sid:
+    h2.connError(H2ProtocolError)
+    return 16
+  let w = max(1, int(fragment[4]))
+  fragment = if fragment.len == 5: @[] else: fragment[5 .. ^1]
+  w
+
 proc handleHeaders(h2: H2Conn, f: H2Frame) =
   if h2.fragStream >= 0:
     h2.connError(H2ProtocolError)  # HEADERS mid-CONTINUATION
     return
   let sid = f.streamId
   var fragment = f.payload
+  var priWeight = -1
   if (f.flags and H2FlagPriority) != 0:
-    # PRIORITY data rides the first 5 octets; validated, then ignored.
-    if fragment.len < 5:
-      h2.connError(H2ProtocolError)
+    # PRIORITY data rides the first 5 octets: validated + stripped here,
+    # weight applied once the target stream is validated below.
+    priWeight = h2.headersWeight(sid, fragment)
+    if h2.state == CsClosed:
       return
-    if fragment.len == 5:
-      fragment = @[]
-    else:
-      fragment = fragment[5 .. ^1]
   if h2.streams.hasKey(sid):
     # Trailer block on a half-closed (remote) stream.
     let stream = h2.streams[sid]
@@ -1030,6 +1175,8 @@ proc handleHeaders(h2: H2Conn, f: H2Frame) =
        (f.flags and H2FlagEndStream) == 0:
       h2.connError(H2ProtocolError)
       return
+    if priWeight >= 0:
+      stream.weight = priWeight
     if (f.flags and H2FlagEndHeaders) != 0:
       h2.fragBuf = fragment
       var decoded: seq[HpackHeader]
@@ -1047,12 +1194,11 @@ proc handleHeaders(h2: H2Conn, f: H2Frame) =
       stream.lastActiveMs = monoMs()
       h2.fragStream = sid
       h2.fragBuf = fragment
+      h2.fragFrags = 0
       if h2.fragBlockTooBig(0):
-        # First fragment alone exceeds the block budget: reset the fragment
-        # state and refuse the stream (COMPRESSION_ERROR, RFC 7540 §4.3).
-        h2.fragStream = -1
-        h2.fragEndStream = false
-        h2.streamError(sid, H2CompressionError)
+        # First fragment alone exceeds the block budget: refuse the stream
+        # (COMPRESSION_ERROR, RFC 7540 §4.3). Counted: repeats kill the conn.
+        h2.fragBomb(sid)
         return
       h2.fragEndStream = true
     return
@@ -1077,6 +1223,7 @@ proc handleHeaders(h2: H2Conn, f: H2Frame) =
                         recvWindow: h2.initialWindow,
                         sendWindow: h2.peerInitWindow,
                         lastActiveMs: monoMs(),
+                        weight: (if priWeight >= 0: priWeight else: 16),
                         windowBase: h2.initialWindow)
   h2.streams[sid] = stream
   inc h2.openCount
@@ -1104,11 +1251,10 @@ proc handleHeaders(h2: H2Conn, f: H2Frame) =
   else:
     h2.fragStream = sid
     h2.fragBuf = fragment
+    h2.fragFrags = 0
     if h2.fragBlockTooBig(0):
       # First fragment alone exceeds the block budget (see above).
-      h2.fragStream = -1
-      h2.fragEndStream = false
-      h2.streamError(sid, H2CompressionError)
+      h2.fragBomb(sid)
       return
     h2.fragEndStream = (f.flags and H2FlagEndStream) != 0
 
@@ -1117,14 +1263,18 @@ proc handleContinuation(h2: H2Conn, f: H2Frame) =
     h2.connError(H2ProtocolError)
     return
   let sid = f.streamId
+  inc h2.fragFrags
+  if h2.fragFrags > H2MaxBlockFrags:
+    # CONTINUATION flood: far more fragments than any legitimate header
+    # block needs. Same bomb path as the byte-budget blowout.
+    h2.fragBomb(sid)
+    return
   let wasTrailer = h2.streams.hasKey(sid) and
     h2.streams[sid].reqHeaders.len > 0
   if h2.fragBlockTooBig(f.payload.len):
     # CONTINUATION bomb: block budget exceeded mid-block. Drop the fragment
     # state and refuse the stream instead of buffering further.
-    h2.fragStream = -1
-    h2.fragEndStream = false
-    h2.streamError(sid, H2CompressionError)
+    h2.fragBomb(sid)
     return
   appendBytes(h2.fragBuf, f.payload)
   if (f.flags and H2FlagEndHeaders) == 0:
@@ -1352,6 +1502,7 @@ proc openClientStream*(h2: H2Conn, headers: seq[HpackHeader],
                         recvWindow: h2.initialWindow,
                         sendWindow: h2.peerInitWindow,
                         lastActiveMs: monoMs(),
+                        weight: 16,
                         windowBase: h2.initialWindow)
   h2.streams[sid] = stream
   inc h2.openCount
@@ -1363,7 +1514,7 @@ proc openClientStream*(h2: H2Conn, headers: seq[HpackHeader],
   sid
 
 proc failClientStream*(h2: H2Conn, sid: int32, err: string,
-                       code = H2Cancelled) =
+                       code: H2ErrorCode) =
   ## RST the stream and deliver exactly one error to its callback.
   if not h2.streams.hasKey(sid):
     return
@@ -1446,7 +1597,12 @@ proc handleClientHeaders(h2: H2Conn, f: H2Frame) =
   h2.fragBuf = fragment
   if (f.flags and H2FlagEndHeaders) == 0:
     h2.fragStream = sid
+    h2.fragFrags = 0
     h2.fragEndStream = (f.flags and H2FlagEndStream) != 0
+    if h2.fragBlockTooBig(0):
+      # First response fragment alone exceeds the budget: same bomb path
+      # as the server role (fail this stream, kill the conn on repeats).
+      h2.fragBombClient(sid)
     return
   h2.fragEndStream = false
   if not h2.decodeFragBlockResp(sid):
@@ -1464,6 +1620,13 @@ proc handleClientContinuation(h2: H2Conn, f: H2Frame) =
   let sid = f.streamId
   if not h2.streams.hasKey(sid) or h2.streams[sid].clientCb == nil:
     h2.connError(H2ProtocolError)
+    return
+  inc h2.fragFrags
+  if h2.fragFrags > H2MaxBlockFrags:
+    h2.fragBombClient(sid)
+    return
+  if h2.fragBlockTooBig(f.payload.len):
+    h2.fragBombClient(sid)
     return
   let stream = h2.streams[sid]
   let firstBlock = stream.respHeaders.len == 0
@@ -1591,6 +1754,27 @@ proc handleGoaway(h2: H2Conn, f: H2Frame) =
     h2.state = CsClosed
     h2.conn.close()
 
+proc handlePriority(h2: H2Conn, f: H2Frame) =
+  ## PRIORITY (RFC 7540 §6.2): length and stream 0 already rejected by the
+  ## codec. Stores the weight for deficit-round-robin DATA scheduling; the
+  ## dependency tree is intentionally not tracked. Unknown (idle or retired)
+  ## streams are ignored — their weight defaults to 16 at creation.
+  var dep: int32
+  var w: uint8
+  try:
+    let dec = f.decodePriority()
+    dep = dec.depId
+    w = dec.weight
+  except H2Error as e:
+    h2.connError(e.code)
+    return
+  if dep == f.streamId:
+    h2.connError(H2ProtocolError)  # streams cannot depend on themselves
+    return
+  let stream = h2.streams.getOrDefault(f.streamId)
+  if stream != nil:
+    stream.weight = max(1, int(w))
+
 proc handleFrame(h2: H2Conn, f: H2Frame) =
   let clientRole = h2.role == H2ClientRole
   case f.rawType
@@ -1600,7 +1784,7 @@ proc handleFrame(h2: H2Conn, f: H2Frame) =
   of 1:
     if clientRole: h2.handleClientHeaders(f)
     else: h2.handleHeaders(f)
-  of 2: discard  # PRIORITY validated by the codec; no scheduling (deferred).
+  of 2: h2.handlePriority(f)  # validated by the codec; weight stored.
   of 3:
     if clientRole: h2.handleClientRst(f)
     else: h2.handleRst(f)
@@ -1722,6 +1906,7 @@ proc handleUpgrade(h2: H2Conn): bool =
                         recvWindow: h2.initialWindow,
                         sendWindow: h2.peerInitWindow,
                         lastActiveMs: monoMs(),
+                        weight: 16,
                         windowBase: h2.initialWindow)
   stream.reqHeaders.add(HpackHeader(name: ":method", value: meth))
   stream.reqHeaders.add(HpackHeader(name: ":path", value: target))
@@ -1873,12 +2058,17 @@ proc newH2Conn*(conn: Connection, role: H2Role,
                 streamThreshold = H2DefaultStreamThreshold,
                 connectProtocol = true,
                 autotuneCap = H2AutotuneCap,
-                initialWindow = H2DefaultWindowSize): H2Conn =
+                initialWindow = H2DefaultWindowSize,
+                connAutotuneCap = H2AutotuneCap): H2Conn =
   ## `autotuneCap` bounds per-stream receive-window growth (clamped to
   ## `H2DefaultWindowSize..H2MaxWindowSize`); `initialWindow` is the
   ## per-stream starting receive window (clamped to `1..H2MaxWindowSize`).
+  ## `connAutotuneCap` bounds connection-level receive-window growth
+  ## (clamped to `H2DefaultWindowSize..H2MaxWindowSize`).
   let cap = int32(min(max(autotuneCap, H2DefaultWindowSize), H2MaxWindowSize))
   let initWin = int32(min(max(initialWindow, 1), H2MaxWindowSize))
+  let ccap = int32(min(max(connAutotuneCap, H2DefaultWindowSize),
+                       H2MaxWindowSize))
   H2Conn(conn: conn, role: role, state: CsSniff,
          parser: newH2FrameParser(),
          encCtx: newHpackContext(), decCtx: newHpackContext(),
@@ -1895,7 +2085,10 @@ proc newH2Conn*(conn: Connection, role: H2Role,
           connectProtocol: connectProtocol, peerEnableConnect: false,
           peerAckedSettings: false,
           goawayReceived: false, goawaySent: false, pending: @[],
+          pendingBytes: 0, fragFrags: 0, fragBombs: 0,
           autotuneCap: cap, initialWindow: initWin,
+          connAutotuneCap: ccap, connWindowBase: H2DefaultWindowSize,
+          connZeroStalls: 0,
           onRequest: onRequest, onSettingsApplied: nil, alpnChecked: false,
           sendBuf: @[], sendStaged: false, huffScratch: @[])
 
@@ -1910,13 +2103,15 @@ proc newH2Server*(loop: Loop, handler: OnH2RequestCallback,
                 streamThreshold = H2DefaultStreamThreshold,
                 enableConnectProtocol = true,
                 autotuneCap = H2AutotuneCap,
-                initialWindow = H2DefaultWindowSize): H2Server =
+                initialWindow = H2DefaultWindowSize,
+                connAutotuneCap = H2AutotuneCap): H2Server =
   ## Create an h2c server, or an
   ## Create an h2c server, or an `h2` (TLS) server when `sslCtx` is given.
   ## A TLS server advertises ALPN `["h2"]` only: peers negotiating anything
   ## else are closed after the handshake (H1 fallback on the same port is
   ## future work).
   ## `autotuneCap`/`initialWindow` tune per-stream receive-window growth;
+  ## `connAutotuneCap` bounds the connection-level window the same way;
   ## see `newH2Conn`.
   let s = H2Server(loop: loop, ownsLoop: false, handler: handler, sslCtx: sslCtx,
                    conns: initTable[int, H2Conn](64),
@@ -1926,6 +2121,7 @@ proc newH2Server*(loop: Loop, handler: OnH2RequestCallback,
                    streamThreshold: streamThreshold,
                    enableConnectProtocol: enableConnectProtocol,
                    autotuneCap: autotuneCap,
+                   connAutotuneCap: connAutotuneCap,
                    initialWindow: int32(min(max(initialWindow, 1),
                                             H2MaxWindowSize)))
   loop.ensureH2FlushHook()
@@ -1940,7 +2136,7 @@ proc newH2Server*(loop: Loop, handler: OnH2RequestCallback,
       let h2 = newH2Conn(conn, H2ServerRole, s.handler, s.maxConcurrent,
                          s.maxHeaderList, s.maxBody, s.streamThreshold,
                          s.enableConnectProtocol, s.autotuneCap,
-                         int(s.initialWindow))
+                         int(s.initialWindow), s.connAutotuneCap)
       h2.onRequestAsync = s.asyncHandler
       s.conns[conn.fd.int] = h2
     ,
@@ -2105,7 +2301,8 @@ proc newH2Server*(handler: OnH2RequestCallback,
                   streamThreshold = H2DefaultStreamThreshold,
                   enableConnectProtocol = true,
                   autotuneCap = H2AutotuneCap,
-                  initialWindow = H2DefaultWindowSize): H2Server =
+                  initialWindow = H2DefaultWindowSize,
+                  connAutotuneCap = H2AutotuneCap): H2Server =
   ## Create an h2c server with its own internal event loop.
   ## `run` drives it; `close` frees it. Use `getLoop`
   ## to share the loop with other subsystems.
@@ -2114,7 +2311,7 @@ proc newH2Server*(handler: OnH2RequestCallback,
     result = newH2Server(loop, handler, maxConcurrent,
                          maxHeaderList, maxBody, sslCtx, streamTimeoutMs,
                          streamThreshold, enableConnectProtocol,
-                         autotuneCap, initialWindow)
+                         autotuneCap, initialWindow, connAutotuneCap)
     result.ownsLoop = true
   except CatchableError:
     loop.close()
@@ -2129,14 +2326,15 @@ proc newAsyncH2Server*(loop: Loop, handler: OnAsyncH2RequestCallback,
                        streamThreshold = H2DefaultStreamThreshold,
                        enableConnectProtocol = true,
                        autotuneCap = H2AutotuneCap,
-                       initialWindow = H2DefaultWindowSize): H2Server =
+                       initialWindow = H2DefaultWindowSize,
+                       connAutotuneCap = H2AutotuneCap): H2Server =
   ## Create an H2 server on the given loop, intended for async handlers.
   ## Same type as `newH2Server` — async is a serving mode, not a distinct
   ## type (mirrors `newHttpServer` / `newAsyncHttpServer`).
   result = newH2Server(loop, nil, maxConcurrent,
                        maxHeaderList, maxBody, sslCtx, streamTimeoutMs,
                        streamThreshold, enableConnectProtocol,
-                       autotuneCap, initialWindow)
+                       autotuneCap, initialWindow, connAutotuneCap)
   result.asyncHandler = handler
 
 proc newAsyncH2Server*(handler: OnAsyncH2RequestCallback,
@@ -2148,7 +2346,8 @@ proc newAsyncH2Server*(handler: OnAsyncH2RequestCallback,
                        streamThreshold = H2DefaultStreamThreshold,
                        enableConnectProtocol = true,
                        autotuneCap = H2AutotuneCap,
-                       initialWindow = H2DefaultWindowSize): H2Server =
+                       initialWindow = H2DefaultWindowSize,
+                       connAutotuneCap = H2AutotuneCap): H2Server =
   ## Owned-loop variant of `newAsyncH2Server`: `runAsync`/`startAsync`
   ## drive it and `close` frees the loop on exit, mirroring `run`.
   let loop = newLoop()
@@ -2157,7 +2356,7 @@ proc newAsyncH2Server*(handler: OnAsyncH2RequestCallback,
                               maxHeaderList, maxBody, sslCtx,
                               streamTimeoutMs, streamThreshold,
                               enableConnectProtocol, autotuneCap,
-                              initialWindow)
+                              initialWindow, connAutotuneCap)
     result.ownsLoop = true
   except CatchableError:
     loop.close()

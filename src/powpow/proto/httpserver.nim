@@ -404,6 +404,7 @@ func statusText(code: HttpCode): string {.inline.} =
   of 100: "Continue"
   of 101: "Switching Protocols"
   of 102: "Processing"
+  of 103: "Early Hints"
   of 200: "OK"
   of 201: "Created"
   of 202: "Accepted"
@@ -797,7 +798,9 @@ proc sendFile*(res: HttpResponse, path: string;
                req: HttpRequest = default(HttpRequest);
                closeConn = true,
                contentDisposition = true,
-               skipRange = false) =
+               skipRange = false,
+               contentEncoding = "",
+               mimeOverride = "") =
   ## Send a file for download using zero-copy when possible.
   ## Adds `Content-Disposition: attachment; filename="..."` when `contentDisposition` is true.
   ## Supports HTTP Range requests when `req` is provided.
@@ -805,8 +808,13 @@ proc sendFile*(res: HttpResponse, path: string;
   ## the transfer; false keeps the connection alive.
   ## `skipRange` bypasses Range header parsing (used when upper layer
   ## already decided Range should not be honored via If-Range).
+  ## `contentEncoding` marks the bytes as pre-encoded (e.g. a `.gz`/`.br`
+  ## sidecar): Range is skipped, `Content-Encoding` is emitted, and the
+  ## `Content-Type` comes from `mimeOverride` (or `path` when empty).
   {.gcsafe.}:
     if res.sent: return
+
+    let preEncoded = contentEncoding.len > 0
 
     let fileFd = openFileRead(path)
     if fileFd < 0:
@@ -823,7 +831,7 @@ proc sendFile*(res: HttpResponse, path: string;
     var rangeLen = fileSize
     var status = Http200
 
-    if not skipRange and req != default(HttpRequest):
+    if not preEncoded and not skipRange and req != default(HttpRequest):
       # Zero-alloc range lookup: no header-table materialization, and
       # parseRange folds case inline (no toLowerAscii copy).
       let rangeVal = req.getHeaderValue("range")
@@ -854,7 +862,7 @@ proc sendFile*(res: HttpResponse, path: string;
     # below. Falls out of the block to identity whenever any gate fails.
     block compressFile:
       let srv = res.server
-      if not srv.compressEnabled:
+      if preEncoded or not srv.compressEnabled:
         break compressFile
       if status != Http200 or rangeLen < srv.compressMinLen:
         break compressFile
@@ -970,14 +978,29 @@ proc sendFile*(res: HttpResponse, path: string;
 
     hdrAdd(hdrBuf, p, "Accept-Ranges: bytes\r\n", 22)
 
-    let ext = getFileExt(path)
+    let mimeSource = if mimeOverride.len > 0: mimeOverride else: path
+    let ext = getFileExt(mimeSource)
     let mimeType = if isExtension(ext): getMimeType(ext).get() else: "application/octet-stream"
     hdrAdd(hdrBuf, p, "Content-Type: ", 14)
     hdrAdd(hdrBuf, p, mimeType)
     hdrAdd(hdrBuf, p, "\r\n", 2)
 
+    var skipVaryPre = -1
+    if preEncoded:
+      hdrAdd(hdrBuf, p, "Content-Encoding: ", 18)
+      hdrAdd(hdrBuf, p, contentEncoding)
+      hdrAdd(hdrBuf, p, "\r\n", 2)
+      let vv = gzipVaryValue(res)
+      if vv.len > 0:
+        skipVaryPre = findRespHeader(res, "vary")
+        hdrAdd(hdrBuf, p, "Vary: ", 6)
+        hdrAdd(hdrBuf, p, vv)
+        hdrAdd(hdrBuf, p, "\r\n", 2)
+
     if contentDisposition:
-      let (_, fileName, _) = path.splitFile()
+      # Pre-encoded sidecars keep the original download name (app.js, not
+      # app.js.gz) so the client saves the decoded filename.
+      let (_, fileName, _) = (if preEncoded: mimeSource else: path).splitFile()
       hdrEnsure(hdrBuf, p, 43 + fileName.len + 3)
       writeDisposition(cast[ptr UncheckedArray[byte]](addr hdrBuf[0]), fileName, p)
 
@@ -985,7 +1008,11 @@ proc sendFile*(res: HttpResponse, path: string;
     hdrAdd(hdrBuf, p, connHeader)
     hdrAdd(hdrBuf, p, "\r\n", 2)
 
-    for (k, v) in res.headers:
+    for i in 0 ..< res.headers.len:
+      if i == skipVaryPre:
+        continue # re-emitted merged above
+      let k = res.headers[i][0]
+      let v = res.headers[i][1]
       hdrAdd(hdrBuf, p, k)
       hdrAdd(hdrBuf, p, ": ", 2)
       hdrAdd(hdrBuf, p, v)
@@ -1232,6 +1259,219 @@ proc sendError*(res: HttpResponse, code: HttpCode, msg: string = "") =
   res.close()
   res.send(if msg.len > 0: msg else: statusText(code))
 
+proc markSent*(res: HttpResponse) {.inline.}
+  ## Forward: marks the response sent without writing bytes (used by
+  ## upgrade/tunnel handlers that send the response manually; defined
+  ## below next to getConn).
+
+proc earlyHints*(res: HttpResponse, link: string) =
+  ## Send one `103 Early Hints` interim response advertising `link`
+  ## (e.g. `"</style.css>; rel=preload; as=style"`). The final response is
+  ## still sent normally afterwards with `send`/`sendFile`/streams — this
+  ## only flushes an interim header block and never marks the response sent.
+  ## No-op once the final response went out, when the connection is gone, or
+  ## for an empty link. May be called several times (one 103 per call).
+  if res.sent or res.conn == nil or res.conn.state != Connected:
+    return
+  if link.len == 0:
+    return
+  let head = "HTTP/1.1 103 Early Hints\r\nLink: " & link & "\r\n\r\n"
+  discard res.conn.send(head)
+
+proc earlyHints*(res: HttpResponse, headers: openArray[(string, string)]) =
+  ## `103 Early Hints` with explicit headers instead of a single `Link`
+  ## value. `res.headers` set via `res.header()` are NOT included — they
+  ## belong to the final response. Same no-op guards as the `link` overload.
+  if res.sent or res.conn == nil or res.conn.state != Connected:
+    return
+  var head = "HTTP/1.1 103 Early Hints\r\n"
+  for (k, v) in headers:
+    head.add(k & ": " & v & "\r\n")
+  head.add("\r\n")
+  discard res.conn.send(head)
+
+# ── Session teardown (forward declarations) ───────────────────────────────────
+
+proc removeSession*(server: HttpServer, conn: Connection)
+  ## Detach `conn` from session tracking and recycle its state (defined
+  ## below, next to markIdle). Declared early for SseStream.close/drain
+  ## and the CONNECT tunnel.
+proc closeStale(server: HttpServer, ctx: ConnHttp)
+  ## Shut an idle/stalled session (defined below, next to the sweep).
+proc maybeDrained(server: HttpServer) {.gcsafe.}
+  ## Fire the drain callback once the last session is gone (defined below).
+
+# ── CONNECT tunnel ───────────────────────────────────────────────────────────
+
+type
+  ConnectTunnel* = ref object
+    ## A live CONNECT tunnel: raw bidirectional pipe between the client
+    ## that sent `CONNECT` and the upstream it names. Peer-close driven —
+    ## closing either side tears the pair down. Not tracked by the server
+    ## after `startConnectTunnel` detaches the session (same as an upgraded
+    ## WebSocket): on a borrowed loop it lives until a peer closes it.
+    client*: Connection
+    upstream*: Connection
+    pending*: seq[byte]  ## client bytes buffered until upstream connects
+    closed*: bool
+
+const MaxTunnelPending* = 1 * 1024 * 1024
+  ## Per-tunnel cap for client bytes buffered while upstream connects.
+
+proc closeTunnel*(t: ConnectTunnel) {.gcsafe.} =
+  ## Tear a tunnel down (idempotent): closes both sides.
+  if t == nil or t.closed: return
+  t.closed = true
+  if t.upstream != nil and t.upstream.state != Closed:
+    t.upstream.close()
+  if t.client != nil and t.client.state != Closed:
+    t.client.close()
+
+proc parseConnectAuthority*(target: string): tuple[host: string, port: int,
+    ok: bool] {.gcsafe.} =
+  ## Split CONNECT authority-form `host:port` (bare IPv6 `[::1]:443` ok).
+  ## Returns ok=false for missing/garbage ports.
+  var host = ""
+  var portStr = ""
+  if target.startsWith('['):
+    let c = target.find(']')
+    if c < 0 or c + 2 > target.high or target[c + 1] != ':':
+      return ("", 0, false)
+    host = target[1 ..< c]
+    portStr = target[c + 2 .. ^1]
+  else:
+    let colon = target.rfind(':')
+    if colon <= 0:
+      return ("", 0, false)
+    host = target[0 ..< colon]
+    portStr = target[colon + 1 .. ^1]
+  if host.len == 0:
+    return ("", 0, false)
+  try:
+    let port = parseInt(portStr)
+    if port <= 0 or port > 65535:
+      return ("", 0, false)
+    (host, port, true)
+  except ValueError:
+    ("", 0, false)
+
+proc startConnectTunnel*(res: HttpResponse, targetHost: string,
+    targetPort: int): bool {.discardable, gcsafe.} =
+  ## Answer `CONNECT` with `200 Connection Established`, detach the
+  ## connection from HTTP session tracking, and pipe raw bytes between the
+  ## client and `targetHost:targetPort` until either side closes. Bytes
+  ## already read past the CONNECT headers (pipelined tunnel data) are
+  ## carried to the upstream. Upstream is plain TCP.
+  ## Returns false when the response already went out or the connection is
+  ## gone (caller should `sendError`). Use with `parseConnectAuthority`
+  ## on the request target (`req.getPath()` for CONNECT).
+  if res.sent: return false
+  let conn = res.conn
+  if conn == nil or conn.state != Connected: return false
+  discard conn.send("HTTP/1.1 200 Connection Established\r\n\r\n")
+  if conn.state != Connected: return false
+  # Everything below runs on the loop thread (sync handler context) and
+  # tunnel state never crosses threads — same contract as websocketUpgrade,
+  # whose body is likewise wrapped (loop.register pattern included).
+  {.gcsafe.}:
+    let server = res.server
+    res.markSent()
+    # Leftover bytes already read past the CONNECT headers belong to the
+    # tunnel stream: carry them to the upstream on connect.
+    var head: seq[byte] = @[]
+    let ctx = if conn.data != nil: cast[ConnHttp](conn.data) else: nil
+    if ctx != nil and ctx.parser != nil:
+      let p = ctx.parser
+      if p.headerEnd >= 0 and p.bufLen > p.headerEnd:
+        head = p.buf[p.headerEnd ..< p.bufLen]
+    if server != nil:
+      server.removeSession(conn)
+    let t = ConnectTunnel(client: conn, pending: move(head))
+    let loop = if server != nil: server.loop else: conn.loop
+    # Raw client pump (mirrors the WebSocket re-register: replacing the
+    # watcher is safe, unregistering first would orphan in-flight reads).
+    conn.loop.register(conn.fd.int, {Read}, edgeTriggered = true,
+      callback = proc(fd: int, ev: set[EventType]) =
+        if t.closed: return
+        if Error in ev and Read notin ev:
+          closeTunnel(t)
+          return
+        if Write in ev:
+          # Buffered bytes toward the client (upstream onData used send):
+          # flush, then drop Write interest again.
+          if t.client.flushWriteBuffer():
+            if t.client.state == Connected:
+              t.client.loop.modify(fd, {Read})
+            else:
+              closeTunnel(t)
+              return
+        if Read in ev or Hup in ev:
+          var buf: array[65536, byte]
+          while true:
+            var n = -1
+            when defined(windows):
+              n = t.client.loop.platform.getReadData(t.client.fd.int,
+                cast[ptr UncheckedArray[byte]](addr buf[0]), buf.len)
+              if n < 0:
+                break # completion in flight; the next one re-enters here
+            else:
+              if t.client.tlsState == TlsActive:
+                n = t.client.tlsRead(addr buf[0], buf.len)
+                if n == -2:
+                  break
+              else:
+                n = sockRecv(t.client.fd, addr buf[0], buf.len)
+            if n > 0:
+              if t.upstream != nil:
+                discard t.upstream.send(buf.toOpenArray(0, n - 1))
+              else:
+                if t.pending.len + n > MaxTunnelPending:
+                  closeTunnel(t)
+                  return
+                let off = t.pending.len
+                t.pending.setLen(off + n)
+                copyMem(addr t.pending[off], addr buf[0], n)
+            elif n == 0:
+              closeTunnel(t)
+              return
+            else:
+              when defined(windows):
+                break
+              else:
+                if sockWouldBlock():
+                  break
+                if sockInterrupted():
+                  continue
+                closeTunnel(t)
+                return
+    )
+    # Outbound dial: same-thread by construction (see note above).
+    {.cast(gcsafe).}:
+      loop.connect(targetHost, targetPort,
+        onConnect = proc(upstream: Connection) =
+          if t.closed or t.client.state == Closed:
+            upstream.close()
+            return
+          t.upstream = upstream
+          if t.pending.len > 0:
+            discard upstream.send(t.pending)
+            t.pending.setLen(0)
+        ,
+        onData = proc(upstream: Connection, data: openArray[byte]) =
+          if t.closed or t.client.state == Closed:
+            return
+          discard t.client.send(data)
+        ,
+        onClose = proc(upstream: Connection) =
+          closeTunnel(t)
+        ,
+        onError = proc(err: string) =
+          # Upstream unreachable: the 200 already went out, so just tear down
+          # (the client sees a close, like a refused tunnel).
+          closeTunnel(t)
+      )
+  true
+
 proc getConn*(res: HttpResponse): Connection {.inline.} =
   ## Get the underlying TCP connection. Used by protocol upgrade
   ## handlers (e.g. WebSocket) that need direct access to the socket.
@@ -1244,16 +1484,6 @@ proc markSent*(res: HttpResponse) {.inline.} =
   ## Mark this response as sent without writing any bytes.
   ## Used by upgrade handlers that send the response manually.
   res.sent = true
-
-# ── Session teardown (forward declarations) ───────────────────────────────────
-
-proc removeSession*(server: HttpServer, conn: Connection)
-  ## Detach `conn` from session tracking and recycle its state (defined
-  ## below, next to markIdle). Declared early for SseStream.close/drain.
-proc closeStale(server: HttpServer, ctx: ConnHttp)
-  ## Shut an idle/stalled session (defined below, next to the sweep).
-proc maybeDrained(server: HttpServer) {.gcsafe.}
-  ## Fire the drain callback once the last session is gone (defined below).
 
 # ── Chunked / SSE streaming ───────────────────────────────────────────────────
 
@@ -2976,13 +3206,24 @@ proc withinRoot*(root, path: string): bool =
   ## True when `path` is `root` itself or sits directly under it.
   path == root or path.startsWith(root & "/")
 
+proc tryServePrecompressed*(res: HttpResponse, req: HttpRequest,
+    filePath: string, closeConn = false,
+    contentDisposition = false): bool
+  ## Forward: serves a `.br`/`.gz` sidecar when negotiable (defined below,
+  ## next to the Accept-Encoding helpers).
+
 proc serveStatic*(res: HttpResponse, req: HttpRequest,
                   urlPrefix: string, fsRoot: string,
-                  indexFiles: openArray[string] = ["index.html", "index.htm"]): bool =
+                  indexFiles: openArray[string] = ["index.html", "index.htm"],
+                  precompressed: bool = false): bool =
   ## Serve static files from `fsRoot` for requests whose path starts with `urlPrefix`.
   ## Path traversal protection: rejects paths containing ".." or "~".
   ## Returns true if the file was served, false if not found (caller should send 404).
   ## Zero-copy: uses `sendFile` internally, no body buffering.
+  ##
+  ## With `precompressed = true`, a `file.br` / `file.gz` sidecar is served
+  ## (with `Content-Encoding`) when the client accepts it — the on-disk
+  ## equivalent of on-the-fly compression, without the per-request CPU cost.
   ##
   ## The prefix is matched at a path-component boundary: urlPrefix="/static"
   ## serves "/static/..." but NOT the sibling-prefix path "/staticx/...".
@@ -3004,6 +3245,8 @@ proc serveStatic*(res: HttpResponse, req: HttpRequest,
     for index in indexFiles:
       let indexPath = fsRoot / index
       if fileExists(indexPath):
+        if precompressed and tryServePrecompressed(res, req, indexPath):
+          return true
         res.sendFile(indexPath, req, closeConn = false, contentDisposition = false)
         return true
     return false
@@ -3020,11 +3263,15 @@ proc serveStatic*(res: HttpResponse, req: HttpRequest,
     for index in indexFiles:
       let indexPath = fullPath / index
       if fileExists(indexPath):
+        if precompressed and tryServePrecompressed(res, req, indexPath):
+          return true
         res.sendFile(indexPath, req, closeConn = false, contentDisposition = false)
         return true
     return false
   if not fileExists(fullPath):
     return false
+  if precompressed and tryServePrecompressed(res, req, fullPath):
+    return true
   res.sendFile(fullPath, req, closeConn = false, contentDisposition = false)
   return true
 
@@ -3034,13 +3281,117 @@ func headerValue(headers: HttpHeaders, key: string): string {.inline.} =
   else:
     result = ""
 
+func acceptsEncodingToken*(v, token: string): bool =
+  ## True when an `Accept-Encoding` value allows `token` (or `*`) with q > 0.
+  ## An explicit `token;q=0` refuses even when `*` is present.
+  ## Case-insensitive, whitespace-tolerant; unparsable qvalues count as q=1.
+  let tok = token.toLowerAscii()
+  var tokQ = -1.0
+  var starQ = -1.0
+  for part in v.split(','):
+    var name = part
+    var q = 1.0
+    let sc = part.find(';')
+    if sc >= 0:
+      name = part[0 ..< sc]
+      let low = part.toLowerAscii()
+      let qp = low.find("q=")
+      if qp >= 0:
+        try:
+          q = parseFloat(part[qp + 2 .. ^1].strip())
+        except ValueError:
+          q = 1.0
+    name = name.strip().toLowerAscii()
+    if name == tok:
+      tokQ = q
+    elif name == "*":
+      starQ = q
+  if tokQ >= 0.0:
+    return tokQ > 0.0
+  if starQ >= 0.0:
+    return starQ > 0.0
+  false
+
+proc tryServePrecompressed*(res: HttpResponse, req: HttpRequest,
+    filePath: string, closeConn = false,
+    contentDisposition = false): bool =
+  ## Serve `filePath.br` / `filePath.gz` when the client accepts that
+  ## encoding (br preferred when both match) and the sidecar exists.
+  ## Returns false when identity should be served instead (no match, no
+  ## sidecar, Range present, or non-GET). Never raises: I/O races fall
+  ## back to identity.
+  if req == default(HttpRequest):
+    return false
+  if req.httpMethod != HttpGet:
+    return false
+  if req.getHeaderValue("range").len > 0:
+    return false # ranges address the identity body
+  let ae = req.getHeaderValue("accept-encoding")
+  if ae.len == 0:
+    return false
+  var variant = ""
+  var encoding = ""
+  if acceptsEncodingToken(ae, "br") and fileExists(filePath & ".br"):
+    variant = filePath & ".br"
+    encoding = "br"
+  elif acceptsEncodingToken(ae, "gzip") and fileExists(filePath & ".gz"):
+    variant = filePath & ".gz"
+    encoding = "gzip"
+  else:
+    return false
+  # Conditional support against the sidecar (low-level sendFile emits no
+  # ETag itself): mirrors serveFile's strong-validator scheme.
+  try:
+    let vFd = openFileRead(variant)
+    if vFd >= 0:
+      var vSize = getFileSize(vFd)
+      closeFile(vFd)
+      if vSize >= 0:
+        let vMtime = getLastModificationTime(variant)
+        let vETag = "\"" & $vSize & "-" & $vMtime.toUnix & "\""
+        let vMTimeStr = format(vMtime, "ddd, dd MMM yyyy HH:mm:ss") & " GMT"
+        let inm = req.getHeaderValue("if-none-match")
+        if inm.len > 0 and (inm == "*" or inm == vETag):
+          res.status(Http304)
+          res.header("ETag", vETag)
+          res.header("Last-Modified", vMTimeStr)
+          res.header("Accept-Ranges", "bytes")
+          res.send()
+          return true
+        if inm.len == 0:
+          let ims = req.getHeaderValue("if-modified-since")
+          if ims.len > 0:
+            try:
+              let since = parse(ims, "ddd, dd MMM yyyy HH:mm:ss 'GMT'", utc())
+              if vMtime <= since.toTime:
+                res.status(Http304)
+                res.header("ETag", vETag)
+                res.header("Last-Modified", vMTimeStr)
+                res.header("Accept-Ranges", "bytes")
+                res.send()
+                return true
+            except:
+              discard
+        res.header("ETag", vETag)
+        res.header("Last-Modified", vMTimeStr)
+  except CatchableError:
+    discard
+  try:
+    res.sendFile(variant, req, closeConn = closeConn,
+                 contentDisposition = contentDisposition, skipRange = true,
+                 contentEncoding = encoding, mimeOverride = filePath)
+  except CatchableError:
+    return false
+  true
+
 proc serveFile*(res: HttpResponse, req: HttpRequest, path: string;
                 fsRoot: string = "";
                 contentType: string = "";
                 attach: bool = false;
                 etag: string = "";
                 lastModified: string = "";
-                chunkSize: int64 = 0): bool =
+                chunkSize: int64 = 0;
+                precompressed: bool = false): bool =
   ## High-level static file serving with resume download support.
   ## Handles Range, If-Range, If-None-Match, If-Modified-Since, and ETag.
   ## Zero-copy: uses sendFile internally (sendfile syscall).
@@ -3050,6 +3401,8 @@ proc serveFile*(res: HttpResponse, req: HttpRequest, path: string;
   ## file size and mtime. When `fsRoot` is set, path traversal
   ## attempts are rejected with 403.
   ## `chunkSize > 0` enables byte-limited streaming for media seeking.
+  ## With `precompressed = true`, a `path.br` / `path.gz` sidecar is served
+  ## when the client accepts it (ETag/304 handled against the sidecar).
   {.gcsafe.}:
     if res.sent: return true
 
@@ -3068,6 +3421,9 @@ proc serveFile*(res: HttpResponse, req: HttpRequest, path: string;
       if not withinRoot(resolveReal(fsRoot), resolveReal(path)):
         res.status(Http403).header("Content-Type", "text/plain; charset=utf-8").send("Forbidden")
         return true
+
+    if precompressed and chunkSize == 0 and tryServePrecompressed(res, req, path):
+      return true
 
     let fileFd = openFileRead(path)
     if fileFd < 0:
