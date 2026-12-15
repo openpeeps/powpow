@@ -1,15 +1,16 @@
 ## tests/test_h2_pendingcap.nim — pending-DATA cap (1c.2, second half).
 ##
-## Compiled with a tiny cap (`-d:H2MaxPendingBytes=65536`): a 256 KiB
-## response against a 64 KiB window queues far past the cap, so the stream
-## is reset (INTERNAL_ERROR) while the connection stays healthy for the
-## next stream. Run: `nim c -d:H2MaxPendingBytes=65536 -r tests/test_h2_pendingcap.nim`.
+## response far larger than `H2MaxPendingBytes` (whatever it is compiled
+## with — default 16 MiB) against a 64 KiB window queues past the cap, so
+## the stream is reset (INTERNAL_ERROR) while the connection stays healthy
+## for the next stream. Runs under plain `nim c -r` like every other suite.
 import ../src/powpow
 import ../src/powpow/proto/[http2, http2conn]
 import ./h2peer
 import std/[unittest, tables]
 
-const BigLen = 256 * 1024
+const BigLen = H2MaxPendingBytes + 131072
+  ## Well past the cap even after the first window (64 KiB) stages inline.
 
 proc capHandler(req: H2Request, res: H2Response) {.gcsafe.} =
   {.gcsafe.}:
@@ -21,8 +22,6 @@ proc capHandler(req: H2Request, res: H2Response) {.gcsafe.} =
       res.send("small-ok")
 
 test "pending_cap_resets_stream_conn_healthy":
-  static:
-    assert H2MaxPendingBytes == 65536
   let loop = newLoop()
   let srv = newH2Server(loop, capHandler)
   srv.listen("127.0.0.1", 30110)
