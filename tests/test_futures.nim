@@ -32,6 +32,15 @@ suite "futures + async/await core":
       return 7
     check waitFor(go()) == 7
 
+  test "sleepAsync(0) does not complete synchronously":
+    # Contract: ms <= 0 is a macrotask-style yield (deferred queue), never
+    # an immediate completion. The future must still be pending right
+    # after the call, and settle once the loop turns.
+    let f = sleepAsync(0)
+    check not f.finished
+    waitFor(f)
+    check f.finished
+
   test "exceptions propagate through await":
     proc boom(): Future[int] {.async.} =
       raise newException(ValueError, "kaboom")
