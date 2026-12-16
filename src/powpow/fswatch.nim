@@ -5,11 +5,12 @@
 #          https://github.com/openpeeps/powpow
 
 
-## Monitors file/directory changes using kqueue (macOS/BSD), inotify (Linux),
-## or polling (Windows). Integrates with the powpow event loop.
+## Monitors file/directory changes using kqueue (macOS/BSD), inotify
+## (Linux), or ReadDirectoryChangesW (Windows directories; polling
+## fallback for single files). Integrates with the powpow event loop.
 ##
-## `recursive` opts into recursive directory snapshots (Windows polling
-## always snapshots; kqueue/inotify watch only `path` itself for now).
+## `recursive` opts into recursive watching (Windows native honors it;
+## kqueue/inotify watch only `path` itself for now).
 ## `debounceMs` coalesces rapid bursts: 0 (default) delivers immediately,
 ## preserving the historic behavior; >0 batches events per interval.
 
@@ -20,7 +21,18 @@ when defined(macosx) or defined(bsd):
 elif defined(linux):
   import std/posix
 elif defined(windows):
-  import std/[os, tables, times]
+  import std/[os, tables, times, unicode]
+
+  type
+    WinHANDLE* = pointer
+    WinDWORD* = uint32
+    WinBOOL* = int32
+    WinOverlapped* = object
+      Internal: uint64
+      InternalHigh: uint64
+      Offset: WinDWORD
+      OffsetHigh: WinDWORD
+      hEvent: WinHANDLE
 
 type
   FileSystemEvent* = enum
@@ -52,6 +64,13 @@ type
     elif defined(windows):
       pollTimer: TimerId
       snapshot: Table[string, tuple[mtimeNs: int64, size: int64]]
+      # Native ReadDirectoryChangesW state (directories only).
+      nativeDir: bool
+      dirHandle: WinHANDLE
+      ovl: ptr WinOverlapped
+      buf: ptr UncheckedArray[byte]
+      bufSize: int
+      readPending: bool
 
 when defined(macosx) or defined(bsd):
   const
@@ -136,6 +155,104 @@ proc fireDebounced(w: FileWatcher, ev: set[FileSystemEvent]) =
 when defined(windows):
   const WinPollIntervalMs* = 100
 
+  # ── Win32 directory-change plumbing ─────────────────────────────────────────
+  # ReadDirectoryChangesW is posted overlapped and reaped by a 10ms loop
+  # timer (the loop's fd watcher cannot drive a directory handle). The
+  # kernel buffers changes between polls; each completed read batch is
+  # parsed into the same event sets the other backends produce.
+  proc createFileW(name: pointer, access: WinDWORD, share: WinDWORD,
+                   sa: pointer, creation: WinDWORD, flags: WinDWORD,
+                   templateFile: WinHANDLE): WinHANDLE {.
+    importc: "CreateFileW", stdcall, dynlib: "kernel32".}
+  proc readDirectoryChangesW(h: WinHANDLE, buf: pointer, nBufferLength: WinDWORD,
+                             watchSubtree: WinBOOL, notifyFilter: WinDWORD,
+                             bytesReturned: ptr WinDWORD,
+                             overlapped: ptr WinOverlapped): WinBOOL {.
+    importc: "ReadDirectoryChangesW", stdcall, dynlib: "kernel32".}
+  proc getOverlappedResult(h: WinHANDLE, overlapped: ptr WinOverlapped,
+                           bytesReturned: ptr WinDWORD, wait: WinBOOL): WinBOOL {.
+    importc: "GetOverlappedResult", stdcall, dynlib: "kernel32".}
+  proc cancelIoEx(h: WinHANDLE, overlapped: ptr WinOverlapped): WinBOOL {.
+    importc: "CancelIoEx", stdcall, dynlib: "kernel32".}
+  proc closeHandleWin(h: WinHANDLE): WinBOOL {.
+    importc: "CloseHandle", stdcall, dynlib: "kernel32".}
+  proc getLastErrorWin(): cint {.
+    importc: "GetLastError", stdcall, dynlib: "kernel32".}
+
+  const
+    WinNotifyFilter = 0x0001'u32 or 0x0002'u32 or 0x0004'u32 or
+                      0x0008'u32 or 0x0010'u32 or 0x0040'u32
+    ERROR_IO_PENDING_W = 997
+
+  proc toWideFs(s: string): seq[uint16] =
+    for r in s.runes:
+      let v = int32(r)
+      if v > 0xFFFF:
+        let u = v - 0x10000
+        result.add uint16(0xD800 + (u shr 10))
+        result.add uint16(0xDC00 + (u and 0x3FF))
+      else:
+        result.add uint16(v)
+    result.add 0
+
+  proc parseDirBuffer(w: FileWatcher, nbytes: int) =
+    var ev: set[FileSystemEvent] = {}
+    var off = 0
+    while off + 16 <= nbytes:
+      let nextOff = cast[ptr uint32](addr w.buf[off])[]
+      let action = cast[ptr uint32](addr w.buf[off + 4])[]
+      case action
+      of 1: ev.incl fseCreated
+      of 2: ev.incl fseDeleted
+      of 3: ev.incl fseModified
+      of 4, 5: ev.incl fseRenamed
+      else: discard
+      if nextOff == 0:
+        break
+      off += nextOff.int
+    if ev != {}:
+      fireDebounced(w, ev)
+
+  proc postReadDir(w: FileWatcher): bool =
+    if w.dirHandle == nil:
+      return false
+    zeroMem(w.ovl, sizeof(w.ovl[]))
+    var returned: WinDWORD = 0
+    let ok = readDirectoryChangesW(w.dirHandle, cast[pointer](w.buf),
+      w.bufSize.WinDWORD, if w.recursive: WinBOOL(1) else: WinBOOL(0),
+      WinNotifyFilter, addr returned, w.ovl)
+    if ok != 0:
+      w.readPending = false
+      if returned > 0:
+        parseDirBuffer(w, returned.int)
+      return true
+    if getLastErrorWin() == ERROR_IO_PENDING_W:
+      w.readPending = true
+      return true
+    w.readPending = false
+    false
+
+  proc dirTick(w: FileWatcher) =
+    if w.dirHandle == nil:
+      return
+    if not w.readPending:
+      discard postReadDir(w)
+      return
+    var returned: WinDWORD = 0
+    if getOverlappedResult(w.dirHandle, w.ovl, addr returned, 0) == 0:
+      if getLastErrorWin() == ERROR_IO_PENDING_W:
+        return
+      # Watch died (directory deleted / handle invalid): surface and stop.
+      w.readPending = false
+      fireDebounced(w, {fseRevoke})
+      discard closeHandleWin(w.dirHandle)
+      w.dirHandle = nil
+      return
+    w.readPending = false
+    if returned > 0:
+      parseDirBuffer(w, returned.int)
+    discard postReadDir(w)
+
   proc snapOne(path: string, t: var Table[string, tuple[mtimeNs: int64, size: int64]]) =
     try:
       let fi = getFileInfo(path)
@@ -182,9 +299,9 @@ proc newFileWatcher*(loop: Loop, path: string,
                      callback: FileWatcherCb,
                      recursive = false,
                      debounceMs = 0): FileWatcher =
-  ## Watch `path`. `recursive` snapshots subtrees (Windows polling honors it
-  ## today; kqueue/inotify watch only `path` itself). `debounceMs` coalesces
-  ## bursts (0 = immediate, historic behavior).
+  ## Watch `path`. `recursive` watches subtrees (Windows native and
+  ## polling honor it; kqueue/inotify watch only `path` itself).
+  ## `debounceMs` coalesces bursts (0 = immediate, historic behavior).
   when defined(macosx) or defined(bsd):
     let fileFd = posix.open(path, O_EVTONLY, 0)
     if fileFd < 0:
@@ -256,19 +373,39 @@ proc newFileWatcher*(loop: Loop, path: string,
         off += sizeof(InotifyEvent) + ie.len.int
 
   elif defined(windows):
-    result = FileWatcher(
-      loop: loop, ownsLoop: false, path: path, callback: callback,
-      recursive: recursive, debounceMs: debounceMs,
-      snapshot: initTable[string, tuple[mtimeNs: int64, size: int64]]())
-    snapPath(path, recursive, result.snapshot)
-    let w = result
-    w.pollTimer = loop.addInterval(WinPollIntervalMs) do (id: int):
-      var cur = initTable[string, tuple[mtimeNs: int64, size: int64]]()
-      snapPath(w.path, w.recursive, cur)
-      let ev = diffSnap(w.snapshot, cur)
-      w.snapshot = cur
-      if ev != {}:
-        fireDebounced(w, ev)
+    if dirExists(path):
+      # Native directory watch: overlapped ReadDirectoryChangesW
+      # reaped by a 10ms loop timer.
+      var widePath = toWideFs(path)
+      let hnd = createFileW(cast[pointer](addr widePath[0]), 1, 7, nil, 3,
+                            0x02000000.WinDWORD, nil)
+      if hnd == nil or cast[uint](hnd) == cast[uint](-1):
+        return nil
+      result = FileWatcher(
+        loop: loop, ownsLoop: false, path: path, callback: callback,
+        recursive: recursive, debounceMs: debounceMs,
+        nativeDir: true, dirHandle: hnd, bufSize: 65536)
+      result.ovl = cast[ptr WinOverlapped](allocShared0(sizeof(WinOverlapped)))
+      result.buf = cast[ptr UncheckedArray[byte]](allocShared0(65536))
+      let w = result
+      discard postReadDir(w)
+      w.pollTimer = loop.addInterval(10) do (id: int):
+        dirTick(w)
+    else:
+      # Single-file fallback: snapshot polling (unchanged behavior).
+      result = FileWatcher(
+        loop: loop, ownsLoop: false, path: path, callback: callback,
+        recursive: recursive, debounceMs: debounceMs,
+        snapshot: initTable[string, tuple[mtimeNs: int64, size: int64]]())
+      snapPath(path, recursive, result.snapshot)
+      let w = result
+      w.pollTimer = loop.addInterval(WinPollIntervalMs) do (id: int):
+        var cur = initTable[string, tuple[mtimeNs: int64, size: int64]]()
+        snapPath(w.path, w.recursive, cur)
+        let ev = diffSnap(w.snapshot, cur)
+        w.snapshot = cur
+        if ev != {}:
+          fireDebounced(w, ev)
 
   else:
     discard
@@ -317,6 +454,20 @@ proc close*(w: FileWatcher) =
       if w.loop != nil and not w.loop.closed:
         w.loop.cancelTimer(w.pollTimer)
       w.pollTimer = TimerId(0)
+    if w.nativeDir:
+      if w.dirHandle != nil:
+        discard cancelIoEx(w.dirHandle, w.ovl)
+        var returned: WinDWORD = 0
+        discard getOverlappedResult(w.dirHandle, w.ovl, addr returned, 1)
+        discard closeHandleWin(w.dirHandle)
+        w.dirHandle = nil
+      if w.buf != nil:
+        deallocShared(w.buf)
+        w.buf = nil
+      if w.ovl != nil:
+        deallocShared(w.ovl)
+        w.ovl = nil
+      w.readPending = false
   if w.ownsLoop and w.loop != nil and not w.loop.closed:
     if w.loop.isRunning():
       w.loop.stop()
