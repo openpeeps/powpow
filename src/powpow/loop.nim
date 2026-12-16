@@ -1171,17 +1171,13 @@ proc callSoonThreadsafe*(loop: Loop, cb: Callback): AsyncHandle =
   ## meant to run off-thread. Delivery is `postToLoop` with coalesced wake.
   result = AsyncHandle(loop: loop)
   let h = result
+  # Slow-callback timing for posted callbacks lives in drainPosted
+  # (uniform for plain postToLoop and this wrapper); timing here too
+  # would double-report the same callback.
   loop.postToLoop(proc() =
     if h.cancelled or h.fired: return
     h.fired = true
-    if loop.slowThresholdMs > 0:
-      let t0 = monoMs()
-      cb()
-      let dt = monoMs() - t0
-      if dt >= loop.slowThresholdMs and loop.slowCb != nil:
-        loop.slowCb("postToLoop", dt)
-    else:
-      cb())
+    cb())
 
 proc cancel*(h: AsyncHandle) =
   ## Best-effort cancel. Safe from any thread.
@@ -1540,13 +1536,14 @@ proc timerTimeout(loop: Loop; now: int64): int =
 # ── internal: process deferred ───────────────────────────────────────────────
 
 proc processDeferred(loop: Loop) {.inline.} =
-  # Run only the callbacks queued before this iteration began. A callback may
+  # Run only the callbacks queued before this drain began. A callback may
   # re-defer itself (e.g. armRead/armAccept retrying a ring-full submission);
-  # running those re-deferrals in the SAME iteration livelocks: the retry can
-  # never claim an SQE slot because the ring is only drained by `submit` at the
-  # end of this iteration, so it defers itself again and `while len > 0` spins
-  # forever. New deferrals are drained on the next poll iteration, after the
-  # ring has been submitted.
+  # running those re-deferrals in the SAME drain livelocks: the retry can
+  # never claim an SQE slot because the ring is only drained by `submit`
+  # later in this iteration, so it defers itself again and `while len > 0`
+  # spins forever. New deferrals are drained on the next drain — the
+  # post-I/O drain later in this poll (after submit on io_uring), or the
+  # next poll iteration.
   let count = loop.deferred.len
   var i = 0
   while i < count:
@@ -1574,8 +1571,8 @@ proc drainPosted(loop: Loop) {.inline.} =
   var hasWork = false
   withLock(loop.postedLock):
     if loop.postedCbs.len + loop.postedCount > 0:
-      batch = loop.postedCbs
-      loop.postedCbs.setLen(0)
+      batch = move(loop.postedCbs)
+      loop.postedCbs = @[]
       head = loop.postedHead
       loop.postedHead = nil
       loop.postedCount = 0
@@ -1605,7 +1602,14 @@ proc drainPosted(loop: Loop) {.inline.} =
     cur = nxt
   for cb in batch:
     bumpStat(loop, postedRun)
-    cb()
+    if loop.slowThresholdMs > 0:
+      let t0 = monoMs()
+      cb()
+      let dt = monoMs() - t0
+      if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+        loop.slowCb("postToLoop", dt)
+    else:
+      cb()
 
 # ── internal: sweep dead watchers ────────────────────────────────────────────
 
@@ -1826,8 +1830,16 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
         else:
           w.callback(w.fd, pev[].events)
   if loop.stopFlag: return
-  # Continuations scheduled during I/O run before post-wait timers so a
-  # settled future does not wait a full extra turn.
+  # Deferred and posted work queued by I/O callbacks drains here, in
+  # the same turn instead of waiting for the next poll() call's
+  # top-of-turn drain (each drain is a snapshot taken at entry, so
+  # re-queued work still waits for a later drain and nothing can
+  # livelock); the single microtask drain after them batches their
+  # continuations with the I/O callbacks' own, before post-wait timers,
+  # so a settled future does not wait a full extra turn. That keeps
+  # the per-poll microtask bound at three drains.
+  processDeferred(loop)
+  drainPosted(loop)
   loop.drainMicrotasks()
 
   if loop.totalTimers > 0:

@@ -181,6 +181,28 @@ test "slow hook disabled by default":
   doAssert slowHits == 0
   lp.close()
 
+test "slow hook fires once on slow posted callback":
+  let lp = newLoop()
+  var hits = 0
+  var lastName = ""
+  lp.setSlowHook(5, proc(name: string, ms: int64) =
+    inc hits
+    lastName = name)
+  lp.postToLoop(proc() = sleep(15))
+  discard lp.addTimer(30) do (id: int):
+    lp.stop()
+  lp.run()
+  doAssert hits == 1, $hits
+  doAssert lastName == "postToLoop", lastName
+  # callSoonThreadsafe delivery is timed by drainPosted too: exactly one
+  # further hit, not a double report from wrapper plus drain.
+  discard lp.callSoonThreadsafe(proc() = sleep(15))
+  discard lp.addTimer(30) do (id: int):
+    lp.stop()
+  lp.run()
+  doAssert hits == 2, $hits
+  lp.close()
+
 test "lag hook fires when pre-wait work delays loop past deadline":
   let lp = newLoop()
   doAssert lp.info().lagMs == 0, $lp.info().lagMs
@@ -306,6 +328,31 @@ when defined(linux) or defined(macosx) or defined(bsd):
     lp.poll(0)
     doAssert got, "ready fd event stranded behind selector-skip"
     doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    discard posix.close(fds[0])
+    discard posix.close(fds[1])
+    lp.close()
+
+when (defined(linux) or defined(macosx) or defined(bsd)) and not iouEnabled:
+  test "deferred and posted work from I/O callbacks runs same poll":
+    # The post-I/O drain runs deferred/posted work queued by fd
+    # callbacks in the same poll() turn, instead of deferring it to
+    # the next poll() call's top-of-turn drain.
+    let lp = newLoop()
+    var fds: array[2, cint]
+    doAssert posix.pipe(fds) == 0, "pipe() failed"
+    var deferredRan = false
+    var postedRan = false
+    lp.register(fds[0].int, {Read}) do (fd: int, ev: set[EventType]):
+      var buf: array[8, byte]
+      discard posix.read(fd.cint, addr buf[0], 8)
+      lp.unregister(fd)
+      lp.deferCall(proc() = deferredRan = true)
+      lp.postToLoop(proc() = postedRan = true)
+    var one: byte = 1
+    discard posix.write(fds[1], addr one, 1)
+    lp.poll(0)
+    doAssert deferredRan, "deferred work from I/O callback waited a turn"
+    doAssert postedRan, "posted work from I/O callback waited a turn"
     discard posix.close(fds[0])
     discard posix.close(fds[1])
     lp.close()
