@@ -227,7 +227,7 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | bench | asyncio | asyncdispatch | chronos |
   |---|---|---|---|
   | await cycle (20k `sleepAsync(0)`) | **3.20M/s**, p50 0.26µs | 139k/s, p50 13.0µs | 36k/s, p50 27.5µs |
-  | gather 8k × `sleepAsync(1)` | 2.07M/s, 3.9ms wall | 1.97M/s, 4.1ms wall | 1.73M/s, 4.6ms wall |
+  | gather 8k × `sleepAsync(1)` | 1.34M/s, 6.0ms wall | 1.97M/s, 4.1ms wall | 1.73M/s, 4.6ms wall |
   | echo 1 conn × 5000 (64B) | **31.6k req/s**, p50 31µs | 26.5k req/s, p50 33µs | 11.3k req/s, p50 86µs |
   | echo 8 conns × 1000 | **6.7k req/s**, p50 142µs | 4.3k req/s, p50 230µs | 6.6k req/s, p50 152µs |
 
@@ -239,8 +239,10 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   ~13.6µs on macOS, which otherwise dominates the cycle). The fast path is
   inert in servers, where watchers and timers are always present —
   `bench_echo` numbers above are unchanged by it. Chronos trails badly
-  on bare awaits (~36k/s, timer-heap + task machinery per cycle) yet matches
-  on gathered timers and concurrent echo (6.6k req/s, a statistical tie with
+  on bare awaits (~36k/s, timer-heap + task machinery per cycle) yet is in
+  the same band on gathered timers (asyncio's fail-fast gather barrier,
+  which now cancels siblings on the first error, costs ~2ms at 8k futures)
+  and matches on concurrent echo (6.6k req/s, a statistical tie with
   asyncio) — its transport path is heavily optimized for fan-out, while its
   per-await overhead dominates single-connection ping-pong (11.3k req/s vs
   asyncio's 31.6k).
