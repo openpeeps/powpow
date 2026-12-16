@@ -248,38 +248,54 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | asyncdispatch + powpow `HttpServer` x12 (`:9042/hello`) | 110,828 | 3.50ms |
 
   Same server, same bytes, same tools: only the future machinery differs
-  (`runAsync` + `asyncHandler` on each stack). asyncio leads by ~7%
+  (`runAsync` + `asyncHandler` on each stack [1][2]). asyncio leads by ~7%
   single-threaded and ~33% with fan-out: completions ride the loop-local
   deferred queue with batched wakeups instead of going through the stock
   dispatcher's selector churn on every worker. The gap was larger before a
-  wake-coalescing fix in `postToLoop`: every asyncio completion used to
+  wake-coalescing fix in `postToLoop` [3]: every asyncio completion used to
   wake the loop individually, fragmenting poll batching (~84k req/s); now
   only empty-to-non-empty transitions arm the wake fd and both stacks
   saturate the same kernel-bound path. (The earlier raw-transport comparison
   — hand-rolled framing over `AsyncStream` vs `asyncnet` — lives on in
-  `examples/http_raw_asyncio.nim` and `examples/http_raw_ad.nim`.)
+  `examples/http_raw_asyncio.nim` [4] and `examples/http_raw_ad.nim` [5].)
 
-  Await scheduling in an otherwise empty loop reaches 3.2M cycles/s: with no
-  fd watchers and no timers registered, a poll turn that already has deferred
-  or microtask work pending skips the selector syscall entirely (a readiness
-  `poll(0)` costs ~13.6µs on macOS, which otherwise dominates the cycle). The
-  fast path is inert in servers, where watchers and timers are always
-  present — `bench_echo` numbers above are unchanged by it. Chronos trails
-  badly on bare awaits (~36k/s, timer-heap + task machinery per cycle) yet
-  matches on gathered timers and concurrent echo (6.6k req/s, a statistical
-  tie with asyncio) — its transport path is heavily optimized for fan-out,
-  while its per-await overhead dominates single-connection ping-pong
-  (11.3k req/s vs asyncio's 31.6k).
+  Await scheduling in an otherwise empty loop reaches 3.2M cycles/s
+  (`bench_await` [6]: 20k sequential `sleepAsync(0)` via `sleepAsync` [7]):
+  with no fd watchers and no timers registered, a poll turn that already has
+  deferred or microtask work pending skips the selector syscall entirely
+  [8], gated on the alive-watcher count [9] (a readiness `poll(0)` costs
+  ~13.6µs on macOS, which otherwise dominates the cycle). The fast path is
+  inert in servers, where watchers and timers are always present —
+  `bench_echo` [10] numbers above are unchanged by it. Chronos trails badly
+  on bare awaits (~36k/s, timer-heap + task machinery per cycle) yet matches
+  on gathered timers and concurrent echo (6.6k req/s, a statistical tie with
+  asyncio) — its transport path is heavily optimized for fan-out, while its
+  per-await overhead dominates single-connection ping-pong (11.3k req/s vs
+  asyncio's 31.6k).
 
   Takeaway: the gap follows from architecture, not tuning. powpow multiplexes
   timers (hierarchical wheel), readiness (edge-triggered `epoll`/`kqueue`/
-  `IOCP`, optional `io_uring`) and continuations (single deferred queue with
-  batched wakeups) instead of routing everything through one selector, so
-  await-heavy and fan-out workloads scale better while single-connection
-  throughput stays kernel-bound (hence parity there). The loop's pooling,
-  zero-copy sends and compile-out-when-disabled observability come along
-  for free — asyncio inherits that depth, including the connection-pooling
-  discipline its own `serve` relies on.
+  `IOCP`, optional `io_uring`) and continuations (deferred queue plus bounded
+  microtask queue [11]) instead of routing everything through one selector,
+  so await-heavy and fan-out workloads scale better. Single-connection
+  throughput stays closest to kernel-bound — echo leads there on per-request
+  overhead (31.6k vs 26.5k req/s) rather than the multi-fold gaps seen under
+  concurrency. The loop's pooling, zero-copy sends and
+  compile-out-when-disabled observability come along for free — asyncio
+  inherits that depth, including the connection-pooling discipline its own
+  `serve` relies on.
+
+  [1]: examples/asyncio_httpserver.nim "asyncio HttpServer example"
+  [2]: examples/asyn_httpserver.nim "asyncdispatch HttpServer example"
+  [3]: src/powpow/loop.nim#L1031 "postToLoop wake coalescing"
+  [4]: examples/http_raw_asyncio.nim "raw AsyncStream HTTP server"
+  [5]: examples/http_raw_ad.nim "raw asyncnet HTTP server"
+  [6]: examples/bench_await.nim "await-cycle micro-benchmark"
+  [7]: src/powpow/asyncio/timers.nim#L34 "sleepAsync implementation"
+  [8]: src/powpow/loop.nim#L1710 "selector-skip fast path in poll"
+  [9]: src/powpow/loop.nim#L191 "liveWatchers alive-watcher count"
+  [10]: examples/bench_echo.nim "TCP echo benchmark"
+  [11]: src/powpow/loop.nim#L1642 "poll drain structure (deferred + microtasks)"
 
 - Event loop concurrency (macOS kqueue, release build)
 
