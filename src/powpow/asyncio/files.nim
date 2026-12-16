@@ -13,7 +13,6 @@
 # Call from the loop thread. A nil pool raises ValueError
 # synchronously; a shut-down pool fails the future.
 
-import std/os
 import ../loop
 import ./futures
 import ./eventloop

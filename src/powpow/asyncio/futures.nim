@@ -8,9 +8,16 @@
 
 type
   CallbackFunc* = proc() {.closure, gcsafe.}
+  SettleFunc* = proc(fut: FutureBase) {.closure, gcsafe.}
 
   FutureBase* = ref object of RootObj
     callbacks: seq[CallbackFunc]
+    # Sync settle callbacks (addSettleCallback, loop-thread only):
+    # inline small-buffer storage avoids a seq allocation on the
+    # first registration per future (barriers register once each).
+    settleInline: array[2, SettleFunc]
+    settleCount: int
+    settleOverflow: seq[SettleFunc]
     finished*: bool
     error*: ref Exception
     cancelled*: bool
@@ -93,6 +100,9 @@ proc releaseVoidFuture*(fut: Future[void]) =
   ## gather elements): a recycled-then-reused object would corrupt readers.
   if fut != nil and voidPool.len < MaxVoidPoolSize:
     fut.callbacks.setLen(0) # keep the buffer for the next waiter list
+    fut.settleInline = default(array[2, SettleFunc])
+    fut.settleCount = 0
+    fut.settleOverflow.setLen(0)
     voidPool.add(fut)
 
 proc futurePoolStats*(): tuple[hits, allocs: int] =
@@ -116,6 +126,23 @@ proc checkFinished[T](future: Future[T]) =
 
 proc invokeCallbacks(fut: FutureBase) =
   var cbs = move(fut.callbacks)
+  # Synchronous settle callbacks first (internal loop-thread barriers):
+  # they observe settlement inline, before queued continuations run.
+  # Take-and-nil each slot before calling: a settle callback may
+  # complete or cancel other futures reentrantly, and this future is
+  # already finished so no new slot can be appended meanwhile.
+  let nInline = fut.settleCount
+  fut.settleCount = 0
+  var overCbs = move(fut.settleOverflow)
+  for i in 0 ..< nInline:
+    let cb = fut.settleInline[i]
+    fut.settleInline[i] = nil
+    cb(fut)
+  for cb in overCbs:
+    cb(fut)
+  overCbs.setLen(0)
+  if fut.settleOverflow.len == 0:
+    fut.settleOverflow = move(overCbs)
   # fut.callbacks is empty while these run; hand the buffer back afterwards
   # so pooled waiters reuse it instead of reallocating per wait.
   for cb in cbs:
@@ -208,6 +235,23 @@ proc addCallback*(fut: FutureBase, cb: proc() {.closure, gcsafe.}) =
     callSoon(cb)
   else:
     fut.callbacks.add(cb)
+
+proc addSettleCallback*[T](fut: Future[T], cb: SettleFunc) =
+  ## Internal synchronous settlement hook for loop-thread barriers
+  ## (awaitAll/TaskGroup). Unlike `addCallback`, `cb` runs inline on
+  ## the thread completing `fut`, before queued continuations:
+  ## loop-thread callers only (futures settle on the loop thread via
+  ## `complete`/`completeThreadsafe`). Already-finished futures run
+  ## `cb(fut)` immediately. One shared closure can serve a whole
+  ## barrier (it receives the settled future), avoiding one queued
+  ## microtask and one closure allocation per future at scale.
+  if fut.finished:
+    cb(fut)
+  elif fut.settleCount < fut.settleInline.len:
+    fut.settleInline[fut.settleCount] = cb
+    inc fut.settleCount
+  else:
+    fut.settleOverflow.add(cb)
 
 proc `==`*[T](a, b: Future[T]): bool {.inline.} =
   cast[pointer](a) == cast[pointer](b)
