@@ -3,7 +3,7 @@
 # One server, sequential ping-pong then C concurrent connections.
 # Own port (18533) so all three echo benches can run side by side:
 #
-#   nim c -r examples/bench_echo_chronos.nim   (flags in bench_echo_chronos.nims)
+#   nim c -r examples/benches/bench_echo_chronos.nim   (flags in bench_echo_chronos.nims)
 
 import std/[monotimes, times, algorithm, strformat]
 import chronos

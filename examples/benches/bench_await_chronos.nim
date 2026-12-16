@@ -3,7 +3,7 @@
 # Same workload on Chronos: `sleepAsync(0)` round-trips per second +
 # p50/p99 of a single await cycle. Run with an optimized build:
 #
-#   nim c -r examples/bench_await_chronos.nim   (flags in bench_await_chronos.nims)
+#   nim c -r examples/benches/bench_await_chronos.nim   (flags in bench_await_chronos.nims)
 
 import std/[monotimes, times, algorithm, strformat]
 import chronos

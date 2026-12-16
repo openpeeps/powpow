@@ -377,8 +377,13 @@ proc newFileWatcher*(loop: Loop, path: string,
       # Native directory watch: overlapped ReadDirectoryChangesW
       # reaped by a 10ms loop timer.
       var widePath = toWideFs(path)
+      # FILE_FLAG_OVERLAPPED (0x40000000) | FILE_FLAG_BACKUP_SEMANTICS
+      # (0x02000000, required to open a directory). The overlapped flag is
+      # load-bearing: without it ReadDirectoryChangesW on this handle
+      # blocks synchronously in postReadDir below, before the caller can
+      # register any timers or make the change it is waiting for.
       let hnd = createFileW(cast[pointer](addr widePath[0]), 1, 7, nil, 3,
-                            0x02000000.WinDWORD, nil)
+                            (0x40000000'u32 or 0x02000000'u32).WinDWORD, nil)
       if hnd == nil or cast[uint](hnd) == cast[uint](-1):
         return nil
       result = FileWatcher(

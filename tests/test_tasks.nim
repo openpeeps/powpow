@@ -121,6 +121,11 @@ suite "task combinators":
       return await race(@[slow(), fast()])
     check waitFor(go()) == "fast"
 
+  test "race over Future[void] compiles and cancels the loser":
+    proc go(): Future[void] {.async.} =
+      await race(@[sleepAsync(0), sleepAsync(60_000)])
+    waitFor(go())
+
   test "withTimeout raises on slow future":
     proc slow(): Future[int] {.async.} =
       await sleepAsync(300)

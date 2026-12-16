@@ -155,8 +155,12 @@ proc invokeCallbacks(fut: FutureBase) =
 
 proc complete*[T](fut: Future[T], val: T) =
   ## Complete with a value. Raises `FutureError` on double completion.
+  ## The `when` guard matters for generic async procs (e.g. `race[T]`
+  ## instantiated with `T = void`): the transform emits this generic
+  ## call, and void futures have no `value` field to assign.
   checkFinished(fut)
-  fut.value = val
+  when T isnot void:
+    fut.value = val
   fut.finished = true
   invokeCallbacks(fut)
 

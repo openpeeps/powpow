@@ -15,6 +15,9 @@ bench-l7proxy/
 !/examples/*.html
 !/examples/www/
 !/examples/www/*
+!/examples/benches/
+!/examples/benches/*.nim
+!/examples/benches/*.nims
 /examples/*.binnimble.develop
 nimble.paths
 nimbledeps

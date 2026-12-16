@@ -3,7 +3,7 @@
 # Mirrors the powpow event-loop capacity table (throughput + p50/p99 of task
 # latency). Run with an optimized build:
 #
-#   clue build examples/bench_gather.nim --release --out:bench/bin
+#   clue build examples/benches/bench_gather.nim --release --out:bench/bin
 #   ./examples/bin/bench_gather
 
 import std/[monotimes, times, algorithm, strformat]

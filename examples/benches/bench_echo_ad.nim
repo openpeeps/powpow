@@ -3,7 +3,7 @@
 # Same workload: 64B ping-pong, sequential then 8 concurrent connections,
 # req/s + p50/p99 round-trip latency.
 #
-#   clue build examples/bench_echo_ad.nim --release --out:bench/bin/bench_echo_ad
+#   clue build examples/benches/bench_echo_ad.nim --release --out:bench/bin/bench_echo_ad
 #   ./examples/bin/bench_echo_ad
 
 import std/[monotimes, times, algorithm, strformat, asyncdispatch, asyncnet]

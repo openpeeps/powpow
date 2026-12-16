@@ -3,7 +3,7 @@
 # Measures completed `sleepAsync(0)` round-trips per second plus p50/p99 of a
 # single await cycle. Run with an optimized build:
 #
-#   clue build examples/bench_await.nim --release --out:bench/bin
+#   clue build examples/benches/bench_await.nim --release --out:bench/bin
 #   ./examples/bin/bench_await
 #
 # NOTE: this loop registers no fds and no timers, so powpow's poll turns with

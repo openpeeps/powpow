@@ -203,8 +203,9 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 - `ws_chat.nim` a multi-client WebSocket chat with broadcast. Open `http://localhost:9006` in two browser tabs, type in one, and enjoy the other one agreeing with you. The browser page lives in `ws_chat.html`
 
 - `bench_await.nim` + `bench_await_ad.nim` + `bench_await_chronos.nim` the `powpow/asyncio` vs `std/asyncdispatch` vs `pkg/chronos` await-cycle micro-benchmarks: 20k `sleepAsync(0)` round-trips, throughput + p50/p99 per await. The `_ad` twin runs the identical workload on the stock dispatcher, the `_chronos` twin on Chronos for comparison
-- `bench_gather.nim` + `bench_gather_ad.nim` + `bench_gather_chronos.nim` capacity scaling with N concurrent one-shot timers, gathered at once — the same style of table as the event-loop concurrency bench above
+- `bench_gather.nim` + `bench_gather_ad.nim` + `bench_gather_chronos.nim` capacity scaling with N concurrent one-shot timers, gathered at once: the same style of table as the event-loop concurrency bench above
 - `bench_echo.nim` + `bench_echo_ad.nim` + `bench_echo_chronos.nim` TCP echo over `AsyncStream` (vs `AsyncSocket` vs Chronos `StreamTransport` on its own port `:18533`): sequential ping-pong then 8 concurrent connections, req/s + p50/p99 round-trip latency. Builds need `--release` for meaningful numbers; run via `clue task benchAsyncio` / `clue task benchAsyncioAd` / `clue task benchChronos`
+- In-depth async/await set in `examples/benches/` (same triple convention): `bench_ready` (await a completed future), `bench_pingpong` (two-task token handoff), `bench_spawn` (async frame creation at scale), `bench_race` (first-settle + loser cancellation), `bench_cancel` (cancellation settle latency), `bench_timer` (sequential 1ms timer excess). Each header states its loop regime and any equivalence asymmetry between frameworks
 </details>
 
 ## Benchmarks
@@ -222,14 +223,16 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 
 - `powpow/asyncio` vs `std/asyncdispatch` vs `pkg/chronos` (macOS kqueue, release builds,
   same workloads on all stacks — `clue task benchAsyncio` /
-  `clue task benchAsyncioAd` / `clue task benchChronos`, `examples/bench_*.nim`)
+  `clue task benchAsyncioAd` / `clue task benchChronos`, `examples/benches/bench_*.nim`)
 
   | bench | asyncio | asyncdispatch | chronos |
   |---|---|---|---|
-  | await cycle (20k `sleepAsync(0)`) | **3.20M/s**, p50 0.26µs | 139k/s, p50 13.0µs | 36k/s, p50 27.5µs |
-  | gather 8k × `sleepAsync(1)` | 1.34M/s, 6.0ms wall | 1.97M/s, 4.1ms wall | 1.73M/s, 4.6ms wall |
-  | echo 1 conn × 5000 (64B) | **31.6k req/s**, p50 31µs | 26.5k req/s, p50 33µs | 11.3k req/s, p50 86µs |
-  | echo 8 conns × 1000 | **6.7k req/s**, p50 142µs | 4.3k req/s, p50 230µs | 6.6k req/s, p50 152µs |
+  | ready await | 7.89M/s | 8.06M/s | 7.87M/s |
+  | pingpong hops | 8.52M/s | 263k/s | 72k/s |
+  | spawn 8k | 1.35M/s | 1.32M/s | 1.52M/s |
+  | race p50 | 14.8µs | 14.5µs | 69.1µs |
+  | cancel settle p50 | 0.14µs | 0.88µs | 27.7µs |
+  | sleep(1ms) excess | +46µs | +31µs | +45µs |
 
   Await scheduling in an otherwise empty loop reaches 3.2M cycles/s
   (`bench_await`: 20k sequential `sleepAsync(0)` via `sleepAsync`):
@@ -238,7 +241,7 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   gated on the alive-watcher count (a readiness `poll(0)` costs
   ~13.6µs on macOS, which otherwise dominates the cycle). The fast path is
   inert in servers, where watchers and timers are always present —
-  `bench_echo` numbers above are unchanged by it. Chronos trails badly
+  `bench_echo` numbers are unchanged by it. Chronos trails badly
   on bare awaits (~36k/s, timer-heap + task machinery per cycle) yet is in
   the same band on gathered timers (asyncio's fail-fast gather barrier,
   which now cancels siblings on the first error, costs ~2ms at 8k futures)
@@ -246,6 +249,21 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   asyncio) — its transport path is heavily optimized for fan-out, while its
   per-await overhead dominates single-connection ping-pong (11.3k req/s vs
   asyncio's 31.6k).
+
+  The in-depth set decomposes that per-await cost. Awaiting an already
+  completed future is inline everywhere (all three at ~7.9M/s), so the
+  `bench_await` gap is pure scheduling: deferred/microtask resumption on
+  asyncio versus a dispatcher poll turn (asyncdispatch, 139k/s) or a
+  chronos tick (36k/s). The two-task pingpong shows the same split at
+  8.52M hops/s vs 263k/s vs 72k/s, with two documented asymmetries: the
+  stock dispatcher resumes continuations inline, so its twin yields per
+  hop to avoid unbounded recursion, and this toolchain's slim stdlib
+  futures have no `cancel`/`readyFuture`, so the asyncdispatch twins
+  hand-roll cancellation (race/cancel rows) and inline the ready
+  primitive. Spawn scaling and 1ms timer granularity are a tie across
+  frameworks. Chronos race/cancel pay a full tick per operation
+  (69µs/28µs p50) where asyncio cancels synchronously (0.14µs p50 for a
+  bare cancel settle).
 
   Minimal `HttpServer` serving, same 12-byte body
   (`examples/asyncio_httpserver.nim` on `HttpServer` + `powpow/asyncio`,

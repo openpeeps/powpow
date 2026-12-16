@@ -3,7 +3,7 @@
 # Same workload on the stock dispatcher: `sleepAsync(0)` round-trips per
 # second + p50/p99 of a single await cycle. Run with an optimized build:
 #
-#   clue build examples/bench_await_ad.nim --release --out:bench/bin/bench_await_ad
+#   clue build examples/benches/bench_await_ad.nim --release --out:bench/bin/bench_await_ad
 #   ./examples/bin/bench_await_ad
 
 import std/[monotimes, times, algorithm, strformat, asyncdispatch]

@@ -2,7 +2,7 @@
 #
 # One server, sequential ping-pong then C concurrent connections:
 #
-#   clue build examples/bench_echo.nim --release --out:bench/bin
+#   clue build examples/benches/bench_echo.nim --release --out:bench/bin
 #   ./examples/bin/bench_echo
 
 import std/[monotimes, times, algorithm, strformat]
