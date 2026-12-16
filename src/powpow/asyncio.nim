@@ -23,6 +23,7 @@ import ./asyncio/tasks
 import ./asyncio/sync
 import ./asyncio/resolve
 import ./asyncio/datagrams
+import ./asyncio/files
 from ./types import iouEnabled
 from ./net/tcp import AsyncStream, AsyncServer, AsyncStreamClosedError,
   connectAsync, serve, recvSome, recvExactly, recvLine, send, isClosed, close
@@ -50,3 +51,4 @@ when not iouEnabled:
 export sync
 export resolve
 export datagrams
+export files
