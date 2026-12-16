@@ -5,6 +5,13 @@
 #
 #   clue build examples/bench_await.nim --release --out:bench/bin
 #   ./examples/bin/bench_await
+#
+# NOTE: this loop registers no fds and no timers, so powpow's poll turns with
+# pending deferred/microtask work skip the selector syscall entirely (a
+# guaranteed-empty readiness wait; ~13.6us per `kevent(0)` on macOS). This
+# measures pure scheduling cost in the empty-selector regime. Server
+# workloads always have watchers/timers pending, where the fast path is
+# inert — see bench_echo for that regime.
 
 import std/[monotimes, times, algorithm, strformat]
 import powpow/asyncio
