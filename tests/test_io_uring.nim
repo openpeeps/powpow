@@ -440,6 +440,26 @@ when iouEnabled:
     else:
       discard   # only runs under -d:powpowSendZcFixed
 
+  test "io_uring poll(0) with pending loop work does not block":
+    # Regression: timeout forced to 0 by pending loop-thread work must
+    # submit non-blocking (minComplete=0), never block in io_uring_enter
+    # waiting for a completion that deferred work cannot produce. The
+    # first poll(0) fires the 0ms timer, which queues deferred work;
+    # poll must return with that work still pending, and the second
+    # poll(0) drains it. On a blocking regression this hangs and the
+    # CI job times out instead of failing an assertion.
+    let lp = newLoop()
+    lp.poll(0)   # empty-loop non-blocking pass returns immediately
+    var deferredRan = false
+    discard lp.addTimer(0) do (id: int):
+      lp.deferCall(proc() = deferredRan = true)
+    lp.poll(0)
+    doAssert lp.info().deferred == 1, $lp.info().deferred
+    doAssert not deferredRan
+    lp.poll(0)
+    doAssert deferredRan
+    lp.close()
+
 else:
   echo "io_uring tests skipped (backend not enabled)"
 

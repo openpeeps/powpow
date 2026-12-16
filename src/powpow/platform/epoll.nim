@@ -11,7 +11,7 @@
 ## for cross-thread loop interruption.
 
 import ../types
-import std/[epoll, posix]
+import std/[epoll, posix, monotimes]
 
 const
   EventCapacityMin = 64
@@ -135,11 +135,26 @@ proc wake*(p: Platform) {.inline.} =
 
 proc poll*(p: Platform, timeoutMs: int): int {.inline.} =
   var n: cint
+  var waitMs = timeoutMs
+  # Sampled lazily on the first EINTR only (same trick as the kqueue
+  # backend): rebuilding the remaining wait from the original deadline
+  # stops a signal storm from extending the timeout without bound, which
+  # retrying with the full timeoutMs each time would do.
+  var startMono = -1'i64
   while true:
     n = epoll_wait(p.epFd, addr p.epEvents[0],
-                   p.epEvents.len.cint, timeoutMs.cint)
+                   p.epEvents.len.cint, waitMs.cint)
     if n < 0:
       if errno == EINTR:
+        if timeoutMs >= 0:
+          if startMono < 0:
+            startMono = getMonoTime().ticks div 1_000_000
+          let elapsed = getMonoTime().ticks div 1_000_000 - startMono
+          let remaining = timeoutMs - elapsed.int
+          if remaining <= 0:
+            p.count = 0
+            return 0
+          waitMs = remaining
         continue
       p.count = 0
       return 0

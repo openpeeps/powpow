@@ -878,39 +878,71 @@ proc register*(loop: Loop, fd: int, events: set[EventType],
       edgeTriggered: edgeTriggered, gen: gen, alive: true)
   loop.fdWatcherEnsure(fd)
   loop.fdWatchers[fd] = watcher
-  when iouEnabled:
-    inc loop.nextToken
-    watcher.token = loop.nextToken or WatcherTokenTag
-    loop.watcherTokens[watcher.token] = fd
-    # A higher layer may be taking an op-driven connection over with its own
-    # readiness watcher; let it cancel its in-flight ops first.
-    let takeover = loop.takeoverCbs.getOrDefault(fd)
-    if takeover != nil:
-      loop.takeoverCbs.del(fd)
-      takeover()
-    let sqe = loop.ring.getSqe()
-    if sqe == nil:
-      watcher.queued = true
-      loop.rearmQueue.add(watcher)
-    else:
-      sqe.opcode = IORING_OP_POLL_ADD.uint8
-      sqe.fd = fd.cint
-      sqe.opFlags = maskOf(events).uint32
-      sqe.userData = watcher.token
-      watcher.queued = false
-  else:
-    when not defined(windows):
-      # A stale path can register an fd that was already closed and reused (a
-      # closed fd is EBADF to kevent/epoll). Tolerate it: leave the watcher
-      # dormant instead of raising and killing the whole loop.
-      # Fresh accept4/accept fds skip the extra fcntl syscall (one saved
-      # syscall per accepted connection).
-      if not freshFd and fcntl(fd.cint, F_GETFD, 0) < 0:
-        watcher.alive = false
-        return
-    loop.platform.add(fd, events, edgeTriggered, cast[pointer](watcher))
-    loop.platform.ensureCapacity(loop.fdWatchers.len)
+  # Count BEFORE backend registration and roll back on failure below: the
+  # selector-skip fast path in poll() treats liveWatchers == 0 as "the
+  # selector has nothing to report", so the count must never under-report
+  # an installed-alive watcher: a raising platform.add used to unwind
+  # before the inc at the end, permanently low by one (and negative after
+  # a later unregister of that slot).
   inc loop.liveWatchers
+  try:
+    when iouEnabled:
+      inc loop.nextToken
+      watcher.token = loop.nextToken or WatcherTokenTag
+      loop.watcherTokens[watcher.token] = fd
+      # A higher layer may be taking an op-driven connection over with its own
+      # readiness watcher; let it cancel its in-flight ops first.
+      let takeover = loop.takeoverCbs.getOrDefault(fd)
+      if takeover != nil:
+        loop.takeoverCbs.del(fd)
+        takeover()
+      let sqe = loop.ring.getSqe()
+      if sqe == nil:
+        watcher.queued = true
+        loop.rearmQueue.add(watcher)
+      else:
+        sqe.opcode = IORING_OP_POLL_ADD.uint8
+        sqe.fd = fd.cint
+        sqe.opFlags = maskOf(events).uint32
+        sqe.userData = watcher.token
+        watcher.queued = false
+    else:
+      when not defined(windows):
+        # A stale path can register an fd that was already closed and reused (a
+        # closed fd is EBADF to kevent/epoll). Tolerate it: leave the watcher
+        # dormant instead of raising and killing the whole loop.
+        # Fresh accept4/accept fds skip the extra fcntl syscall (one saved
+        # syscall per accepted connection).
+        if not freshFd and fcntl(fd.cint, F_GETFD, 0) < 0:
+          watcher.alive = false
+          dec loop.liveWatchers
+          inc loop.deadCount
+          return
+      loop.platform.add(fd, events, edgeTriggered, cast[pointer](watcher))
+      loop.platform.ensureCapacity(loop.fdWatchers.len)
+  except CatchableError:
+    # Backend rejected the registration (epoll EPERM on a regular file,
+    # IOCP association failure, ...). Roll back to the pre-register state:
+    # slot cleared, watcher pooled, count restored, and a best-effort
+    # kernel deregistration in case a partial ADD/MOD landed (epoll
+    # EEXIST -> MOD path). Re-raise so the caller knows it has no watcher.
+    # Note: on macOS kqueue add() stages changes without raising here; a
+    # rejected change surfaces from the next platform.poll instead, with
+    # the watcher still counted, the safe direction for the skip fast
+    # path, which must never skip while a watcher believes it registered.
+    watcher.alive = false
+    dec loop.liveWatchers
+    inc loop.deadCount
+    loop.fdWatchers[fd] = nil
+    loop.fdWatcherPool.add(watcher)
+    when iouEnabled:
+      loop.watcherTokens.del(watcher.token)
+    else:
+      try:
+        loop.platform.remove(fd)
+      except CatchableError:
+        discard
+    raise
 
 proc unregister*(loop: Loop, fd: int) =
   if fd >= 0 and fd < loop.fdWatchers.len and loop.fdWatchers[fd] != nil:
@@ -1158,10 +1190,9 @@ proc setSlowHook*(loop: Loop, thresholdMs: int64,
 proc info*(loop: Loop): LoopInfo =
   ## Cheap inspector snapshot. `posted` is read under the posted lock and may
   ## be one turn stale under concurrent posters; all other counts are exact
-  ## on the loop thread.
-  var alive = 0
-  for w in loop.fdWatchers:
-    if w != nil and w.alive: inc alive
+  ## on the loop thread. `fdsAlive` reads the maintained `liveWatchers`
+  ## counter (inc/dec on every alive transition in register/unregister/
+  ## unregisterFd) instead of scanning fdWatchers.
   var posted = 0
   withLock(loop.postedLock):
     posted = loop.postedCbs.len + loop.postedCount
@@ -1171,7 +1202,7 @@ proc info*(loop: Loop): LoopInfo =
   LoopInfo(
     timers: loop.totalTimers,
     paused: loop.pausedList.len,
-    fdsAlive: alive,
+    fdsAlive: loop.liveWatchers,
     fdsSlots: loop.fdWatchers.len,
     deferred: loop.deferred.len,
     microtasks: loop.microtasks.len,

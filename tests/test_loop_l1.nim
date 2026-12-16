@@ -12,6 +12,9 @@ import ../src/powpow/loop
 import ../src/powpow/asyncio
 import std/[unittest, typedthreads, os, strutils]
 
+when defined(linux) or defined(macosx) or defined(bsd):
+  import std/posix
+
 type CrossWork = object
   lp: pointer
   fi, fs, fv, fe: pointer
@@ -212,4 +215,97 @@ test "mixed threadsafe roundtrips survive stress":
       raised = e.msg == "bad-" & $i
     joinThread(th)
     doAssert raised, "iter " & $i
+    lp.close()
+
+# ── liveWatchers accounting (selector-skip invariant) ────────────────────────
+# The poll selector-skip fast path fires only when liveWatchers == 0, so
+# the counter must exactly track alive registrations: never under-report
+# a live watcher (skip would strand its events), never drift negative.
+
+when defined(linux) or defined(macosx) or defined(bsd):
+  test "liveWatchers accounting survives register cycles":
+    let lp = newLoop()
+    var fds: array[2, cint]
+    doAssert posix.pipe(fds) == 0, "pipe() failed"
+    doAssert lp.info().fdsAlive == 0
+    lp.register(fds[0].int, {Read}) do (fd: int, ev: set[EventType]):
+      discard
+    doAssert lp.info().fdsAlive == 1, $lp.info().fdsAlive
+    # Overwrite on the same fd: still exactly one live watcher.
+    lp.register(fds[0].int, {Read}) do (fd: int, ev: set[EventType]):
+      discard
+    doAssert lp.info().fdsAlive == 1, $lp.info().fdsAlive
+    lp.unregister(fds[0].int)
+    doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    # Repeat teardowns are no-ops, not negative drift.
+    lp.unregister(fds[0].int)
+    lp.unregisterFd(fds[0].int)
+    doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    # Dormant: a closed fd fails the fcntl probe and must not count.
+    discard posix.close(fds[0])
+    lp.register(fds[0].int, {Read}) do (fd: int, ev: set[EventType]):
+      discard
+    doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    discard posix.close(fds[1])
+    lp.close()
+
+  test "pending loop work does not skip selector while watcher alive":
+    # Timer fires in the processTimers phase and queues deferred work,
+    # so at timeout computation pendingLoopWork is true and totalTimers
+    # has dropped to 0. liveWatchers == 1 must still force a poll(0)
+    # this same turn, or the ready pipe event is stranded.
+    let lp = newLoop()
+    var fds: array[2, cint]
+    doAssert posix.pipe(fds) == 0, "pipe() failed"
+    var got = false
+    lp.register(fds[0].int, {Read}) do (fd: int, ev: set[EventType]):
+      got = true
+      var buf: array[8, byte]
+      discard posix.read(fd.cint, addr buf[0], 8)
+      lp.unregister(fd)
+    var one: byte = 1
+    discard posix.write(fds[1], addr one, 1)
+    discard lp.addTimer(0) do (id: int):
+      lp.deferCall(proc() = discard)
+    lp.poll(0)
+    doAssert got, "ready fd event stranded behind selector-skip"
+    doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    discard posix.close(fds[0])
+    discard posix.close(fds[1])
+    lp.close()
+
+when defined(linux) and not iouEnabled:
+  test "failed register rolls back liveWatchers (epoll rejects file)":
+    # epoll_ctl ADD on a regular file fails EPERM inside platform.add,
+    # after the watcher is installed. The rollback must restore the
+    # count exactly — an under-count here arms the selector-skip while
+    # the phantom watcher still occupies the slot.
+    let lp = newLoop()
+    let path = getTempDir() / "powpow_loop_regular_file_test"
+    writeFile(path, "not pollable")
+    let fd = posix.open(path.cstring, O_RDONLY)
+    doAssert fd >= 0, "open() failed"
+    var raised = false
+    try:
+      lp.register(fd.int, {Read}) do (f: int, ev: set[EventType]):
+        discard
+    except CatchableError:
+      raised = true
+    doAssert raised, "epoll rejected regular file must propagate"
+    doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    lp.unregister(fd.int)
+    lp.unregisterFd(fd.int)
+    doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    # A subsequent good registration still counts exactly once.
+    var fds: array[2, cint]
+    doAssert posix.pipe(fds) == 0, "pipe() failed"
+    lp.register(fds[0].int, {Read}) do (f: int, ev: set[EventType]):
+      discard
+    doAssert lp.info().fdsAlive == 1, $lp.info().fdsAlive
+    lp.unregister(fds[0].int)
+    doAssert lp.info().fdsAlive == 0, $lp.info().fdsAlive
+    discard posix.close(fds[0])
+    discard posix.close(fds[1])
+    discard posix.close(fd)
+    removeFile(path)
     lp.close()
