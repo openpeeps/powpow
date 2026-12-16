@@ -181,6 +181,42 @@ test "slow hook disabled by default":
   doAssert slowHits == 0
   lp.close()
 
+test "lag hook fires when pre-wait work delays loop past deadline":
+  let lp = newLoop()
+  doAssert lp.info().lagMs == 0, $lp.info().lagMs
+  doAssert lp.info().maxLagMs == 0, $lp.info().maxLagMs
+  var hits = 0
+  var lastLag = 0'i64
+  lp.setLagHook(10, proc(ms: int64) =
+    inc hits
+    lastLag = ms)
+  # The microtask runs at poll start and blocks 50ms. The 80ms timer's
+  # expected wake is anchored at the poll-start `now` sample (the same
+  # sample the finite wait timeout derives from), so entering the wait
+  # 50ms late makes it return ~50ms past the expected deadline.
+  lp.nextTick(proc() = sleep(50))
+  var fired = false
+  discard lp.addTimer(80) do (id: int):
+    fired = true
+    lp.stop()
+  lp.run()
+  doAssert fired
+  doAssert hits >= 1, $hits
+  doAssert lastLag >= 30, $lastLag
+  doAssert lp.info().maxLagMs >= lastLag,
+    $lp.info().maxLagMs & " < " & $lastLag
+  doAssert "lagMs=" in lp.dump()
+  lp.close()
+
+test "lag counters update without a hook":
+  let lp = newLoop()
+  discard lp.addTimer(10) do (id: int):
+    lp.stop()
+  lp.run()
+  doAssert lp.info().lagMs >= 0
+  doAssert lp.info().maxLagMs >= lp.info().lagMs
+  lp.close()
+
 test "info and dump reflect queued work":
   let lp = newLoop()
   discard lp.addTimer(1000) do (id: int): discard

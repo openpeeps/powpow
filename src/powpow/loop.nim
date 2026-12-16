@@ -185,6 +185,10 @@ type
     maxMicrotasksPerTurn*: int      # bound per drain; overflow waits for next turn
     slowThresholdMs*: int64         # >0 enables slow-callback reporting
     slowCb*:       proc(name: string, elapsedMs: int64) {.closure.}
+    lagThresholdMs*: int64          # >0 enables loop-lag reporting
+    lagCb*:      proc(lagMs: int64) {.closure.}
+    lastLagMs:   int64              # lag of the last finite blocking wait
+    maxLagMs:    int64              # worst finite-wait lag since creation
     idleCbs:       Table[int, Callback]
     nextIdleId:    int
     deadCount:     int
@@ -241,6 +245,8 @@ type
     idle*:      int
     turnEnd*:   int
     nextDeadlineMs*: int64  # ms until next timer, -1 when none
+    lagMs*:     int64  # lag of last finite blocking wait (0 = on time/none)
+    maxLagMs*:  int64  # worst finite-wait lag since loop creation
     running*:   bool
     stopped*:   bool
     closed*:    bool
@@ -614,6 +620,10 @@ proc newLoop*(entries = 4096): Loop =
     maxMicrotasksPerTurn: 512,
     slowThresholdMs: 0,
     slowCb:       nil,
+    lagThresholdMs: 0,
+    lagCb:       nil,
+    lastLagMs:   0,
+    maxLagMs:    0,
     idleCbs:     initTable[int, Callback](),
     nextIdleId:  0,
     deadCount:   0,
@@ -735,6 +745,8 @@ proc close*(loop: Loop) =
   loop.fdWatchers.setLen(0)
   loop.deadCount = 0
   loop.liveWatchers = 0
+  loop.lastLagMs = 0
+  loop.maxLagMs = 0
   for buf in loop.bufPool:
     deallocShared(buf)
   loop.bufPool.setLen(0)
@@ -1187,6 +1199,15 @@ proc setSlowHook*(loop: Loop, thresholdMs: int64,
   loop.slowThresholdMs = thresholdMs
   loop.slowCb = cb
 
+proc setLagHook*(loop: Loop, thresholdMs: int64,
+    cb: proc(lagMs: int64) {.closure.}) {.inline.} =
+  ## Report finite blocking waits that returned >= `thresholdMs` past
+  ## their expected wake deadline (0 disables reporting; lag counters
+  ## in `LoopInfo` always update on finite waits). Hook runs on the
+  ## loop thread right after the wait returns, before dispatch.
+  loop.lagThresholdMs = thresholdMs
+  loop.lagCb = cb
+
 proc info*(loop: Loop): LoopInfo =
   ## Cheap inspector snapshot. `posted` is read under the posted lock and may
   ## be one turn stale under concurrent posters; all other counts are exact
@@ -1211,6 +1232,8 @@ proc info*(loop: Loop): LoopInfo =
     idle: loop.idleCbs.len,
     turnEnd: loop.turnEndCbs.len,
     nextDeadlineMs: nd,
+    lagMs: loop.lastLagMs,
+    maxLagMs: loop.maxLagMs,
     running: loop.running,
     stopped: loop.stopFlag,
     closed: loop.closed,
@@ -1225,6 +1248,7 @@ proc dump*(loop: Loop): string =
     " posted=" & $i.posted & " observers=" & $i.observers &
     " idle=" & $i.idle & " turnEnd=" & $i.turnEnd &
     " nextDeadlineMs=" & $i.nextDeadlineMs &
+    " lagMs=" & $i.lagMs & " maxLagMs=" & $i.maxLagMs &
     " running=" & $i.running & " stopped=" & $i.stopped &
     " closed=" & $i.closed
 
@@ -1668,6 +1692,19 @@ when iouEnabled:
               cb(ud, res, fl)
               inc loop.reaped
 
+proc sampleLag(loop: Loop, deadlineMs: int64) {.inline.} =
+  ## Record how late a finite blocking wait returned past its expected
+  ## wake deadline. Runs right after the wait, before any dispatch, so
+  ## callback time is never attributed to the wait itself (the slow
+  ## hook covers callback duration separately).
+  let lag = max(0'i64, monoMs() - deadlineMs)
+  loop.lastLagMs = lag
+  if lag > loop.maxLagMs:
+    loop.maxLagMs = lag
+  if loop.lagThresholdMs > 0 and lag >= loop.lagThresholdMs and
+      loop.lagCb != nil:
+    loop.lagCb(lag)
+
 # ── main loop ────────────────────────────────────────────────────────────────
 
 proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
@@ -1701,6 +1738,13 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
   elif timeout < 0:
     timeout = timerTimeout(loop, now)
 
+  # Expected wake instant for loop-lag sampling, anchored at this poll's
+  # `now` sample so pre-wait callback overrun counts as lag (the finite
+  # timeout was derived from the same `now`). Only finite waits
+  # (timeout > 0) are sampled; poll(0) and infinite waits have no
+  # expected deadline to miss.
+  let waitDeadlineMs = if timeout > 0: now + timeout.int64 else: 0'i64
+
   var nEvents = 0
   when iouEnabled:
     # One io_uring_enter per iteration. Completions are reaped first (posted by
@@ -1732,6 +1776,8 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
     var ret = loop.ring.submit(minComplete, IORING_ENTER_GETEVENTS)
     while ret == -EINTR:
       ret = loop.ring.submit(minComplete, IORING_ENTER_GETEVENTS)
+    if timeout > 0 and minComplete == 1:
+      loop.sampleLag(waitDeadlineMs)
   else:
     # Ready loop-thread work with nothing registered in the selector: no fd
     # and no timer can make progress by waiting, so skip the syscall entirely
@@ -1742,6 +1788,8 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
       nEvents = 0
     else:
       nEvents = loop.platform.poll(timeout)
+      if timeout > 0:
+        loop.sampleLag(waitDeadlineMs)
     # Read the event seq through `addr` — deliberately NOT via a local
     # `let events = loop.platform.events`. `PlatformEvent` holds no traced
     # fields, so `seq[PlatformEvent]` carries no refcount: that `let` is a bare
