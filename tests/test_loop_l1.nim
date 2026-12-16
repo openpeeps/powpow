@@ -32,6 +32,25 @@ proc mkWork(lp: Loop, fi, fs, fv, fe: pointer, i: int): ptr CrossWork =
 proc bumpOne(data: pointer) {.nimcall.} =
   inc cast[ptr int](data)[]
 
+type RawOrderSlot = object
+  ## postRaw payload for the budget order test: points at the vals
+  ## array and the order seq (both on the test frame, outliving polls).
+  vals: pointer    # ptr UncheckedArray[int]
+  order: pointer   # ptr seq[int]
+  idx: int
+
+proc appendRawIdx(data: pointer) {.nimcall.} =
+  let s = cast[ptr RawOrderSlot](data)
+  let v = cast[ptr UncheckedArray[int]](s.vals)[][s.idx]
+  cast[ptr seq[int]](s.order)[].add(v)
+  deallocShared(s)
+
+proc orderCb(order: ptr seq[int], v: int): Callback =
+  ## Factory so each posted callback captures its own `v` (a loop-body
+  ## `let` is shared across iterations in Nim closures).
+  result = proc() =
+    order[].add(v)
+
 proc postBump(wp: ptr CrossWork) {.thread.} =
   {.gcsafe.}:
     cast[Loop](wp.lp).postRaw(bumpOne, wp.fi)
@@ -201,6 +220,52 @@ test "slow hook fires once on slow posted callback":
     lp.stop()
   lp.run()
   doAssert hits == 2, $hits
+  lp.close()
+
+test "deferred drain budget leaves work for later drains":
+  let lp = newLoop()
+  lp.maxDeferredPerTurn = 3
+  var ran = 0
+  for i in 0 ..< 10:
+    lp.deferCall(proc() = inc ran)
+  lp.poll(0)
+  # Two deferred drains per poll (top + post-I/O), 3 callbacks each.
+  doAssert ran == 6, $ran
+  doAssert lp.info().deferred == 4, $lp.info().deferred
+  lp.poll(0)
+  doAssert ran == 10, $ran
+  doAssert lp.info().deferred == 0
+  lp.close()
+
+test "posted drain budget requeues leftover in order":
+  let lp = newLoop()
+  lp.maxPostedPerTurn = 2
+  var order: seq[int] = @[]
+  for i in 0 ..< 5:
+    lp.postToLoop(orderCb(addr order, i))
+  lp.poll(0)
+  doAssert order == @[0, 1, 2, 3], $order
+  lp.poll(0)
+  doAssert order == @[0, 1, 2, 3, 4], $order
+  lp.close()
+
+test "posted drain budget preserves raw post order":
+  let lp = newLoop()
+  lp.maxPostedPerTurn = 2
+  var vals: array[5, int]
+  for i in 0 ..< 5:
+    vals[i] = i
+  var order: seq[int] = @[]
+  for i in 0 ..< 5:
+    let s = cast[ptr RawOrderSlot](allocShared(sizeof(RawOrderSlot)))
+    s.vals = addr vals[0]
+    s.order = addr order
+    s.idx = i
+    lp.postRaw(appendRawIdx, s)
+  lp.poll(0)
+  doAssert order == @[0, 1, 2, 3], $order
+  lp.poll(0)
+  doAssert order == @[0, 1, 2, 3, 4], $order
   lp.close()
 
 test "lag hook fires when pre-wait work delays loop past deadline":

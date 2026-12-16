@@ -183,6 +183,8 @@ type
     deferred:      Deque[Callback]
     microtasks:    Deque[Callback]  # loop-thread continuations, drained first
     maxMicrotasksPerTurn*: int      # bound per drain; overflow waits for next turn
+    maxDeferredPerTurn*: int        # >0 caps callbacks per deferred drain (0 = unlimited)
+    maxPostedPerTurn*: int          # >0 caps callbacks (raw+seq) per posted drain (0 = unlimited)
     slowThresholdMs*: int64         # >0 enables slow-callback reporting
     slowCb*:       proc(name: string, elapsedMs: int64) {.closure.}
     lagThresholdMs*: int64          # >0 enables loop-lag reporting
@@ -618,6 +620,8 @@ proc newLoop*(entries = 4096): Loop =
     deferred:    initDeque[Callback](16),
     microtasks:   initDeque[Callback](16),
     maxMicrotasksPerTurn: 512,
+    maxDeferredPerTurn: 0,
+    maxPostedPerTurn: 0,
     slowThresholdMs: 0,
     slowCb:       nil,
     lagThresholdMs: 0,
@@ -1435,48 +1439,67 @@ proc processTimers(loop: Loop; now: int64) =
   if loop.nextDead != int64.high and now < loop.nextDead:
     return
 
-  # Fire all expired Level-0 timers up to batch limit.
+  # Fire all expired Level-0 timers up to batch limit, walking only
+  # occupied slots via the level-0 occupancy bitmap (lazy dirty-bit
+  # cleanup exactly as in timerTimeout: bits set on insert, cleared
+  # here when a slot is or turns out empty). Ascending slot order is
+  # preserved. A timer added by a firing callback into a slot this
+  # scan already passed, or into a word whose bitmask snapshot was
+  # already taken, fires on the next timer phase instead.
   var batch = 0
-  for slot in 0 ..< 256:
-    if batch >= MaxTimerBatch:
-      break
-    var prev: TimerNode = nil
-    var node = loop.wheel[0][slot]
-    while node != nil and batch < MaxTimerBatch:
-      let next = node.next
-      if node.deadline <= now:
-        if prev == nil:
-          loop.wheel[0][slot] = next
-        else:
-          prev.next = next
-        node.next = nil
-        inc batch
-        if node.paused:
-          loop.pausedList.add(node)
-          dec loop.totalTimers
-        elif node.id in loop.cancelled:
-          loop.cancelled.excl(node.id)
-          dec loop.totalTimers
-          loop.timerMap.del(node.id)
-        else:
-          bumpStat(loop, timersFired)
-          if loop.slowThresholdMs > 0:
-            let t0 = monoMs()
-            node.callback(node.id.int)
-            let dt = monoMs() - t0
-            if dt >= loop.slowThresholdMs and loop.slowCb != nil:
-              loop.slowCb("timer", dt)
+  var done = false
+  for word in 0 ..< 4:
+    if done: break
+    var bits = loop.occBits[0][word]
+    while bits != 0 and not done:
+      let bitPos = countTrailingZeroBits(bits)
+      let mask = 1.uint64 shl bitPos
+      bits = bits and not mask
+      let slot = word * 64 + bitPos
+      var node = loop.wheel[0][slot]
+      if node == nil:
+        loop.occBits[0][word] = loop.occBits[0][word] and not mask
+        continue
+      var prev: TimerNode = nil
+      while node != nil and batch < MaxTimerBatch:
+        let next = node.next
+        if node.deadline <= now:
+          if prev == nil:
+            loop.wheel[0][slot] = next
           else:
-            node.callback(node.id.int)
-          if node.interval > 0:
-            node.deadline = now + node.interval
-            addToWheel(loop, node)
-          else:
+            prev.next = next
+          node.next = nil
+          inc batch
+          if node.paused:
+            loop.pausedList.add(node)
+            dec loop.totalTimers
+          elif node.id in loop.cancelled:
+            loop.cancelled.excl(node.id)
             dec loop.totalTimers
             loop.timerMap.del(node.id)
-      else:
-        prev = node
-      node = next
+          else:
+            bumpStat(loop, timersFired)
+            if loop.slowThresholdMs > 0:
+              let t0 = monoMs()
+              node.callback(node.id.int)
+              let dt = monoMs() - t0
+              if dt >= loop.slowThresholdMs and loop.slowCb != nil:
+                loop.slowCb("timer", dt)
+            else:
+              node.callback(node.id.int)
+            if node.interval > 0:
+              node.deadline = now + node.interval
+              addToWheel(loop, node)
+            else:
+              dec loop.totalTimers
+              loop.timerMap.del(node.id)
+        else:
+          prev = node
+        node = next
+      if loop.wheel[0][slot] == nil:
+        loop.occBits[0][word] = loop.occBits[0][word] and not mask
+      if batch >= MaxTimerBatch:
+        done = true
 
   # Prune cancelled ids whose timer has already been resolved (no longer in the
   # wheel or paused list) so the set stays bounded. Never drop an id for a
@@ -1544,7 +1567,11 @@ proc processDeferred(loop: Loop) {.inline.} =
   # spins forever. New deferrals are drained on the next drain — the
   # post-I/O drain later in this poll (after submit on io_uring), or the
   # next poll iteration.
-  let count = loop.deferred.len
+  let snapshot = loop.deferred.len
+  let count = if loop.maxDeferredPerTurn > 0:
+                min(snapshot, loop.maxDeferredPerTurn)
+              else:
+                snapshot
   var i = 0
   while i < count:
     let cb = loop.deferred.popFirst()
@@ -1587,7 +1614,14 @@ proc drainPosted(loop: Loop) {.inline.} =
     rev = cur
     cur = nxt
   cur = rev
-  while cur != nil:
+  # Optional per-drain budget (maxPostedPerTurn, 0 = unlimited): raw
+  # posts first, then the seq batch, against one shared budget.
+  # Leftover work is requeued below and runs on the next drain; poll()
+  # treats leftover posted work as pending loop work so it can never
+  # block in the wait with posts stranded.
+  var budget = if loop.maxPostedPerTurn > 0: loop.maxPostedPerTurn
+               else: int.high
+  while cur != nil and budget > 0:
     let nxt = cur.next
     bumpStat(loop, postedRun)
     if loop.slowThresholdMs > 0:
@@ -1600,7 +1634,28 @@ proc drainPosted(loop: Loop) {.inline.} =
       cur.cb(cur.data)
     deallocShared(cur)
     cur = nxt
+    dec budget
+  if cur != nil:
+    # Budget exhausted mid-list: the un-run suffix is FIFO-ordered.
+    # Reverse it back to stack order (tail is the suffix head, whose
+    # next the reversal leaves nil) and splice it onto postedHead.
+    let suffixHead = cur
+    var back: ptr RawNode = nil
+    var cnt = 0
+    var n = cur
+    while n != nil:
+      let nxt = n.next
+      n.next = back
+      back = n
+      n = nxt
+      inc cnt
+    withLock(loop.postedLock):
+      suffixHead.next = loop.postedHead
+      loop.postedHead = back
+      loop.postedCount += cnt
+  var seqRan = 0
   for cb in batch:
+    if budget <= 0: break
     bumpStat(loop, postedRun)
     if loop.slowThresholdMs > 0:
       let t0 = monoMs()
@@ -1610,6 +1665,19 @@ proc drainPosted(loop: Loop) {.inline.} =
         loop.slowCb("postToLoop", dt)
     else:
       cb()
+    dec budget
+    inc seqRan
+  if seqRan < batch.len:
+    # Return un-run seq callbacks to the front of the queue; posts
+    # that arrived during this drain stay behind them.
+    withLock(loop.postedLock):
+      loop.postedCbs = batch[seqRan .. ^1] & loop.postedCbs
+
+proc postedPending(loop: Loop): bool {.inline.} =
+  ## True when posted work (leftover or newly arrived) is queued.
+  ## Lengths are only consistent under postedLock (see drainPosted).
+  withLock(loop.postedLock):
+    result = loop.postedCbs.len + loop.postedCount > 0
 
 # ── internal: sweep dead watchers ────────────────────────────────────────────
 
@@ -1736,7 +1804,8 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
   # (2x sequential `sleepAsync(0)` hangs in the second, blocking poll).
   # Never block with ready loop-thread work pending.
   var timeout = timeoutMs
-  let pendingLoopWork = loop.deferred.len > 0 or loop.microtasks.len > 0
+  let pendingLoopWork = loop.deferred.len > 0 or loop.microtasks.len > 0 or
+                        loop.postedPending()
   if pendingLoopWork:
     timeout = 0
   elif timeout < 0:
