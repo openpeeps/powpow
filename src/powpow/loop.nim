@@ -188,6 +188,7 @@ type
     idleCbs:       Table[int, Callback]
     nextIdleId:    int
     deadCount:     int
+    liveWatchers:  int   # alive fd watchers; 0 means the selector has nothing to report
     deadFds:       seq[int]
     fdWatcherPool: seq[FdWatcher]
     running:       bool
@@ -616,6 +617,7 @@ proc newLoop*(entries = 4096): Loop =
     idleCbs:     initTable[int, Callback](),
     nextIdleId:  0,
     deadCount:   0,
+    liveWatchers: 0,
     deadFds:     newSeqOfCap[int](16),
     fdWatcherPool: newSeqOfCap[FdWatcher](16),
     running:     false,
@@ -732,6 +734,7 @@ proc close*(loop: Loop) =
         discard posix.close(fd.cint)
   loop.fdWatchers.setLen(0)
   loop.deadCount = 0
+  loop.liveWatchers = 0
   for buf in loop.bufPool:
     deallocShared(buf)
   loop.bufPool.setLen(0)
@@ -857,6 +860,7 @@ proc register*(loop: Loop, fd: int, events: set[EventType],
     let old = loop.fdWatchers[fd]
     if old.alive:
       old.alive = false
+      dec loop.liveWatchers
       inc loop.deadCount
       loop.fdWatcherPool.add(old)
       when iouEnabled:
@@ -906,12 +910,14 @@ proc register*(loop: Loop, fd: int, events: set[EventType],
         return
     loop.platform.add(fd, events, edgeTriggered, cast[pointer](watcher))
     loop.platform.ensureCapacity(loop.fdWatchers.len)
+  inc loop.liveWatchers
 
 proc unregister*(loop: Loop, fd: int) =
   if fd >= 0 and fd < loop.fdWatchers.len and loop.fdWatchers[fd] != nil:
     let w = loop.fdWatchers[fd]
     if not w.alive: return
     w.alive = false
+    dec loop.liveWatchers
     inc loop.deadCount
     loop.fdWatcherPool.add(w)
     loop.fdWatchers[fd] = nil
@@ -937,6 +943,7 @@ proc unregisterFd*(loop: Loop, fd: int) =
   let w = loop.fdWatchers[fd]
   if w.alive:
     w.alive = false
+    dec loop.liveWatchers
     inc loop.deadCount
     loop.fdWatcherPool.add(w)
     when iouEnabled:
@@ -1657,7 +1664,8 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
   # (2x sequential `sleepAsync(0)` hangs in the second, blocking poll).
   # Never block with ready loop-thread work pending.
   var timeout = timeoutMs
-  if loop.deferred.len > 0 or loop.microtasks.len > 0:
+  let pendingLoopWork = loop.deferred.len > 0 or loop.microtasks.len > 0
+  if pendingLoopWork:
     timeout = 0
   elif timeout < 0:
     timeout = timerTimeout(loop, now)
@@ -1694,7 +1702,15 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
     while ret == -EINTR:
       ret = loop.ring.submit(minComplete, IORING_ENTER_GETEVENTS)
   else:
-    nEvents = loop.platform.poll(timeout)
+    # Ready loop-thread work with nothing registered in the selector: no fd
+    # and no timer can make progress by waiting, so skip the syscall entirely
+    # (`kevent(0)` is ~13us on macOS, which otherwise dominates an await
+    # cycle). As soon as any watcher or timer exists we still poll(0) every
+    # turn so I/O and timers cannot starve behind a microtask/deferred chain.
+    if pendingLoopWork and loop.totalTimers == 0 and loop.liveWatchers == 0:
+      nEvents = 0
+    else:
+      nEvents = loop.platform.poll(timeout)
     # Read the event seq through `addr` — deliberately NOT via a local
     # `let events = loop.platform.events`. `PlatformEvent` holds no traced
     # fields, so `seq[PlatformEvent]` carries no refcount: that `let` is a bare
