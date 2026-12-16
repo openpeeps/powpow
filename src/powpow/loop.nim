@@ -1650,8 +1650,16 @@ proc poll*(loop: Loop, timeoutMs: int = -1) {.inline.} =
   # poll() would sleep until the next wake. Bounded, overflow waits one turn.
   loop.drainMicrotasks()
 
+  # Loop-thread queues (`deferred`/`microtasks` via deferCall/nextTick) carry
+  # no fd wake, so work queued by the continuations just run — the next
+  # `sleepAsync(0)`'s deferred completion, or `runUntilComplete`'s wake —
+  # would be stranded behind a blocking wait that nothing interrupts
+  # (2x sequential `sleepAsync(0)` hangs in the second, blocking poll).
+  # Never block with ready loop-thread work pending.
   var timeout = timeoutMs
-  if timeout < 0:
+  if loop.deferred.len > 0 or loop.microtasks.len > 0:
+    timeout = 0
+  elif timeout < 0:
     timeout = timerTimeout(loop, now)
 
   var nEvents = 0
