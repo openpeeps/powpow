@@ -231,6 +231,20 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   | echo 1 conn × 5000 (64B) | **31.6k req/s**, p50 31µs | 26.5k req/s, p50 33µs | 11.3k req/s, p50 86µs |
   | echo 8 conns × 1000 | **6.7k req/s**, p50 142µs | 4.3k req/s, p50 230µs | 6.6k req/s, p50 152µs |
 
+  Await scheduling in an otherwise empty loop reaches 3.2M cycles/s
+  (`bench_await` [6]: 20k sequential `sleepAsync(0)` via `sleepAsync` [7]):
+  with no fd watchers and no timers registered, a poll turn that already has
+  deferred or microtask work pending skips the selector syscall entirely
+  [8], gated on the alive-watcher count [9] (a readiness `poll(0)` costs
+  ~13.6µs on macOS, which otherwise dominates the cycle). The fast path is
+  inert in servers, where watchers and timers are always present —
+  `bench_echo` [10] numbers above are unchanged by it. Chronos trails badly
+  on bare awaits (~36k/s, timer-heap + task machinery per cycle) yet matches
+  on gathered timers and concurrent echo (6.6k req/s, a statistical tie with
+  asyncio) — its transport path is heavily optimized for fan-out, while its
+  per-await overhead dominates single-connection ping-pong (11.3k req/s vs
+  asyncio's 31.6k).
+
   Minimal `HttpServer` serving, same 12-byte body
   (`examples/asyncio_httpserver.nim` on `HttpServer` + `powpow/asyncio`,
   built with `--features:asyncio` so the whole library switches to asyncio
@@ -258,20 +272,6 @@ Most web servers out there are all rainbows and flowers, until you upload or str
   saturate the same kernel-bound path. (The earlier raw-transport comparison
   — hand-rolled framing over `AsyncStream` vs `asyncnet` — lives on in
   `examples/http_raw_asyncio.nim` [4] and `examples/http_raw_ad.nim` [5].)
-
-  Await scheduling in an otherwise empty loop reaches 3.2M cycles/s
-  (`bench_await` [6]: 20k sequential `sleepAsync(0)` via `sleepAsync` [7]):
-  with no fd watchers and no timers registered, a poll turn that already has
-  deferred or microtask work pending skips the selector syscall entirely
-  [8], gated on the alive-watcher count [9] (a readiness `poll(0)` costs
-  ~13.6µs on macOS, which otherwise dominates the cycle). The fast path is
-  inert in servers, where watchers and timers are always present —
-  `bench_echo` [10] numbers above are unchanged by it. Chronos trails badly
-  on bare awaits (~36k/s, timer-heap + task machinery per cycle) yet matches
-  on gathered timers and concurrent echo (6.6k req/s, a statistical tie with
-  asyncio) — its transport path is heavily optimized for fan-out, while its
-  per-await overhead dominates single-connection ping-pong (11.3k req/s vs
-  asyncio's 31.6k).
 
   Takeaway: the gap follows from architecture, not tuning. powpow multiplexes
   timers (hierarchical wheel), readiness (edge-triggered `epoll`/`kqueue`/
