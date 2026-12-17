@@ -168,7 +168,8 @@ when defined(windows):
   proc readDirectoryChangesW(h: WinHANDLE, buf: pointer, nBufferLength: WinDWORD,
                              watchSubtree: WinBOOL, notifyFilter: WinDWORD,
                              bytesReturned: ptr WinDWORD,
-                             overlapped: ptr WinOverlapped): WinBOOL {.
+                             overlapped: ptr WinOverlapped,
+                             completionRoutine: pointer): WinBOOL {.
     importc: "ReadDirectoryChangesW", stdcall, dynlib: "kernel32".}
   proc getOverlappedResult(h: WinHANDLE, overlapped: ptr WinOverlapped,
                            bytesReturned: ptr WinDWORD, wait: WinBOOL): WinBOOL {.
@@ -234,9 +235,14 @@ when defined(windows):
     if w.dirEvent != nil:
       discard resetEventWin(w.dirEvent)
     var returned: WinDWORD = 0
+    # The 8th parameter matters: a missing completion-routine argument
+    # leaves garbage in that stack slot, and the kernel then completes
+    # the read via that bogus routine instead of signalling the event,
+    # so the read looks pending forever. Pass nil: completion arrives
+    # through the event (see above) and GetOverlappedResult.
     let ok = readDirectoryChangesW(w.dirHandle, cast[pointer](w.buf),
       w.bufSize.WinDWORD, if w.recursive: WinBOOL(1) else: WinBOOL(0),
-      WinNotifyFilter, addr returned, w.ovl)
+      WinNotifyFilter, addr returned, w.ovl, nil)
     if ok != 0:
       w.readPending = false
       if returned > 0:
