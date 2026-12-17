@@ -67,6 +67,7 @@ type
       # Native ReadDirectoryChangesW state (directories only).
       nativeDir: bool
       dirHandle: WinHANDLE
+      dirEvent: WinHANDLE
       ovl: ptr WinOverlapped
       buf: ptr UncheckedArray[byte]
       bufSize: int
@@ -174,6 +175,11 @@ when defined(windows):
     importc: "GetOverlappedResult", stdcall, dynlib: "kernel32".}
   proc cancelIoEx(h: WinHANDLE, overlapped: ptr WinOverlapped): WinBOOL {.
     importc: "CancelIoEx", stdcall, dynlib: "kernel32".}
+  proc createEventW(sa: pointer, manualReset: WinBOOL,
+                    initialState: WinBOOL, name: pointer): WinHANDLE {.
+    importc: "CreateEventW", stdcall, dynlib: "kernel32".}
+  proc resetEventWin(h: WinHANDLE): WinBOOL {.
+    importc: "ResetEvent", stdcall, dynlib: "kernel32".}
   proc closeHandleWin(h: WinHANDLE): WinBOOL {.
     importc: "CloseHandle", stdcall, dynlib: "kernel32".}
   proc getLastErrorWin(): cint {.
@@ -183,6 +189,9 @@ when defined(windows):
     WinNotifyFilter = 0x0001'u32 or 0x0002'u32 or 0x0004'u32 or
                       0x0008'u32 or 0x0010'u32 or 0x0040'u32
     ERROR_IO_PENDING_W = 997
+    # Non-blocking GetOverlappedResult reports a still-pending operation
+    # with this code (996), not ERROR_IO_PENDING like the issuing call.
+    ERROR_IO_INCOMPLETE_W = 996
 
   proc toWideFs(s: string): seq[uint16] =
     for r in s.runes:
@@ -217,6 +226,13 @@ when defined(windows):
     if w.dirHandle == nil:
       return false
     zeroMem(w.ovl, sizeof(w.ovl[]))
+    # Asynchronous ReadDirectoryChangesW requires a unique event in
+    # OVERLAPPED.hEvent for GetOverlappedResult completion notification:
+    # with a NULL event the pending read never reports completion and
+    # directory events are silently lost (Windows CI failure, Dec 2026).
+    w.ovl.hEvent = w.dirEvent
+    if w.dirEvent != nil:
+      discard resetEventWin(w.dirEvent)
     var returned: WinDWORD = 0
     let ok = readDirectoryChangesW(w.dirHandle, cast[pointer](w.buf),
       w.bufSize.WinDWORD, if w.recursive: WinBOOL(1) else: WinBOOL(0),
@@ -240,13 +256,17 @@ when defined(windows):
       return
     var returned: WinDWORD = 0
     if getOverlappedResult(w.dirHandle, w.ovl, addr returned, 0) == 0:
-      if getLastErrorWin() == ERROR_IO_PENDING_W:
+      let err = getLastErrorWin()
+      if err == ERROR_IO_PENDING_W or err == ERROR_IO_INCOMPLETE_W:
         return
       # Watch died (directory deleted / handle invalid): surface and stop.
       w.readPending = false
       fireDebounced(w, {fseRevoke})
       discard closeHandleWin(w.dirHandle)
       w.dirHandle = nil
+      if w.dirEvent != nil:
+        discard closeHandleWin(w.dirEvent)
+        w.dirEvent = nil
       return
     w.readPending = false
     if returned > 0:
@@ -390,6 +410,12 @@ proc newFileWatcher*(loop: Loop, path: string,
         loop: loop, ownsLoop: false, path: path, callback: callback,
         recursive: recursive, debounceMs: debounceMs,
         nativeDir: true, dirHandle: hnd, bufSize: 65536)
+      # Manual-reset event installed in OVERLAPPED.hEvent on every post
+      # (see postReadDir): required for completion notification.
+      result.dirEvent = createEventW(nil, 1, 0, nil)
+      if result.dirEvent == nil:
+        discard closeHandleWin(hnd)
+        return nil
       result.ovl = cast[ptr WinOverlapped](allocShared0(sizeof(WinOverlapped)))
       result.buf = cast[ptr UncheckedArray[byte]](allocShared0(65536))
       let w = result
@@ -472,6 +498,9 @@ proc close*(w: FileWatcher) =
       if w.ovl != nil:
         deallocShared(w.ovl)
         w.ovl = nil
+      if w.dirEvent != nil:
+        discard closeHandleWin(w.dirEvent)
+        w.dirEvent = nil
       w.readPending = false
   if w.ownsLoop and w.loop != nil and not w.loop.closed:
     if w.loop.isRunning():
