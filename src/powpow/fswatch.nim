@@ -185,6 +185,13 @@ when defined(windows):
     importc: "CloseHandle", stdcall, dynlib: "kernel32".}
   proc getLastErrorWin(): cint {.
     importc: "GetLastError", stdcall, dynlib: "kernel32".}
+  proc waitForSingleObjectWin(h: WinHANDLE, ms: WinDWORD): WinDWORD {.
+    importc: "WaitForSingleObject", stdcall, dynlib: "kernel32".}
+
+  # TEMPORARY diagnostics for the Windows CI failure (hits == 0): remove
+  # once the cause is confirmed from the CI log (FSWATCHDBG lines).
+  var dbgTickCount = 0
+  var dbgPostFails = 0
 
   const
     WinNotifyFilter = 0x0001'u32 or 0x0002'u32 or 0x0004'u32 or
@@ -193,6 +200,8 @@ when defined(windows):
     # Non-blocking GetOverlappedResult reports a still-pending operation
     # with this code (996), not ERROR_IO_PENDING like the issuing call.
     ERROR_IO_INCOMPLETE_W = 996
+    ERROR_INVALID_PARAMETER_W = 87
+    WAIT_OBJECT_0_W = 0'u32
 
   proc toWideFs(s: string): seq[uint16] =
     for r in s.runes:
@@ -206,6 +215,7 @@ when defined(windows):
     result.add 0
 
   proc parseDirBuffer(w: FileWatcher, nbytes: int) =
+    echo "FSWATCHDBG parse nbytes=", nbytes
     var ev: set[FileSystemEvent] = {}
     var off = 0
     while off + 16 <= nbytes:
@@ -226,45 +236,74 @@ when defined(windows):
   proc postReadDir(w: FileWatcher): bool =
     if w.dirHandle == nil:
       return false
-    zeroMem(w.ovl, sizeof(w.ovl[]))
-    # Asynchronous ReadDirectoryChangesW requires a unique event in
-    # OVERLAPPED.hEvent for GetOverlappedResult completion notification:
-    # with a NULL event the pending read never reports completion and
-    # directory events are silently lost (Windows CI failure, Dec 2026).
-    w.ovl.hEvent = w.dirEvent
-    if w.dirEvent != nil:
-      discard resetEventWin(w.dirEvent)
-    var returned: WinDWORD = 0
-    # The 8th parameter matters: a missing completion-routine argument
-    # leaves garbage in that stack slot, and the kernel then completes
-    # the read via that bogus routine instead of signalling the event,
-    # so the read looks pending forever. Pass nil: completion arrives
-    # through the event (see above) and GetOverlappedResult.
-    let ok = readDirectoryChangesW(w.dirHandle, cast[pointer](w.buf),
-      w.bufSize.WinDWORD, if w.recursive: WinBOOL(1) else: WinBOOL(0),
-      WinNotifyFilter, addr returned, w.ovl, nil)
-    if ok != 0:
+    while true:
+      zeroMem(w.ovl, sizeof(w.ovl[]))
+      # Asynchronous ReadDirectoryChangesW requires a unique event in
+      # OVERLAPPED.hEvent for GetOverlappedResult completion notification:
+      # with a NULL event the pending read never reports completion and
+      # directory events are silently lost (Windows CI failure, Dec 2026).
+      w.ovl.hEvent = w.dirEvent
+      if w.dirEvent != nil:
+        discard resetEventWin(w.dirEvent)
+      # lpBytesReturned is undefined for asynchronous calls (pass nil,
+      # like libuv/fsnotify): the transferred count arrives in
+      # OVERLAPPED.InternalHigh. The 8th parameter matters too: a missing
+      # completion-routine argument leaves garbage in that stack slot,
+      # and the kernel then completes the read via that bogus routine
+      # instead of signalling the event. Pass nil: completion arrives
+      # through the event (see above) and GetOverlappedResult.
+      let ok = readDirectoryChangesW(w.dirHandle, cast[pointer](w.buf),
+        w.bufSize.WinDWORD, if w.recursive: WinBOOL(1) else: WinBOOL(0),
+        WinNotifyFilter, nil, w.ovl, nil)
+      if ok != 0:
+        # Completed synchronously (changes were already queued): the byte
+        # count is in InternalHigh since lpBytesReturned is nil.
+        w.readPending = false
+        let n = w.ovl.InternalHigh.int
+        if n > 0:
+          parseDirBuffer(w, n)
+        return true
+      let err = getLastErrorWin()
+      if err == ERROR_IO_PENDING_W:
+        w.readPending = true
+        return true
+      if err == ERROR_INVALID_PARAMETER_W and w.bufSize > 4096:
+        # Buffer too large for this volume (over 64KiB fails on network
+        # shares per the docs): shrink and retry smaller, like libuv's
+        # 4KiB non-recursive buffer. A failed post otherwise looks
+        # exactly like a silent watch: no events, no error, forever.
+        w.bufSize = 4096
+        continue
       w.readPending = false
-      if returned > 0:
-        parseDirBuffer(w, returned.int)
-      return true
-    if getLastErrorWin() == ERROR_IO_PENDING_W:
-      w.readPending = true
-      return true
-    w.readPending = false
-    false
+      inc dbgPostFails
+      if dbgPostFails <= 3:
+        echo "FSWATCHDBG post failed err=", err, " bufSize=", w.bufSize
+      return false
 
   proc dirTick(w: FileWatcher) =
     if w.dirHandle == nil:
       return
+    inc dbgTickCount
     if not w.readPending:
       discard postReadDir(w)
+      return
+    # TEMPORARY FSWATCHDBG sampling (see dbgTickCount declaration).
+    if dbgTickCount == 1 or dbgTickCount mod 100 == 0:
+      echo "FSWATCHDBG tick=", dbgTickCount, " Internal=", w.ovl.Internal,
+           " InternalHigh=", w.ovl.InternalHigh, " wait=",
+           waitForSingleObjectWin(w.dirEvent, 0)
+    # Reference implementations (TypeScript-go, Rust notify) wait on the
+    # event first and harvest with GetOverlappedResult only when it is
+    # signalled; polling GetOverlappedResult directly is not what they do.
+    if w.dirEvent != nil and
+        waitForSingleObjectWin(w.dirEvent, 0) != WAIT_OBJECT_0_W:
       return
     var returned: WinDWORD = 0
     if getOverlappedResult(w.dirHandle, w.ovl, addr returned, 0) == 0:
       let err = getLastErrorWin()
       if err == ERROR_IO_PENDING_W or err == ERROR_IO_INCOMPLETE_W:
         return
+      echo "FSWATCHDBG revoke err=", err
       # Watch died (directory deleted / handle invalid): surface and stop.
       w.readPending = false
       fireDebounced(w, {fseRevoke})
@@ -274,6 +313,8 @@ when defined(windows):
         discard closeHandleWin(w.dirEvent)
         w.dirEvent = nil
       return
+    echo "FSWATCHDBG completed returned=", returned,
+         " InternalHigh=", w.ovl.InternalHigh
     w.readPending = false
     if returned > 0:
       parseDirBuffer(w, returned.int)
@@ -426,6 +467,8 @@ proc newFileWatcher*(loop: Loop, path: string,
       result.buf = cast[ptr UncheckedArray[byte]](allocShared0(65536))
       let w = result
       discard postReadDir(w)
+      echo "FSWATCHDBG created pending=", w.readPending,
+           " eventNil=", w.dirEvent == nil
       w.pollTimer = loop.addInterval(10) do (id: int):
         dirTick(w)
     else:
