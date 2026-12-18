@@ -633,6 +633,13 @@ proc pumpTurn(ctx: ConnHttp) =
     if conn.state != Connected:
       finishFilePump(ctx, errored = true)
       return
+    # Restart the read-timeout window from this chunk, like
+    # SseStream.touchStream: a pumped transfer can legitimately run
+    # far longer than readTimeoutMs (slow client parked at the pending
+    # cap, slow or noisy host), and the timeout sweep would otherwise
+    # kill it readTimeoutMs after the request started (observed on
+    # windows-latest CI: 30 s sweep kill mid-download).
+    ctx.lastActive = if pollNowMs != 0: pollNowMs else: monoMs()
   if pump.remain == 0:
     finishFilePump(ctx, errored = false)
     return
