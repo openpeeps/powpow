@@ -55,6 +55,33 @@ proc dechunk(raw: string, start: int): tuple[body: string, after: int] =
     result.body.add(raw[eol + 2 ..< eol + 2 + n])
     i = eol + 2 + n + 2
 
+proc chunkedComplete(raw: string, start: int): bool =
+  ## True once the terminal chunk of the chunked body at `start` is
+  ## fully present in `raw` (incomplete input is false). No trailers:
+  ## the terminal unit is "0\r\n" plus the final CRLF.
+  var i = start
+  while i < raw.len:
+    let eol = raw.find("\r\n", i)
+    if eol < 0:
+      return false
+    var n = 0
+    var hexDone = false
+    for ch in raw[i ..< eol]:
+      if ch == ';':
+        hexDone = true
+      if hexDone:
+        continue
+      n = n * 16 + (if ch in '0' .. '9': ord(ch) - ord('0')
+                    elif ch in 'a' .. 'f': ord(ch) - ord('a') + 10
+                    elif ch in 'A' .. 'F': ord(ch) - ord('A') + 10
+                    else: 0)
+    if n == 0:
+      return eol + 4 <= raw.len
+    i = eol + 2 + n + 2
+    if i > raw.len:
+      return false
+  false
+
 test "gzip_pump_client_roundtrip":
   let dir = getTempDir() / "pp_pump_1"
   let (path, content) = writeBigFile(dir, "big.txt", 300_000)
@@ -74,9 +101,15 @@ test "gzip_pump_client_roundtrip":
   client.close()
 
 test "gzip_pump_bounded_turns_slow_hook":
-  ## 8 MiB through the gzip pump: no single callback may take >= 25 ms
-  ## (the old synchronous loop compressed the whole file in the handler
-  ## turn, ~100 ms at this size/rate; the pump moves 128 KiB per turn).
+  ## 8 MiB through the gzip pump: work must stay spread across pump
+  ## turns instead of landing in one callback (the old synchronous
+  ## loop compressed the whole file inside the handler turn).
+  ## The bound is proportional, not absolute milliseconds: in a
+  ## non-release build every 128 KiB pump turn takes >= 25 ms (measured
+  ## locally and on ubuntu-24.04-arm CI: slowCount 61 at a 25 ms hook),
+  ## so an absolute threshold calibrated to a release build flakes
+  ## there, while a proportional bound still catches the whole-file
+  ## turn at any hardware or build speed.
   let dir = getTempDir() / "pp_pump_2"
   let (path, content) = writeBigFile(dir, "big.txt", 8_000_000)
   let loop = newLoop()
@@ -86,22 +119,44 @@ test "gzip_pump_bounded_turns_slow_hook":
     {.gcsafe.}:
       discard res.serveFile(req, path)
   server.listen("127.0.0.1", 20032)
-  var slowCount = 0
   var slowMaxMs: int64 = 0
-  loop.setSlowHook(25) do (name: string, elapsedMs: int64):
-    inc slowCount
+  var deferredMaxMs: int64 = 0
+  var fdMaxMs: int64 = 0
+  loop.setSlowHook(1) do (name: string, elapsedMs: int64):
     slowMaxMs = max(slowMaxMs, elapsedMs)
+    if name == "deferred":
+      deferredMaxMs = max(deferredMaxMs, elapsedMs)
+    elif name == "fd":
+      fdMaxMs = max(fdMaxMs, elapsedMs)
   var received = ""
+  # Transfer window measured client-side (request send to terminal
+  # chunk), not loop.run() wall time: EOF delivery after the final
+  # chunk is platform-timing dependent (on macOS/kqueue the peer close
+  # can arrive with the last data event and never re-fire), which used
+  # to park this test on its watchdog instead of measuring anything.
+  var startMs: int64 = 0
+  var endMs: int64 = 0
   loop.connect("127.0.0.1", 20032,
     onConnect = proc(conn: Connection) =
+      startMs = monoMs()
       discard conn.send("GET /big.txt HTTP/1.1\r\nHost: x\r\n" &
         "Accept-Encoding: gzip\r\nConnection: close\r\n\r\n"),
     onData = proc(conn: Connection, data: openArray[byte]) =
       {.gcsafe.}:
-        for b in data:
-          received.add(char(b)),
+        if data.len > 0:
+          let oldLen = received.len
+          received.setLen(oldLen + data.len)
+          copyMem(addr received[oldLen], unsafeAddr data[0], data.len)
+        if endMs == 0 and received.endsWith("\r\n0\r\n\r\n"):
+          let sep = received.find("\r\n\r\n")
+          if sep >= 0 and chunkedComplete(received, sep + 4):
+            endMs = monoMs()
+            conn.close()
+            loop.stop(),
     onClose = proc(conn: Connection) =
       {.gcsafe.}:
+        if endMs == 0:
+          endMs = monoMs()
         loop.stop()
   )
   discard loop.addTimer(60_000) do (id: int):
@@ -109,11 +164,20 @@ test "gzip_pump_bounded_turns_slow_hook":
   loop.run()
   server.close()
   loop.close()
-  check slowCount == 0
+  let totalMs = (if endMs != 0: endMs else: monoMs()) - startMs
+  echo "pump_turns: slowMaxMs=", slowMaxMs, " deferredMaxMs=", deferredMaxMs,
+       " fdMaxMs=", fdMaxMs, " totalMs=", totalMs
+  check startMs != 0
+  check endMs != 0
+  # Proportional bound (see test docstring): the old loop spent ~all of
+  # totalMs inside one handler callback; the pump spreads the same work
+  # over ~61 turns, so the slowest single callback is a small share.
+  check slowMaxMs * 8 < totalMs
   let sep = received.find("\r\n\r\n")
   check sep >= 0
-  let (gzBody, _) = dechunk(received, sep + 4)
-  check gzipDecompress(gzBody) == content
+  if sep >= 0 and endMs != 0:
+    let (gzBody, _) = dechunk(received, sep + 4)
+    check gzipDecompress(gzBody) == content
 
 test "gzip_pump_pipelined_next_request":
   ## A request pipelined behind a pumped download is held until the
