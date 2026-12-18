@@ -159,7 +159,9 @@ test "gzip_pump_bounded_turns_slow_hook":
           endMs = monoMs()
         loop.stop()
   )
-  discard loop.addTimer(60_000) do (id: int):
+  # Hang backstop only: slow CI runners (windows debug builds have
+  # been observed at ~1 s per pump turn) need minutes for 8 MiB.
+  discard loop.addTimer(300_000) do (id: int):
     loop.stop()
   loop.run()
   server.close()
