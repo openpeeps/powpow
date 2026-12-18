@@ -180,6 +180,13 @@ type
       ## connect watcher. Never trust across object reuse — reset on
       ## recycle; client conns are fresh objects, server conns never arm.
     closeAfterFlush:  bool
+    gracefulCloseAfterFlush: bool
+      ## Windows selector only: closeAfterFlush completion takes the
+      ## graceful finCloseNow FIN path instead of conn.close()'s
+      ## SO_LINGER=0 RST, which discards kernel-queued response bytes a
+      ## lagging peer has not read yet (userspace drain completes while
+      ## the kernel send buffer is still full). Set by closeAfterDrain
+      ## on Windows plaintext conns; cleared by releaseConnection.
     sendFileFd*:      int
     sendFileOff*:     int64
     sendFileRemain*:  int64
@@ -1943,6 +1950,7 @@ when iouEnabled:
     conn.corked = false
     conn.stableArmed = false
     conn.closeAfterFlush = false
+    conn.gracefulCloseAfterFlush = false
     conn.closePending = false
     conn.tlsOutBuf.setLen(0)
     conn.tlsOutPos = 0
@@ -3221,14 +3229,33 @@ else:
           conn.shutdown()
           conn.loop.modify(conn.fd.int, {Read})
       else:
-        # macOS/BSD/Windows: a graceful FIN close collapses `Connection: close`
-        # throughput ~8x under a wrk-style load generator on macOS/kqueue (even
-        # though well-behaved clients are unaffected). Use the fast SO_LINGER=0
-        # RST close here; it does not drop just-sent responses on these
-        # platforms the way it can on Linux.
-        conn.close()
+        when defined(windows):
+          if conn.tlsState == TlsOff:
+            # Windows: the linger-0 RST used below for macOS/BSD discards
+            # kernel-queued response bytes a lagging peer has not read
+            # yet (userspace writeBuf is empty here, but the kernel send
+            # buffer can still hold most of a large response; observed
+            # truncating an 8 MiB pumped download at ~65% on CI).
+            # finCloseNow queues FIN after kernel bytes and frees the
+            # fd immediately (no loop-held Closing state).
+            conn.finCloseNow()
+          else:
+            conn.close()
+        else:
+          # macOS/BSD: a graceful FIN close collapses `Connection: close`
+          # throughput ~8x under a wrk-style load generator on macOS/kqueue
+          # (even though well-behaved clients are unaffected). Use the fast
+          # SO_LINGER=0 RST close here; it does not drop just-sent responses
+          # on these platforms the way it can on Linux (or Windows, above).
+          conn.close()
     else:
       conn.closeAfterFlush = true
+      when defined(windows):
+        if conn.tlsState == TlsOff:
+          # Drain completion must take the graceful FIN path (see the
+          # writeBuf==0 branch above), not close()'s linger-0 RST.
+          conn.gracefulCloseAfterFlush = true
+          conn.watchWritable()
 
   proc closeAfterSend*(conn: Connection) {.inline.} =
     ## Fast teardown for `Connection: close` responses sent via `send/sendv`.
@@ -3392,6 +3419,7 @@ else:
     conn.corked = false
     conn.stableArmed = false
     conn.closeAfterFlush = false
+    conn.gracefulCloseAfterFlush = false
     conn.sendFileFd = -1
     conn.sendFileOff = 0
     conn.sendFileRemain = 0
@@ -3723,7 +3751,10 @@ else:
               conn.handleClientRead(srv.onData, srv.onClose)
         elif conn.flushWriteBuffer():
           if conn.closeAfterFlush:
-            conn.close()
+            if conn.gracefulCloseAfterFlush and conn.state == Connected:
+              conn.finCloseNow()
+            else:
+              conn.close()
             if srv.onClose != nil: srv.onClose(conn)
             srv.releaseConnection(conn)
             return
