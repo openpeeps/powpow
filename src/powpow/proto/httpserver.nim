@@ -633,6 +633,14 @@ proc pumpTurn(ctx: ConnHttp) =
     if conn.state != Connected:
       finishFilePump(ctx, errored = true)
       return
+  # Activity stamp, like SseStream's touchStream per chunk: the timeout
+  # sweep bounds inactivity (readTimeoutMs from lastActive), not total
+  # transfer time. Without this a slow-but-progressing pump (e.g. an 8 MiB
+  # gzip download on a loaded Windows runner, >30 s wall) was killed
+  # mid-transfer by the sweep once accept+readTimeoutMs passed, even
+  # though every turn moved bytes. A genuinely stalled pump (parked on
+  # the writable hook, no turns) still ages out and is reaped.
+  ctx.lastActive = if pollNowMs != 0: pollNowMs else: monoMs()
   if pump.remain == 0:
     finishFilePump(ctx, errored = false)
     return
