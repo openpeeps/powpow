@@ -166,7 +166,8 @@ test "gzip_pump_bounded_turns_slow_hook":
   loop.close()
   let totalMs = (if endMs != 0: endMs else: monoMs()) - startMs
   echo "pump_turns: slowMaxMs=", slowMaxMs, " deferredMaxMs=", deferredMaxMs,
-       " fdMaxMs=", fdMaxMs, " totalMs=", totalMs
+       " fdMaxMs=", fdMaxMs, " totalMs=", totalMs,
+       " receivedLen=", received.len
   check startMs != 0
   check endMs != 0
   # Proportional bound (see test docstring): the old loop spent ~all of
@@ -175,7 +176,13 @@ test "gzip_pump_bounded_turns_slow_hook":
   check slowMaxMs * 8 < totalMs
   let sep = received.find("\r\n\r\n")
   check sep >= 0
-  if sep >= 0 and endMs != 0:
+  # Gate on actual framing completeness, not just endMs (onClose also
+  # sets endMs, including when a platform close truncates the body;
+  # dechunk would then slice past the end and crash instead of failing
+  # the check cleanly).
+  let complete = sep >= 0 and chunkedComplete(received, sep + 4)
+  check complete
+  if complete:
     let (gzBody, _) = dechunk(received, sep + 4)
     check gzipDecompress(gzBody) == content
 
