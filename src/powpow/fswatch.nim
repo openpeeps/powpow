@@ -188,11 +188,6 @@ when defined(windows):
   proc waitForSingleObjectWin(h: WinHANDLE, ms: WinDWORD): WinDWORD {.
     importc: "WaitForSingleObject", stdcall, dynlib: "kernel32".}
 
-  # TEMPORARY diagnostics for the Windows CI failure (hits == 0): remove
-  # once the cause is confirmed from the CI log (FSWATCHDBG lines).
-  var dbgTickCount = 0
-  var dbgPostFails = 0
-
   const
     WinNotifyFilter = 0x0001'u32 or 0x0002'u32 or 0x0004'u32 or
                       0x0008'u32 or 0x0010'u32 or 0x0040'u32
@@ -215,7 +210,6 @@ when defined(windows):
     result.add 0
 
   proc parseDirBuffer(w: FileWatcher, nbytes: int) =
-    echo "FSWATCHDBG parse nbytes=", nbytes
     var ev: set[FileSystemEvent] = {}
     var off = 0
     while off + 16 <= nbytes:
@@ -278,23 +272,14 @@ when defined(windows):
         w.bufSize = 4096
         continue
       w.readPending = false
-      inc dbgPostFails
-      if dbgPostFails <= 3:
-        echo "FSWATCHDBG post failed err=", err, " bufSize=", w.bufSize
       return false
 
   proc dirTick(w: FileWatcher) =
     if w.dirHandle == nil:
       return
-    inc dbgTickCount
     if not w.readPending:
       discard postReadDir(w)
       return
-    # TEMPORARY FSWATCHDBG sampling (see dbgTickCount declaration).
-    if dbgTickCount == 1 or dbgTickCount mod 100 == 0:
-      echo "FSWATCHDBG tick=", dbgTickCount, " Internal=", w.ovl.Internal,
-           " InternalHigh=", w.ovl.InternalHigh, " wait=",
-           waitForSingleObjectWin(w.dirEvent, 0)
     # Reference implementations (TypeScript-go, Rust notify) wait on the
     # event first and harvest with GetOverlappedResult only when it is
     # signalled; polling GetOverlappedResult directly is not what they do.
@@ -306,7 +291,6 @@ when defined(windows):
       let err = getLastErrorWin()
       if err == ERROR_IO_PENDING_W or err == ERROR_IO_INCOMPLETE_W:
         return
-      echo "FSWATCHDBG revoke err=", err
       # Watch died (directory deleted / handle invalid): surface and stop.
       w.readPending = false
       fireDebounced(w, {fseRevoke})
@@ -316,8 +300,6 @@ when defined(windows):
         discard closeHandleWin(w.dirEvent)
         w.dirEvent = nil
       return
-    echo "FSWATCHDBG completed returned=", returned,
-         " InternalHigh=", w.ovl.InternalHigh
     w.readPending = false
     if returned > 0:
       parseDirBuffer(w, returned.int)
@@ -470,8 +452,6 @@ proc newFileWatcher*(loop: Loop, path: string,
       result.buf = cast[ptr UncheckedArray[byte]](allocShared0(65536))
       let w = result
       discard postReadDir(w)
-      echo "FSWATCHDBG created pending=", w.readPending,
-           " eventNil=", w.dirEvent == nil
       w.pollTimer = loop.addInterval(10) do (id: int):
         dirTick(w)
     else:
