@@ -104,6 +104,24 @@ type
     ## Fired once on the loop thread when `drain` empties the server.
     ## Tear down there (`server.close()` and/or `loop.stop()`).
 
+  FilePumpKind = enum
+    fpGzip        ## read -> gzip -> chunked stream (serveFile compressed)
+    fpTls         ## read -> conn.send (userspace TLS, no zero-copy)
+
+  FilePump = ref object
+    ## Parked per-connection file transfer (see parkFilePump). Owns its
+    ## fd, read buffer, and (fpGzip) compressor state: none of it may
+    ## borrow pooled response buffers or the thread-local gzip streams,
+    ## since turns interleave with other connections' work.
+    kind: FilePumpKind
+    fileFd: int
+    remain: int64
+    closeConn: bool
+    server: HttpServer      ## finish path: resume pipelined dispatch
+    buf: seq[byte]          ## 64 KiB read chunk
+    gz: GzipStream          ## fpGzip only
+    gzOut: Output           ## fpGzip only
+
   ConnHttp* = ref object
     parser: HttpParser
     sessionStreamFile: File
@@ -126,6 +144,9 @@ type
       ## on session teardown.
     acceptsGzip: bool           ## client allows gzip (parsed once at dispatch
       ## when compression is enabled; HEAD never sets it)
+    filePump: FilePump          ## non-nil while a parked file transfer owns
+      ## the connection (streamingResponse is also set): pipelining and
+      ## markIdle defer to pump completion, like chunked/SSE streams
     proxyPending: bool          ## PROXY header not yet consumed (first reads
       ## only; set when server.proxyProtocol is on)
     proxyBuf: seq[byte]         ## held preface bytes until the header completes
@@ -462,6 +483,13 @@ proc writeUint(buf: ptr UncheckedArray[byte], n: int64): int {.inline.} =
     buf[i] = digits[ndigits - 1 - i]
   return ndigits
 
+proc handleConnectionData(server: HttpServer, conn: Connection,
+                          data: openArray[byte])
+  ## Forward: defined with the session read path below; the parked file
+  ## pump's finish path re-enters it to resume pipelined requests.
+  ## Declared outside the gcsafe region below on purpose: the session
+  ## read path is not gcsafe (it calls parser tryAdvance).
+
 {.push gcsafe.}
 
 const
@@ -505,6 +533,141 @@ proc sendRawChunk(conn: Connection, p: pointer, n: int) {.inline.} =
   parts[1] = (cast[ptr UncheckedArray[byte]](p), n)
   parts[2] = (cast[ptr UncheckedArray[byte]](addr tail[0]), 2)
   discard conn.sendv(parts.toOpenArray(0, 2))
+
+# ── Parked file pump (serveFile/streamFile without blocking the loop) ──────
+#
+# The gzip-compress and userspace-TLS file paths used to read, transform,
+# and queue the ENTIRE file inside the request handler's turn: one slow
+# client's download stalled every other connection on the loop (and, under
+# backpressure, buffered the whole file in userspace). The pump parks the
+# transfer on the session instead: each turn moves at most
+# FilePumpChunksPerTurn chunks, then yields; when the connection's write
+# buffer is backpressured at FilePumpPendingCap it waits for the writable
+# hook (Connection.onWritable, fired on drain) instead of spinning.
+
+const
+  FilePumpChunk = 65536
+  FilePumpChunksPerTurn = 2
+  FilePumpPendingCap = 262144
+
+proc finishFilePump(ctx: ConnHttp, errored: bool) =
+  ## End the parked transfer: flush the gzip trailer (fpGzip, clean finish
+  ## only), release the fd and the streaming ownership, then either close
+  ## (closeConn) or stamp the session idle like SseStream.close does.
+  ## Idempotent (filePump is nil after the first call).
+  let pump = ctx.filePump
+  if pump == nil:
+    return
+  ctx.filePump = nil
+  let conn = ctx.conn
+  if conn != nil:
+    conn.onWritable = nil
+  ctx.streamingResponse = false
+  if conn == nil or conn.state != Connected:
+    closeFile(pump.fileFd)
+    return
+  if pump.kind == fpGzip and not errored:
+    finishGzip(pump.gz)
+    let fsp = outputBytes(pump.gzOut)
+    if fsp.len > 0:
+      sendRawChunk(conn, fsp.p, fsp.len)
+    discard conn.send("0\r\n\r\n")
+  closeFile(pump.fileFd)
+  if pump.closeConn:
+    when defined(windows):
+      # RST (closeAfterDrain's SO_LINGER=0 fast path) discards the peer's
+      # unread receive buffer on Windows, truncating just-sent file bytes.
+      conn.closeAfterSend()
+    else:
+      conn.closeAfterDrain()
+  else:
+    # Mirror SseStream.close: refresh idle stamps so the sweep applies
+    # keepAliveMs from here.
+    let now = monoMs()
+    ctx.lastActive = now
+    ctx.idleAfter = now
+    # Pipelined requests buffered while the pump owned the connection
+    # resume now: no further read event is guaranteed (edge-triggered
+    # watchers do not re-fire for already-buffered bytes), so re-enter
+    # the dispatch loop with an empty feed, like the sendfile-drain
+    # resume in tcp.nim's sharedCb.
+    if pump.server != nil and ctx.parser != nil and ctx.parser.isComplete():
+      # Deferred: re-entering dispatch from inside the writable hook
+      # (or a mid-turn pump finish) would nest handler calls; the next
+      # turn is the same non-reentrant point read events dispatch at.
+      let srv = pump.server
+      conn.loop.deferCall(proc() =
+        {.cast(gcsafe).}:
+          srv.handleConnectionData(conn, newSeq[byte](0)))
+
+proc pumpTurn(ctx: ConnHttp) =
+  ## Move at most FilePumpChunksPerTurn chunks, then yield: defer to the
+  ## next loop turn (fast drain) or park on the writable hook
+  ## (backpressured at FilePumpPendingCap). Loop thread only.
+  let pump = ctx.filePump
+  if pump == nil:
+    return
+  let conn = ctx.conn
+  if conn == nil or conn.state != Connected:
+    finishFilePump(ctx, errored = true)
+    return
+  var budget = FilePumpChunksPerTurn
+  while budget > 0 and pump.remain > 0:
+    dec budget
+    let toRead = if pump.remain > FilePumpChunk: FilePumpChunk
+                 else: int(pump.remain)
+    let n = readFile(pump.fileFd,
+      cast[ptr UncheckedArray[byte]](addr pump.buf[0]), toRead)
+    if n <= 0:
+      finishFilePump(ctx, errored = true)
+      return
+    pump.remain -= n
+    if pump.kind == fpGzip:
+      writeGzip(pump.gz, pump.buf.toOpenArray(0, int(n) - 1))
+      let sp = outputBytes(pump.gzOut)
+      if sp.len > 0:
+        sendRawChunk(conn, sp.p, sp.len)
+        reset(pump.gzOut)
+    else:
+      discard conn.send(pump.buf.toOpenArray(0, int(n) - 1))
+    if conn.state != Connected:
+      finishFilePump(ctx, errored = true)
+      return
+  if pump.remain == 0:
+    finishFilePump(ctx, errored = false)
+    return
+  if conn.pendingBytes() >= FilePumpPendingCap:
+    when not iouEnabled:
+      # Selector backends resume on the writable edge: arm Write interest
+      # and let the drain hook re-enter pumpTurn. io_uring resumes from
+      # writeDrained's hook instead (completions drive it, no interest
+      # set to arm).
+      conn.loop.modify(conn.fd.int, {Read, Write})
+    return
+  conn.loop.deferCall(proc() =
+    pumpTurn(ctx))
+
+proc parkFilePump(ctx: ConnHttp, pump: FilePump) =
+  ## Hand a file transfer to the pump and run its first bounded batch
+  ## synchronously (response headers are already queued ahead of the
+  ## body bytes by the caller).
+  ctx.filePump = pump
+  ctx.streamingResponse = true
+  ctx.conn.onWritable = proc(c: Connection) =
+    pumpTurn(ctx)
+  pumpTurn(ctx)
+
+proc cleanupFilePump(ctx: ConnHttp) =
+  ## Teardown counterpart of parkFilePump (session dying): close the fd
+  ## and clear the writable hook so nothing can resume the transfer.
+  let pump = ctx.filePump
+  if pump == nil:
+    return
+  ctx.filePump = nil
+  closeFile(pump.fileFd)
+  if ctx.conn != nil:
+    ctx.conn.onWritable = nil
+  ctx.streamingResponse = false
 
 # ── Response compression (opt-in gzip) ──────────────────────────────────────
 
@@ -580,10 +743,6 @@ proc gzipVaryValue(res: HttpResponse): string =
     return ""
   cur & ", Accept-Encoding"
 
-
-var fileReadPool {.threadvar.}: PooledBuffer[byte]
-  ## Reusable file-read chunks for the compressed sendFile path (and any
-  ## future buffered file pump). Backing allocated once per thread.
 
 template sendResponse(res: HttpResponse, bodyLen: int, bodyPtr: pointer) =
   ## Shared response serializer for `send(string)` / `send(seq[byte])`.
@@ -921,45 +1080,17 @@ proc sendFile*(res: HttpResponse, path: string;
       var ccount = 0
       cparts[ccount] = (cast[ptr UncheckedArray[byte]](addr hdrBuf[0]), hp); inc ccount
       discard res.conn.sendv(cparts.toOpenArray(0, ccount - 1))
-      # Stream turns: 64 KiB in, compressed bytes out as one chunk each.
-      const FileChunk = 65536
-      ensureCap(fileReadPool, FileChunk)
-      if gzipOut == nil:
-        gzipOut = newOutput(FileChunk + 128)
-      else:
-        reset(gzipOut)
-      openGzipStream(gzipStrm, gzipOut, srv.compressLevel)
+      # Parked pump: 64 KiB read -> gzip -> chunked, at most
+      # FilePumpChunksPerTurn chunks per loop turn (see parkFilePump).
+      # The pump owns its compressor state: the thread-local streams
+      # above are no longer safe once turns interleave across requests.
       discard seekFile(fileFd, rangeStart)
-      var remain = rangeLen
-      var ok = true
-      while remain > 0:
-        if res.conn.state != Connected:
-          ok = false
-          break
-        let toRead = if remain > FileChunk: FileChunk else: int(remain)
-        let n = readFile(fileFd,
-          cast[ptr UncheckedArray[byte]](addr fileReadPool.data[0]), toRead)
-        if n <= 0:
-          ok = false
-          break
-        writeGzip(gzipStrm, fileReadPool.data.toOpenArray(0, n - 1))
-        let sp = outputBytes(gzipOut)
-        if sp.len > 0:
-          sendRawChunk(res.conn, sp.p, sp.len)
-          reset(gzipOut)
-        remain -= n
-      if ok:
-        finishGzip(gzipStrm)
-        let fsp = outputBytes(gzipOut)
-        if fsp.len > 0:
-          sendRawChunk(res.conn, fsp.p, fsp.len)
-        discard res.conn.send("0\r\n\r\n")
-      closeFile(fileFd)
-      if res.closeConn:
-        when defined(windows):
-          res.conn.closeAfterSend()
-        else:
-          res.conn.closeAfterDrain()
+      let pump = FilePump(kind: fpGzip, fileFd: fileFd, remain: rangeLen,
+                          closeConn: res.closeConn, server: res.server,
+                          buf: newSeq[byte](FilePumpChunk))
+      pump.gzOut = newOutput(FilePumpChunk + 128)
+      openGzipStream(pump.gz, pump.gzOut, srv.compressLevel)
+      parkFilePump(connCtx, pump)
       return
 
     var hdrBuf = res.bodyBytes
@@ -1041,6 +1172,16 @@ proc sendFile*(res: HttpResponse, path: string;
       # No zero-copy sendfile over userspace TLS: read the file and send via
       # SSL_write. With kTLS TX offload the kernel frames the TLS records
       # itself, so the plain sendfile path below is safe to use instead.
+      # Parked pump when a session context owns the connection (bounded
+      # chunks per turn); synchronous fallback only for ctx-less conns.
+      let sess = if res.conn.data != nil: cast[ConnHttp](res.conn.data)
+                 else: nil
+      if sess != nil:
+        let pump = FilePump(kind: fpTls, fileFd: fileFd, remain: rangeLen,
+                            closeConn: res.closeConn, server: res.server,
+                            buf: newSeq[byte](FilePumpChunk))
+        parkFilePump(sess, pump)
+        return
       # Reuse the pooled res.bodyBytes as the chunk buffer.
       const TlsChunk = 65536
       res.bodyBytes.setLen(TlsChunk)
@@ -1209,6 +1350,17 @@ proc streamFile*(res: HttpResponse, path: string, req: HttpRequest;
       # No zero-copy sendfile over userspace TLS: read the file and send via
       # SSL_write. With kTLS TX offload the kernel frames the TLS records
       # itself, so the plain sendfile path below is safe to use instead.
+      # Parked pump when a session context owns the connection (bounded
+      # chunks per turn); synchronous fallback only for ctx-less conns.
+      # streamFile always keeps the connection alive.
+      let sess = if res.conn.data != nil: cast[ConnHttp](res.conn.data)
+                 else: nil
+      if sess != nil:
+        let pump = FilePump(kind: fpTls, fileFd: fileFd, remain: rangeLen,
+                            closeConn: false, server: res.server,
+                            buf: newSeq[byte](FilePumpChunk))
+        parkFilePump(sess, pump)
+        return
       # Reuse the pooled res.bodyBytes as the chunk buffer.
       const TlsChunk = 65536
       res.bodyBytes.setLen(TlsChunk)
@@ -2262,6 +2414,7 @@ proc releaseConnHttp(server: HttpServer, ctx: ConnHttp) {.inline.} =
   ctx.lastActive = 0
   ctx.idleAfter = 0
   ctx.streamingResponse = false
+  ctx.filePump = nil
   ctx.asyncPending = false
   ctx.acceptsGzip = false
   ctx.proxyPending = false
@@ -2291,6 +2444,7 @@ proc removeSession*(server: HttpServer, conn: Connection) =
   if ctx.streamer != nil:
     ctx.streamer[].cleanup()
     ctx.streamer = nil
+  cleanupFilePump(ctx)
   if ctx.parser != nil:
     releaseParser(server, ctx.parser)
     ctx.parser = nil

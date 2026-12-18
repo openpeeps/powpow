@@ -191,6 +191,12 @@ type
       ## Fired once when the queued range fully drains (remain == 0).
     sendFileOnError*: proc(msg: string) {.closure.}
       ## Fired instead of OnComplete when the transfer fails mid-flight.
+    onWritable*:      proc(conn: Connection) {.closure.}
+      ## Fired when the userspace write buffer fully drains (selector
+      ## backends: the sharedCb Write path; io_uring: writeDrained).
+      ## Higher layers with parked send work (the HTTP file pump) set
+      ## this to resume sending under backpressure. Cleared by
+      ## releaseConnection so pooled connections never carry a stale hook.
     data*:            pointer
     clientAddr:       Sockaddr_storage
     ssl*:             pointer
@@ -473,6 +479,7 @@ when iouEnabled:
     conn.sendFileFd = -1
     conn.sendFileOff = 0
     conn.sendFileRemain = 0
+    conn.onWritable = nil
     conn.sendState = sfIdle
     if errMsg.len > 0:
       if conn.sendFileOnError != nil:
@@ -971,6 +978,8 @@ when iouEnabled:
       conn.ringShutdown()
     else:
       conn.armRead()
+      if conn.onWritable != nil and conn.state == Connected:
+        conn.onWritable(conn)
 
   proc onWriteComplete(conn: Connection, token: uint64, res: int32, flags: uint32) =
     if conn.writeToken != token:
@@ -1942,6 +1951,7 @@ when iouEnabled:
     conn.sendFileFd = -1
     conn.sendFileOff = 0
     conn.sendFileRemain = 0
+    conn.onWritable = nil
     conn.sendState = sfIdle
     conn.writeBuf.setLen(0)
     conn.writePos = 0
@@ -3385,6 +3395,7 @@ else:
     conn.sendFileFd = -1
     conn.sendFileOff = 0
     conn.sendFileRemain = 0
+    conn.onWritable = nil
     conn.writeBuf.setLen(0)
     conn.writePos = 0
     conn.writeBuf.trimRetainedBuffer()
@@ -3718,6 +3729,8 @@ else:
             return
           if conn.state == Connected:
             conn.loop.modify(fd, {Read})
+            if conn.onWritable != nil:
+              conn.onWritable(conn)
       if conn.sendFileFd < 0:
         # No zero-copy file pump in flight — reads must not interleave with it.
         if Read in ev or Hup in ev:
