@@ -256,12 +256,15 @@ when defined(windows):
         w.bufSize.WinDWORD, if w.recursive: WinBOOL(1) else: WinBOOL(0),
         WinNotifyFilter, nil, w.ovl, nil)
       if ok != 0:
-        # Completed synchronously (changes were already queued): the byte
-        # count is in InternalHigh since lpBytesReturned is nil.
-        w.readPending = false
-        let n = w.ovl.InternalHigh.int
-        if n > 0:
-          parseDirBuffer(w, n)
+        # ReadDirectoryChangesW return-value semantics differ from
+        # ReadFile: per the docs, for asynchronous calls nonzero means
+        # the operation was successfully QUEUED, not completed (the
+        # Windows CI log proved this: ok with InternalHigh == 0 and
+        # pending=false, reposting forever, hits == 0). Always treat
+        # success as pending; dirTick harvests via the event gate and
+        # GetOverlappedResult, which also covers the already-complete
+        # case (event pre-signalled).
+        w.readPending = true
         return true
       let err = getLastErrorWin()
       if err == ERROR_IO_PENDING_W:
