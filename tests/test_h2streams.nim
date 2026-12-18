@@ -357,30 +357,34 @@ test "h2_extended_connect":
     check gotProto == "proto=websocket meth=CONNECT"
     loop.close()
 
-test "h2_extended_connect_no_peer_setting":
-  # Server default enables the gate, but the peer never sent
-  # ENABLE_CONNECT_PROTOCOL: :protocol must be refused.
-  withServer(30110) do (srv: H2Server, loop: Loop):
-    var peer: H2Peer
-    loop.connect("127.0.0.1", 30110,
-      onConnect = proc(conn: Connection) =
-        peer = newPeer(conn)
-        peer.peerSendStr(H2Magic)
-        peer.peerSend(encodeSettings(newSeq[H2Setting]()))
-        connectHeaders(peer, 1, withProtocol = true)
-      ,
-      onData = proc(conn: Connection, data: openArray[byte]) =
-        peer.peerFeed(data)
-        if peer.streamReset.getOrDefault(1, false):
-          conn.close()
-          srv.close()
-          loop.stop()
-      ,
-    )
-    watchdog(loop, srv)
-    loop.run()
-    check peer.streamReset.getOrDefault(1, false)
-    loop.close()
+test "h2_extended_connect_server_disabled":
+  # The gate is the server's own advertisement (RFC 8441 §3): with
+  # enableConnectProtocol = false the server never advertised
+  # SETTINGS_ENABLE_CONNECT_PROTOCOL, so :protocol must be refused
+  # even when the peer advertises it back.
+  let loop = newLoop()
+  let srv = newH2Server(loop, streamHandler, enableConnectProtocol = false)
+  srv.listen("127.0.0.1", 30110)
+  var peer: H2Peer
+  loop.connect("127.0.0.1", 30110,
+    onConnect = proc(conn: Connection) =
+      peer = newPeer(conn)
+      peer.peerSendStr(H2Magic)
+      peer.peerSend(encodeSettings(@[H2Setting(id: 8, value: 1)]))
+      connectHeaders(peer, 1, withProtocol = true)
+    ,
+    onData = proc(conn: Connection, data: openArray[byte]) =
+      peer.peerFeed(data)
+      if peer.streamReset.getOrDefault(1, false):
+        conn.close()
+        srv.close()
+        loop.stop()
+    ,
+  )
+  watchdog(loop, srv)
+  loop.run()
+  check peer.streamReset.getOrDefault(1, false)
+  loop.close()
 
 test "h2_preface_advertises_connect_protocol":
   # The server preface SETTINGS carries ENABLE_CONNECT_PROTOCOL = 1.

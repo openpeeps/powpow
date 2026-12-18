@@ -19,7 +19,7 @@
 - High-performance, event-driven networking library for Nim
 - Support for low-level **UDP, TCP sockets**
 - Built-in HTTP/1.1 & HTTP/2 server implementation
-- Built-in **WebSocket** client and server: standalone + HTTP-upgrade modes
+- Built-in **WebSocket** client and server: standalone + HTTP-upgrade modes, plus RFC 8441 WebSocket over HTTP/2 (`acceptWsH2` / `connectWsH2`)
 - **TLS/SSL** support (implicit + STARTTLS-style upgrades)
 - **DTLS 1.2** over UDP, one socket, per-peer sessions, stateless cookie exchange
 - **Threadpool**: a self-managed worker pool. Submit CPU-bound or blocking work off a live event loop without blocking any single thread

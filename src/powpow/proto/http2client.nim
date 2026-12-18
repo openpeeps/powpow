@@ -80,14 +80,24 @@ proc failStreams(c: H2ClientConn, err: string) =
   ## Deliver `err` to every in-flight stream callback (e.g. TCP dropped).
   if c.h2 == nil:
     return
+  var endCbs: seq[proc(err: string) {.closure.}]
   for _, st in c.h2.streams.mpairs:
     let cb = st.clientCb
     st.clientCb = nil
     if cb != nil:
       cb(H2ClientResponse(), err)
+    elif st.clientEndCb != nil:
+      # Streaming streams (RFC 8441) end through their end callback;
+      # collected and fired after the table clear below.
+      endCbs.add(st.clientEndCb)
+      st.clientEndCb = nil
+      st.clientDataCb = nil
+      st.clientHeadCb = nil
   c.h2.streams.clear()
   c.h2.openCount = 0
   c.h2.pending.setLen(0)
+  for ecb in endCbs:
+    ecb(err)
 
 proc close*(c: H2ClientConn) =
   if c.closed:

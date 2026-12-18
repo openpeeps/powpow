@@ -27,6 +27,9 @@
 ##   server.get("/ws") do (req: HttpRequest, res: Response):
 ##     websocketUpgrade(res, req, onOpen, onMessage, onClose)
 ##   ```
+##
+## 3. RFC 8441 extended CONNECT over HTTP/2 (`acceptWsH2` on the server,
+##    `connectWsH2` on the client): RFC 6455 frames ride one H2 stream.
 
 import std/httpcore except HttpMethod
 import std/[base64, tables, strutils, random]
@@ -42,6 +45,10 @@ import ../loop
 import ../types
 import ../proto/http
 import ../proto/httpserver
+import ./http2conn
+import ./http2client
+import ./http2
+import ./hpack
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -67,10 +74,22 @@ type
     wsPing         = 0x9
     wsPong         = 0xA
 
+  WsTransportKind* = enum
+    wstTcp        ## RFC 6455 over a TCP (or TLS) Connection
+    wstH2         ## RFC 8441 extended CONNECT over one HTTP/2 stream
+
   WsConnection* = ref object of RootObj
-    ## A WebSocket connection. Wraps a TCP connection with frame
-    ## parsing, fragmentation reassembly, and control frame handling.
-    conn*:       Connection       ## Underlying TCP connection
+    ## A WebSocket connection. Wraps a TCP connection (or, for wstH2, one
+    ## HTTP/2 stream) with frame parsing, fragmentation reassembly, and
+    ## control frame handling.
+    conn*:       Connection       ## Underlying TCP connection (wstTcp)
+    transport*:  WsTransportKind  ## wstTcp or wstH2 (RFC 8441)
+    wsLoop*:     Loop             ## owning loop (wstH2; wstTcp uses conn.loop)
+    h2*:         H2Conn           ## HTTP/2 connection (wstH2)
+    h2StreamId*: int32            ## the tunnelled stream id (wstH2)
+    h2Res*:      H2Response       ## server-side stream response (wstH2)
+    h2Client*:   H2ClientConn     ## client-side connection owner (wstH2)
+    h2Closed*:   bool             ## wstH2: no further frames may be sent
     parser:      WsFrameParser    ## Incremental frame parser
     onMessage*:  WsMessageCb
     onClose*:    WsCloseCb
@@ -407,10 +426,78 @@ proc writeFrameMasked*(conn: Connection, opcode: int, payload: openArray[byte],
       masked[i] = uint8(payload[i]) xor mask[i mod 4]
     discard conn.send(masked)
 
+proc buildWsFrameBytes(opcode: int, payload: openArray[byte],
+                       mask: openArray[byte], rsv1 = false): seq[byte] =
+  ## Serialise one frame into a fresh buffer (masked iff `mask.len == 4`).
+  ## The H2 transport sends whole DATA payloads, unlike the TCP writers'
+  ## sendv streaming; masking rules are identical (RFC 8441 §5: the
+  ## stream is treated as the TCP connection).
+  let masked = mask.len == 4
+  var header: array[14, uint8]
+  var hlen = 2
+  header[0] = uint8(0x80 or (opcode and 0x0F))
+  if rsv1:
+    header[0] = header[0] or 0x40
+  let n = payload.len
+  if n < 126:
+    header[1] = uint8(n)
+    hlen = 2
+  elif n <= 0xFFFF:
+    header[1] = 126
+    header[2] = uint8((n shr 8) and 0xFF)
+    header[3] = uint8(n and 0xFF)
+    hlen = 4
+  else:
+    header[1] = 127
+    var v = uint64(n)
+    for i in 0 ..< 8:
+      header[9 - i] = uint8(v and 0xFF)
+      v = v shr 8
+    hlen = 10
+  if masked:
+    header[1] = header[1] or 0x80
+    for i in 0 ..< 4:
+      header[hlen + i] = mask[i]
+    hlen += 4
+  result = newSeq[byte](hlen + n)
+  for i in 0 ..< hlen:
+    result[i] = header[i]
+  if masked:
+    for i in 0 ..< n:
+      result[hlen + i] = uint8(payload[i]) xor mask[i mod 4]
+  elif n > 0:
+    copyMem(addr result[hlen], unsafeAddr payload[0], n)
+
+proc wsLoopOf(ws: WsConnection): Loop {.inline.} =
+  ## The owning loop across transports (wstH2 keeps it explicitly since
+  ## `conn` is nil there). Loop-thread use only: callers on worker threads
+  ## must use the transient cast chains in `sendSafe` (ORC rules).
+  if ws.wsLoop != nil: ws.wsLoop
+  elif ws.conn != nil: ws.conn.loop
+  else: nil
+
+proc wsIsOpen(ws: WsConnection): bool {.inline.} =
+  ## Transport-aware "still connected" check replacing raw
+  ## `conn.state == Connected` tests on shared paths.
+  if ws.transport == wstH2: not ws.h2Closed
+  elif ws.conn != nil: ws.conn.state == Connected
+  else: false
+
 proc writeFrameFor(ws: WsConnection, opcode: int, payload: openArray[byte],
                     rsv1 = false) =
   ## Write a frame honouring the connection's mode: client frames are masked,
   ## server frames are not (RFC 6455 §5.1).
+  if ws.transport == wstH2:
+    if ws.h2Closed: return
+    let bytes = if ws.clientMode:
+      buildWsFrameBytes(opcode, payload, ws.sendMask.toOpenArray(0, 3), rsv1)
+    else:
+      buildWsFrameBytes(opcode, payload, newSeq[byte](0), rsv1)
+    if ws.h2Res != nil:
+      ws.h2Res.sendChunk(bytes)
+    elif ws.h2 != nil:
+      discard ws.h2.sendStreamData(ws.h2StreamId, bytes, false)
+    return
   if ws.clientMode:
     ws.conn.writeFrameMasked(opcode, payload, ws.sendMask, rsv1)
   else:
@@ -442,8 +529,8 @@ proc wsSendFn(data: pointer) {.nimcall.} =
   let s = cast[ptr WsSendSlot](data)
   let ws = cast[WsConnection](s.wsP)
   let conn = cast[Connection](s.connP)
-  if ws != nil and conn != nil and ws.conn == conn and
-      conn.state == Connected:
+  if ws != nil and ((ws.transport == wstH2 and not ws.h2Closed) or
+      (conn != nil and ws.conn == conn and conn.state == Connected)):
     var payload = newSeq[byte](s.len)
     if s.len > 0:
       copyMem(addr payload[0], s.buf, s.len)
@@ -467,7 +554,24 @@ proc sendSafe(ws: WsConnection, opcode: int, data: openArray[byte]) =
   ## Ownership rule: the off-loop-thread branch uses transient chains only —
   ## never bind `ws.conn` to a named local there (cross-thread `eqdestroy`).
   when defined(threads):
-    if ws.conn != nil and
+    # Transient chains only on this branch (ORC rules above): never bind
+    # `ws.conn`/`ws.wsLoop` refs to named locals.
+    if ws.transport == wstH2:
+      if ws.wsIsOpen() and
+          not cast[Loop](cast[pointer](ws.wsLoop)).isLoopThread():
+        let s = cast[ptr WsSendSlot](allocShared(sizeof(WsSendSlot)))
+        var buf: pointer = nil
+        if data.len > 0:
+          buf = allocShared(data.len)
+          copyMem(buf, unsafeAddr data[0], data.len)
+        s.wsP = cast[pointer](ws)
+        s.connP = nil
+        s.opcode = opcode
+        s.len = data.len
+        s.buf = buf
+        cast[Loop](cast[pointer](ws.wsLoop)).postRaw(wsSendFn, s)
+        return
+    elif ws.conn != nil and
         not cast[Loop](cast[pointer](ws.conn.loop)).isLoopThread():
       if cast[Connection](cast[pointer](ws.conn)).state != Connected:
         return
@@ -484,8 +588,7 @@ proc sendSafe(ws: WsConnection, opcode: int, data: openArray[byte]) =
       let loopP = cast[pointer](ws.conn.loop)
       cast[Loop](loopP).postRaw(wsSendFn, s)
       return
-  let conn = ws.conn
-  if conn == nil or conn.state != Connected:
+  if not ws.wsIsOpen():
     return
   ws.writeFrameFor(opcode, data)
 
@@ -535,6 +638,38 @@ proc sendMessage*(ws: WsConnection, data: seq[byte]) {.inline.} =
   ## High-level send: byte sequences go out as binary frames.
   ws.sendBinary(data)
 
+proc cancelWsTimers(ws: WsConnection) =
+  ## Cancel idle/ping/handshake timers on whichever loop owns this
+  ## connection (shared by the TCP and H2 close paths).
+  let lp = ws.wsLoopOf()
+  if lp == nil: return
+  if ws.idleTimer != TimerId(0):
+    lp.cancelTimer(ws.idleTimer)
+    ws.idleTimer = TimerId(0)
+  if ws.pingTimer != TimerId(0):
+    lp.cancelTimer(ws.pingTimer)
+    ws.pingTimer = TimerId(0)
+  if ws.handshakeTimer != TimerId(0):
+    lp.cancelTimer(ws.handshakeTimer)
+    ws.handshakeTimer = TimerId(0)
+
+proc h2TransportClose(ws: WsConnection, err: string) =
+  ## The H2 stream ended without a WS close handshake completing here
+  ## (END_STREAM, RST_STREAM, stream teardown, or connection death).
+  ## Mirrors the TCP EOF paths (registerClientFd/websocketUpgrade fd
+  ## callbacks): pre-handshake failures go to `onError`, established
+  ## sessions to onClose(1006) — a received close frame already notified
+  ## with its real code, and `notifyClose` is idempotent. Idempotent.
+  if ws.h2Closed: return
+  ws.h2Closed = true
+  ws.cancelWsTimers()
+  if not ws.handshakeDone:
+    if not ws.onError.isNil:
+      ws.onError(ws, if err.len > 0: err
+                     else: "Connection closed during WebSocket handshake")
+  else:
+    notifyClose(ws, 1006, "Connection lost")
+
 proc gracefulWsClose(ws: WsConnection) =
   ## Flush pending frame bytes, then FIN (shutdown WR) so the peer receives
   ## everything sent before the teardown. An abortive RST close (SO_LINGER=0)
@@ -544,6 +679,15 @@ proc gracefulWsClose(ws: WsConnection) =
   ## closed when the peer's FIN/EOF arrives (the read watchers treat Closing
   ## accordingly); half-open peers linger like the Linux graceful path in
   ## `closeAfterDrain`.
+  if ws.transport == wstH2:
+    # END_STREAM is the flush-then-FIN analog (RFC 8441 §5): staged
+    # frames (close reply included) flush before it in sendBuf order.
+    if ws.h2Res != nil:
+      ws.h2Res.finish()
+    elif ws.h2 != nil:
+      discard ws.h2.sendStreamData(ws.h2StreamId, newSeq[byte](0), true)
+    ws.h2Closed = true
+    return
   when iouEnabled:
     ws.conn.close()
   else:
@@ -555,12 +699,7 @@ proc gracefulWsClose(ws: WsConnection) =
 
 proc closeWs*(ws: WsConnection, code: int = 1000, reason: string = "") =
   ## Send a close frame and shut down the connection.
-  if ws.idleTimer != TimerId(0):
-    ws.conn.loop.cancelTimer(ws.idleTimer)
-    ws.idleTimer = TimerId(0)
-  if ws.pingTimer != TimerId(0):
-    ws.conn.loop.cancelTimer(ws.pingTimer)
-    ws.pingTimer = TimerId(0)
+  ws.cancelWsTimers()
   var payload: seq[byte] = @[]
   if code != 0:
     payload.setLen(2 + reason.len)
@@ -627,7 +766,7 @@ template dispatchFrame(ws: WsConnection; p: WsFrameParser) =
       if wasCompressed:
         ws.deliverDeflated(finalOp, ws.assembleBuf)
         ws.assembleBuf.setLen(0)
-        if ws.conn == nil or ws.conn.state != Connected:
+        if not ws.wsIsOpen():
           return
       elif not ws.onMessage.isNil:
         ws.onMessage(ws, cast[WsFrameKind](finalOp), ws.assembleBuf)
@@ -651,7 +790,7 @@ template dispatchFrame(ws: WsConnection; p: WsFrameParser) =
           ws.deliverDeflated(opcode, p.payload.toOpenArray(0, plen - 1))
         else:
           ws.closeWs(1002, "Empty compressed frame")
-        if ws.conn == nil or ws.conn.state != Connected:
+        if not ws.wsIsOpen():
           return
       elif not ws.onMessage.isNil:
         if plen > 0:
@@ -934,6 +1073,13 @@ proc resetWs(ws: WsConnection; conn: Connection; maxFrameSize: int) =
   ws.negotiatedProtocol = ""
   ws.pingTimer = TimerId(0)
   ws.pingIntervalMs = 0
+  ws.transport = wstTcp
+  ws.wsLoop = nil
+  ws.h2 = nil
+  ws.h2Res = nil
+  ws.h2Client = nil
+  ws.h2StreamId = 0
+  ws.h2Closed = false
 
 proc acquireWsConnection(wss: WsServer, conn: Connection): WsConnection =
   ## Get a WsConnection for `conn`, recycling one from the pool when available.
@@ -1000,9 +1146,10 @@ proc armServerPings(ws: WsConnection) =
   ## paths cancel it explicitly.
   let interval = ws.pingIntervalMs
   if interval <= 0: return
-  let loop = ws.conn.loop
+  let loop = ws.wsLoopOf()
+  if loop == nil: return
   ws.pingTimer = loop.addInterval(interval) do (id: int):
-    if ws.conn != nil and ws.conn.state == Connected:
+    if ws.wsIsOpen():
       ws.sendPing()
     else:
       if ws.pingTimer != TimerId(0):
@@ -1012,7 +1159,12 @@ proc armServerPings(ws: WsConnection) =
 proc pendingBytes*(ws: WsConnection): int {.inline.} =
   ## Bytes queued in the connection's userspace write buffers but not yet
   ## written to the socket — a backpressure signal (0 = fully drained).
-  if ws == nil or ws.conn == nil: return 0
+  ## For wstH2 this is the stream's queued DATA in the H2 pending queue.
+  if ws == nil: return 0
+  if ws.transport == wstH2:
+    if ws.h2 == nil: return 0
+    return ws.h2.streamPendingBytes(ws.h2StreamId)
+  if ws.conn == nil: return 0
   ws.conn.pendingBytes()
 
 proc armIdleTimeout(ws: WsConnection) =
@@ -1021,12 +1173,14 @@ proc armIdleTimeout(ws: WsConnection) =
   ## busy connection does not churn the timer wheel on every frame.
   let timeout = ws.idleTimeoutMs
   if timeout <= 0: return
+  let lp = ws.wsLoopOf()
+  if lp == nil: return
   if ws.idleTimer != TimerId(0):
-    ws.conn.loop.cancelTimer(ws.idleTimer)
+    lp.cancelTimer(ws.idleTimer)
   let elapsed = int(min(int64(timeout), monoMs() - ws.lastActive))
-  ws.idleTimer = ws.conn.loop.addTimer(max(timeout - elapsed, 1)) do (id: int):
+  ws.idleTimer = lp.addTimer(max(timeout - elapsed, 1)) do (id: int):
     ws.idleTimer = TimerId(0)
-    if ws.conn.state != Connected: return
+    if not ws.wsIsOpen(): return
     if monoMs() - ws.lastActive >= ws.idleTimeoutMs:
       ws.closeWs(1001, "Idle timeout")
     else:
@@ -1560,6 +1714,108 @@ proc websocketUpgrade*(
 
     return ws
 
+# ── WebSocket over HTTP/2 (RFC 8441 extended CONNECT) ────────────────────────
+
+proc acceptWsH2*(
+    req: H2Request,
+    res: H2Response,
+    onOpen: WsOpenCb = nil,
+    onMessage: WsMessageCb = nil,
+    onClose: WsCloseCb = nil,
+    onError: WsErrorCb = nil,
+    maxFrameSize: int = DefaultMaxFrameSize,
+    protocols: openArray[string] = [],
+    pingIntervalMs: int = 0,
+    permessageDeflate: bool = false,
+    idleTimeoutMs: int = 0
+): WsConnection {.discardable.} =
+  ## Upgrade an extended-CONNECT HTTP/2 stream to WebSocket (RFC 8441).
+  ## Call from an `H2Server` (or async handler) route when
+  ## `req.protocol == "websocket"`. Per RFC 8441 §5 there is no
+  ## Sec-WebSocket-Key/Accept exchange: the `:protocol` pseudo-header
+  ## replaces it, `sec-websocket-version: 13` is still required (a
+  ## mismatch is answered `400` here), and the response is `:status 200`
+  ## plus any selected subprotocol/extension headers, after which the
+  ## stream carries raw RFC 6455 frames. Returns nil without touching
+  ## `res` when `req` is not a websocket extended CONNECT, so the
+  ## handler can fall through to normal routing; app-level rejections
+  ## (origin, auth) should likewise return before calling this.
+  ##
+  ## The returned connection is not pooled and outlives the handler:
+  ## inbound DATA feeds the frame parser, END_STREAM/RST/connection
+  ## death run the usual close path, and `closeWs` ends the stream
+  ## with END_STREAM. Works from both the sync handler and
+  ## `asyncHandler` (headersSent exempts the stream from the
+  ## fail-closed "no response" guard).
+  if req.protocol != "websocket":
+    return nil
+  proc hv(name: string): string =
+    for (n, v) in req.headers:
+      if cmpIgnoreCase(n, name) == 0:
+        return v
+    ""
+  if hv("sec-websocket-version") != "13":
+    res.sendError(400, "Bad Request: missing Sec-WebSocket-Version")
+    return nil
+
+  # Subprotocol selection: first protocol the client offered that we
+  # support, in the client's preference order (RFC 6455 §4.1), matching
+  # the HTTP/1 upgrade path.
+  var chosenProto = ""
+  let requested = hv("sec-websocket-protocol")
+  if requested.len > 0 and protocols.len > 0:
+    for candidate in requested.split(','):
+      let c = candidate.strip()
+      if c.len == 0: continue
+      for offered in protocols:
+        if cmpIgnoreCase(c, offered) == 0:
+          chosenProto = c
+          break
+      if chosenProto.len > 0: break
+
+  # permessage-deflate (RFC 7692): accept only our stateless-only terms.
+  let deflateOk = permessageDeflate and
+    parseDeflateOffer(hv("sec-websocket-extensions"))
+
+  let ws = newWsConnection(nil, maxFrameSize)
+  ws.transport = wstH2
+  ws.h2 = res.h2
+  ws.h2StreamId = req.streamId
+  ws.h2Res = res
+  ws.wsLoop = res.h2.conn.loop
+  ws.onOpen = onOpen
+  ws.onMessage = onMessage
+  ws.onClose = onClose
+  ws.onError = onError
+  ws.permessageDeflate = deflateOk
+  ws.negotiatedProtocol = chosenProto
+  ws.pingIntervalMs = pingIntervalMs
+  ws.idleTimeoutMs = idleTimeoutMs
+  ws.handshakeDone = true
+
+  # Take over the stream before any DATA can arrive (same loop-thread
+  # turn: frames queued behind these HEADERS process after we return).
+  if res.h2.streams.hasKey(req.streamId):
+    let st = res.h2.streams[req.streamId]
+    st.extDataCb = proc(data: openArray[byte]) =
+      if not ws.h2Closed:
+        ws.parseWsFrames(data)
+    st.extEndCb = proc() =
+      ws.h2TransportClose("")
+
+  if chosenProto.len > 0:
+    discard res.header("sec-websocket-protocol", chosenProto)
+  if deflateOk:
+    discard res.header("sec-websocket-extensions", WsDeflateAccept)
+  res.sendHeaders()
+
+  ws.armServerPings()
+  if idleTimeoutMs > 0:
+    ws.armIdleTimeout()
+  if not ws.onOpen.isNil:
+    ws.onOpen(ws)
+  ws
+
 # ── WebSocket client ─────────────────────────────────────────────────────────
 
 proc parseWsUrl*(url: string): tuple[host: string, port: int,
@@ -1635,12 +1891,14 @@ proc armClientIdleTimeout(ws: WsConnection) =
   ## self-initiated close never produces an inbound close frame.
   let timeout = ws.idleTimeoutMs
   if timeout <= 0: return
+  let lp = ws.wsLoopOf()
+  if lp == nil: return
   if ws.idleTimer != TimerId(0):
-    ws.conn.loop.cancelTimer(ws.idleTimer)
+    lp.cancelTimer(ws.idleTimer)
   let elapsed = int(min(int64(timeout), monoMs() - ws.lastActive))
-  ws.idleTimer = ws.conn.loop.addTimer(max(timeout - elapsed, 1)) do (id: int):
+  ws.idleTimer = lp.addTimer(max(timeout - elapsed, 1)) do (id: int):
     ws.idleTimer = TimerId(0)
-    if ws.conn.state != Connected: return
+    if not ws.wsIsOpen(): return
     if monoMs() - ws.lastActive >= ws.idleTimeoutMs:
       if not ws.onClose.isNil:
         ws.onClose(ws, 1001, "Idle timeout")
@@ -1650,7 +1908,7 @@ proc armClientIdleTimeout(ws: WsConnection) =
 
 proc isEstablished*(ws: WsConnection): bool {.inline.} =
   ## True once the client handshake completed and the transport is still open.
-  ws.handshakeDone and ws.conn != nil and ws.conn.state == Connected
+  ws.handshakeDone and ws.wsIsOpen()
 
 proc armClientPings(ws: WsConnection) =
   ## Start the repeating client keepalive ping interval. Self-cancels once the
@@ -1658,9 +1916,10 @@ proc armClientPings(ws: WsConnection) =
   ## abnormal drops.
   let interval = ws.pingIntervalMs
   if interval <= 0: return
-  let loop = ws.conn.loop
+  let loop = ws.wsLoopOf()
+  if loop == nil: return
   ws.pingTimer = loop.addInterval(interval) do (id: int):
-    if ws.conn != nil and ws.conn.state == Connected and ws.handshakeDone:
+    if ws.wsIsOpen() and ws.handshakeDone:
       ws.sendPing()
     else:
       if ws.pingTimer != TimerId(0):
@@ -2030,4 +2289,174 @@ proc connectWs*(
       if not ws.onError.isNil:
         ws.onError(ws, err)
   )
+  ws
+
+proc connectWsH2*(
+    loop: Loop,
+    address: string,
+    port: int,
+    path: string = "/",
+    host: string = "",
+    onOpen: WsOpenCb = nil,
+    onMessage: WsMessageCb = nil,
+    onClose: WsCloseCb = nil,
+    onError: WsErrorCb = nil,
+    maxFrameSize: int = DefaultMaxFrameSize,
+    handshakeTimeoutMs: int = DefaultHandshakeTimeoutMs,
+    tlsCtx: SslContext = nil,
+    extraHeaders: openArray[(string, string)] = [],
+    protocols: openArray[string] = [],
+    pingIntervalMs: int = 0,
+    idleTimeoutMs: int = 0,
+    permessageDeflate: bool = false
+): WsConnection =
+  ## Non-blocking WebSocket client over HTTP/2 (RFC 8441 extended
+  ## CONNECT). Opens a dedicated h2c connection (prior knowledge) or,
+  ## with `tlsCtx`, an h2 TLS connection (the context must advertise
+  ## ALPN `h2`), waits for the peer's
+  ## `SETTINGS_ENABLE_CONNECT_PROTOCOL`, then bootstraps one stream:
+  ## `:method CONNECT`, `:protocol websocket`, `sec-websocket-version:
+  ## 13`, plus offered subprotocols/extensions/extra headers. `onOpen`
+  ## fires once the server answers `:status 200` (and any selected
+  ## subprotocol was among those offered); rejections, a missing
+  ## setting, and stalls surface through `onError`. The connection
+  ## multiplexes normally: other `H2ClientConn.request` traffic can
+  ## share `ws.h2Client` while the socket is open.
+  let ws = prepareClientWs(maxFrameSize)
+  ws.transport = wstH2
+  ws.wsLoop = loop
+  ws.onOpen = onOpen
+  ws.onMessage = onMessage
+  ws.onClose = onClose
+  ws.onError = onError
+  ws.pingIntervalMs = pingIntervalMs
+  ws.idleTimeoutMs = idleTimeoutMs
+  let effHost = if host.len > 0: host else: address
+  # Copies for the closures (openArray params cannot be captured).
+  let hdrs = @extraHeaders
+  let protos = @protocols
+  ws.offeredProtocols = protos
+  ws.offerDeflate = permessageDeflate
+  var started = false
+
+  proc failHandshake(msg: string) =
+    if ws.h2Closed: return
+    ws.h2Closed = true
+    ws.cancelWsTimers()
+    if not ws.onError.isNil:
+      ws.onError(ws, msg)
+
+  proc openStream(c: H2ClientConn) =
+    if ws.h2Closed or started: return
+    started = true
+    ws.h2Client = c
+    ws.h2 = c.h2
+    var hs = @[
+      HpackHeader(name: ":method", value: "CONNECT"),
+      HpackHeader(name: ":protocol", value: "websocket"),
+      HpackHeader(name: ":scheme",
+                  value: if tlsCtx != nil: "https" else: "http"),
+      HpackHeader(name: ":path", value: if path.len > 0: path else: "/"),
+      HpackHeader(name: ":authority", value: effHost),
+      HpackHeader(name: "sec-websocket-version", value: "13"),
+    ]
+    if permessageDeflate:
+      hs.add(HpackHeader(name: "sec-websocket-extensions",
+                         value: WsDeflateAccept))
+    if protos.len > 0:
+      hs.add(HpackHeader(name: "sec-websocket-protocol",
+                         value: join(protos, ", ")))
+    for (name, value) in hdrs:
+      hs.add(HpackHeader(name: name.toLowerAscii(), value: value))
+    let sid = c.h2.openClientStreamEx(hs,
+      headCb = proc(status: int,
+                    headers: seq[(string, string)]) =
+        if ws.handshakeTimer != TimerId(0):
+          loop.cancelTimer(ws.handshakeTimer)
+          ws.handshakeTimer = TimerId(0)
+        if status != 200:
+          failHandshake("WebSocket over HTTP/2 rejected (status " &
+                        $status & ")")
+          if ws.h2StreamId != 0:
+            c.h2.failClientStream(ws.h2StreamId,
+                                  "handshake rejected", H2ProtocolError)
+          return
+        var serverProto = ""
+        var serverExts = ""
+        for (n, v) in headers:
+          if cmpIgnoreCase(n, "sec-websocket-protocol") == 0:
+            serverProto = v
+          elif cmpIgnoreCase(n, "sec-websocket-extensions") == 0:
+            if serverExts.len > 0: serverExts.add(", ")
+            serverExts.add(v)
+        if protos.len > 0 and serverProto.len > 0:
+          var protoOk = false
+          for offered in protos:
+            if cmpIgnoreCase(offered, serverProto) == 0:
+              protoOk = true
+              break
+          if not protoOk:
+            failHandshake("WebSocket handshake failed: server selected " &
+                          "unoffered subprotocol \"" & serverProto & "\"")
+            if ws.h2StreamId != 0:
+              c.h2.failClientStream(ws.h2StreamId,
+                                    "handshake rejected", H2ProtocolError)
+            return
+        ws.negotiatedProtocol = serverProto
+        # Deflate negotiated only when offered and answered with the
+        # same stateless-only terms (mirrors the HTTP/1 client).
+        ws.permessageDeflate = permessageDeflate and serverExts.len > 0 and
+          parseDeflateOffer(serverExts)
+        ws.handshakeDone = true
+        ws.armClientPings()
+        if ws.idleTimeoutMs > 0:
+          ws.armClientIdleTimeout()
+        if not ws.onOpen.isNil:
+          ws.onOpen(ws)
+      ,
+      dataCb = proc(data: openArray[byte]) =
+        if ws.handshakeDone and not ws.h2Closed:
+          ws.parseWsFrames(data)
+      ,
+      endCb = proc(err: string) =
+        ws.h2TransportClose(err)
+    )
+    if sid < 0:
+      failHandshake("WebSocket over HTTP/2 stream refused")
+      c.close()
+      return
+    ws.h2StreamId = sid
+
+  proc onReady(c: H2ClientConn, err: string) =
+    if err.len > 0:
+      failHandshake(err)
+      return
+    if c == nil:
+      failHandshake("WebSocket connection failed")
+      return
+    if c.h2.peerEnableConnect:
+      openStream(c)
+    else:
+      # The peer's SETTINGS land after `onConn`: chain the apply hook
+      # and open the stream only once ENABLE_CONNECT_PROTOCOL arrives
+      # (the handshake timer bounds the wait).
+      let orig = c.h2.onSettingsApplied
+      c.h2.onSettingsApplied = proc(h: H2Conn) =
+        if orig != nil:
+          orig(h)
+        if h.peerEnableConnect:
+          openStream(c)
+
+  if handshakeTimeoutMs > 0:
+    ws.handshakeTimer = loop.addTimer(handshakeTimeoutMs) do (id: int):
+      ws.handshakeTimer = TimerId(0)
+      if not ws.handshakeDone:
+        failHandshake("WebSocket handshake timed out")
+        if ws.h2Client != nil:
+          ws.h2Client.close()
+
+  if tlsCtx != nil:
+    connectH2Tls(loop, address, port, tlsCtx, onReady)
+  else:
+    connectH2(loop, address, port, onReady)
   ws

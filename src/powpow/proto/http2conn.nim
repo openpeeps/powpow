@@ -54,6 +54,22 @@ type
     respHeaders*: seq[HpackHeader]
     respBody*: seq[byte]
     clientCb*: H2ClientCallback
+    extConnect*: bool       ## RFC 8441 extended CONNECT: dispatched at
+      ## HEADERS time, inbound DATA delivered to `extDataCb` instead of
+      ## accumulating into `reqBody`
+    extDataCb*: proc(data: openArray[byte]) {.closure.}
+    extEndCb*: proc() {.closure.}
+      ## Fired exactly once when an extConnect stream ends (END_STREAM,
+      ## RST_STREAM, teardown, or connection death), before/without any
+      ## further dispatch. The WS-over-H2 transport hooks its close path
+      ## here.
+    clientDataCb*: proc(data: openArray[byte]) {.closure.}
+    clientHeadCb*: proc(status: int,
+                        headers: seq[(string, string)]) {.closure.}
+    clientEndCb*: proc(err: string) {.closure.}
+      ## Client streaming mode (openClientStreamEx): header/data/end
+      ## callbacks replace the whole-response `clientCb` accumulation.
+    clientHeadDone*: bool   ## `clientHeadCb` already fired
     recvWindow*: int32
     sendWindow*: int32
     weight*: int               ## DATA scheduling weight (1..256, default 16)
@@ -271,6 +287,14 @@ proc flushStagedH2*() =
   var batch = move(h2StagedConns)
   for h2 in batch:
     h2.sendStaged = false
+    if h2.conn.loop != nil and h2.conn.loop.closed:
+      # Staged by a loop that has since closed (its final turn never
+      # flushed): the fd numbers may already be reused by sockets of a
+      # newer loop, so sending (or firing onConnDeath into the dead
+      # loop's callbacks) would corrupt unrelated connections. Drop
+      # the bytes; the dead loop's teardown already closed the sockets.
+      h2.sendBuf.setLen(0)
+      continue
     if h2.state == CsClosed or h2.conn.state != Connected:
       h2.sendBuf.setLen(0)
     else:
@@ -404,7 +428,10 @@ proc maybeDrain(h2: H2Conn) =
 
 proc streamError(h2: H2Conn, sid: int32, code: H2ErrorCode) =
   ## Stream error: RST_STREAM + drop stream state.
+  var endCb: proc() {.closure, gcsafe.}
   if h2.streams.hasKey(sid):
+    endCb = cast[type(endCb)](h2.streams[sid].extEndCb)
+    h2.streams[sid].extEndCb = nil
     h2.streams[sid].discardStreamBody()
     h2.streams.del(sid)
     dec h2.openCount
@@ -412,14 +439,21 @@ proc streamError(h2: H2Conn, sid: int32, code: H2ErrorCode) =
   if h2.state != CsClosed:
     h2.stageFrame(encodeRstStream(sid, code))
   h2.maybeDrain()
+  if endCb != nil:
+    endCb()
 
 proc closeStream(h2: H2Conn, sid: int32) =
+  var endCb: proc() {.closure, gcsafe.}
   if h2.streams.hasKey(sid):
+    endCb = cast[type(endCb)](h2.streams[sid].extEndCb)
+    h2.streams[sid].extEndCb = nil
     h2.streams[sid].discardStreamBody()
     h2.streams.del(sid)
     dec h2.openCount
   h2.purgePending(sid)
   h2.maybeDrain()
+  if endCb != nil:
+    endCb()
 
 proc queuePending(h2: H2Conn, sid: int32, data: seq[byte], offset: int,
                   endStream: bool): bool =
@@ -984,6 +1018,17 @@ proc splitRequestHeaders(hs: seq[HpackHeader]): tuple[ok: bool, req: H2Request] 
     return (false, req)
   (true, req)
 
+proc hasClientHandler(st: H2Stream): bool {.inline.} =
+  st != nil and (st.clientCb != nil or st.clientDataCb != nil)
+
+proc extConnectProtocol(hs: seq[HpackHeader]): string =
+  ## The `:protocol` pseudo-header value ("" when absent): non-empty marks
+  ## an RFC 8441 extended CONNECT request.
+  for h in hs:
+    if h.name == ":protocol":
+      return h.value
+  ""
+
 proc dispatchStreamAsync(h2: H2Conn, stream: H2Stream, req: H2Request,
                            res: H2Response) =
   ## Dispatch one stream through `onRequestAsync`, holding `req`/`res` across
@@ -1028,10 +1073,13 @@ proc dispatchStream(h2: H2Conn, stream: H2Stream, hs: seq[HpackHeader]) =
     h2.streamError(stream.id, H2ProtocolError)
     return
   if mutReq.protocol.len > 0 and
-     (mutReq.meth != "CONNECT" or not h2.peerEnableConnect or
-      not h2.connectProtocol):
-    # Extended CONNECT (RFC 8441) requires :method = CONNECT plus a
-    # mutually-advertised ENABLE_CONNECT_PROTOCOL.
+     (mutReq.meth != "CONNECT" or not h2.connectProtocol):
+    # Extended CONNECT (RFC 8441 §3): the setting is the SERVER
+    # advertising that clients MAY use extended CONNECT, so the gate is
+    # our own advertised `connectProtocol` (sent in the preface), not
+    # the peer's SETTINGS_ENABLE_CONNECT_PROTOCOL (receipt by a server
+    # has no impact; clients enforce the server's advertisement on
+    # their side via `peerEnableConnect` before sending `:protocol`).
     h2.streamError(stream.id, H2ProtocolError)
     return
   var req = mutReq
@@ -1242,12 +1290,18 @@ proc handleHeaders(h2: H2Conn, f: H2Frame) =
       h2.dispatchStream(stream, decoded)
     else:
       # Headers complete but the stream stays open (body to come):
-      # retain for dispatch at END_STREAM.
+      # retain for dispatch at END_STREAM — except extended CONNECT
+      # tunnels (RFC 8441), which dispatch now and stream DATA to the
+      # handler's extDataCb (a WS-over-H2 client never END_STREAMs
+      # until it closes).
       for h in decoded:
         stream.reqHeaders.add(h)
       if headerListSize(stream.reqHeaders) > h2.maxHeaderList:
         h2.respond431(sid)
         return
+      if extConnectProtocol(decoded).len > 0:
+        stream.extConnect = true
+        h2.dispatchStream(stream, stream.reqHeaders)
   else:
     h2.fragStream = sid
     h2.fragBuf = fragment
@@ -1311,6 +1365,10 @@ proc handleContinuation(h2: H2Conn, f: H2Frame) =
     if headerListSize(stream.reqHeaders) > h2.maxHeaderList:
       h2.respond431(sid)
       return
+    if extConnectProtocol(decoded).len > 0:
+      # Extended CONNECT (see handleHeaders): dispatch at HEADERS time.
+      stream.extConnect = true
+      h2.dispatchStream(stream, stream.reqHeaders)
 
 proc discardStreamBody(stream: H2Stream) =
   ## Drop a stream's spilled upload (close + unlink). No-op for buffered
@@ -1389,6 +1447,22 @@ proc handleData(h2: H2Conn, f: H2Frame) =
   stream.recvWindow -= int32(f.payload.len)
   h2.recvWindow -= int32(f.payload.len)
   let endStream = (f.flags and H2FlagEndStream) != 0
+  if stream.extConnect:
+    # Tunnelled stream (RFC 8441): DATA bypasses body accumulation, the
+    # spill-to-disk path, and maxBody — framing/flow control above still
+    # apply, and the innermost protocol (e.g. WebSocket) bounds sizes.
+    stream.bodyLen += int64(f.payload.len)
+    stream.lastActiveMs = monoMs()
+    h2.topUpRecv(sid, stream)
+    if stream.extDataCb != nil and f.payload.len > 0:
+      stream.extDataCb(f.payload)
+    if endStream:
+      stream.state = HsHalfClosedRemote
+      if stream.extEndCb != nil:
+        let cb = stream.extEndCb
+        stream.extEndCb = nil
+        cb()
+    return
   if stream.bodyLen + int64(f.payload.len) > int64(h2.maxBody):
     h2.streamError(sid, H2Cancelled)
     return
@@ -1513,6 +1587,66 @@ proc openClientStream*(h2: H2Conn, headers: seq[HpackHeader],
     stream.state = HsHalfClosedLocal
   sid
 
+proc openClientStreamEx*(h2: H2Conn, headers: seq[HpackHeader],
+                         headCb: proc(status: int,
+                                      headers: seq[(string, string)]) {.closure.},
+                         dataCb: proc(data: openArray[byte]) {.closure.},
+                         endCb: proc(err: string) {.closure.}): int32 =
+  ## Open a streaming client stream (no request body, no END_STREAM):
+  ## response HEADERS go to `headCb` once, DATA frames to `dataCb` as they
+  ## arrive, and exactly one `endCb` fires at END_STREAM (err == "") or on
+  ## reset/failure. This is the RFC 8441 extended-CONNECT shape: the
+  ## caller sends further DATA via `sendStreamData`. Returns the stream
+  ## id, or -1 when refused (same conditions as `openClientStream`; no
+  ## callback fires on -1).
+  if h2.state == CsClosed or h2.goawayReceived or h2.goawaySent:
+    return -1
+  if h2.openCount >= min(h2.peerMaxConcurrent, h2.maxConcurrentLocal):
+    return -1
+  if h2.nextStreamId > 2147483647'i32 - 2:
+    return -1
+  var blk: seq[byte]
+  try:
+    blk = h2.encCtx.encode(headers)
+  except HpackError:
+    return -1
+  let sid = h2.nextStreamId
+  h2.nextStreamId += 2
+  let stream = H2Stream(id: sid, state: HsOpen, reqHeaders: @[],
+                        reqBody: @[], respHeaders: @[], respBody: @[],
+                        clientDataCb: dataCb, clientHeadCb: headCb,
+                        clientEndCb: endCb,
+                        recvWindow: h2.initialWindow,
+                        sendWindow: h2.peerInitWindow,
+                        lastActiveMs: monoMs(),
+                        weight: 16,
+                        windowBase: h2.initialWindow)
+  h2.streams[sid] = stream
+  inc h2.openCount
+  h2.sendHeaderBlock(sid, blk, endStream = false)
+  sid
+
+proc sendStreamData*(h2: H2Conn, sid: int32, data: openArray[byte],
+                     endStream = false): bool =
+  ## Send DATA on an open (client-opened streaming) stream, honouring
+  ## flow control via the shared pending queue. `endStream = true` with
+  ## empty data emits the terminal zero-length DATA. Returns false when
+  ## the stream is gone.
+  if not h2.streams.hasKey(sid):
+    return false
+  if data.len > 0:
+    h2.sendDataChunked(sid, data, endStream)
+  elif endStream:
+    h2.endStreamData(sid)
+  h2.checkSendCap()
+  true
+
+proc streamPendingBytes*(h2: H2Conn, sid: int32): int =
+  ## Bytes queued (unframed) for one stream in the pending-DATA queue.
+  for p in h2.pending:
+    if p.sid == sid:
+      result += p.data.len - p.offset
+
 proc failClientStream*(h2: H2Conn, sid: int32, err: string,
                        code: H2ErrorCode) =
   ## RST the stream and deliver exactly one error to its callback.
@@ -1520,12 +1654,18 @@ proc failClientStream*(h2: H2Conn, sid: int32, err: string,
     return
   let stream = h2.streams[sid]
   let cb = stream.clientCb
+  let endCb = stream.clientEndCb
   stream.clientCb = nil
+  stream.clientDataCb = nil
+  stream.clientHeadCb = nil
+  stream.clientEndCb = nil
   if h2.state != CsClosed:
     h2.stageFrame(encodeRstStream(sid, code))
   h2.closeStream(sid)
   if cb != nil:
     cb(H2ClientResponse(), err)
+  elif endCb != nil:
+    endCb(err)
 
 proc finishClientStream(h2: H2Conn, sid: int32) =
   ## Assemble the response and deliver it, then drop the stream.
@@ -1554,9 +1694,45 @@ proc finishClientStream(h2: H2Conn, sid: int32) =
       cb(H2ClientResponse(status: status, headers: headers, body: body),
          "")
 
+proc finishClientStreamStreaming(h2: H2Conn, sid: int32, err: string) =
+  ## Streaming-mode counterpart of `finishClientStream`: drop the stream
+  ## and deliver exactly one `clientEndCb` (err == "" for END_STREAM).
+  if not h2.streams.hasKey(sid):
+    return
+  let stream = h2.streams[sid]
+  let cb = stream.clientEndCb
+  stream.clientCb = nil
+  stream.clientDataCb = nil
+  stream.clientHeadCb = nil
+  stream.clientEndCb = nil
+  h2.closeStream(sid)
+  if cb != nil:
+    cb(err)
+
+proc fireClientHeaders(h2: H2Conn, sid: int32) =
+  ## Deliver the first response header block to a streaming stream's
+  ## `clientHeadCb` (exactly once per stream).
+  let stream = h2.streams.getOrDefault(sid)
+  if stream == nil or stream.clientHeadCb == nil or stream.clientHeadDone:
+    return
+  stream.clientHeadDone = true
+  var status = -1
+  var headers: seq[(string, string)] = @[]
+  for h in stream.respHeaders:
+    if h.name.len > 0 and h.name[0] == ':':
+      if h.name == ":status":
+        try:
+          status = parseInt(h.value)
+        except ValueError:
+          status = -1
+    else:
+      headers.add((h.name, h.value))
+  let cb = stream.clientHeadCb
+  cb(status, headers)
+
 proc decodeFragBlockResp(h2: H2Conn, sid: int32): bool =
   let stream = h2.streams.getOrDefault(sid)
-  if stream == nil or stream.clientCb == nil:
+  if stream == nil or not hasClientHandler(stream):
     return false
   var decoded: seq[HpackHeader]
   try:
@@ -1581,7 +1757,7 @@ proc handleClientHeaders(h2: H2Conn, f: H2Frame) =
       h2.connError(H2ProtocolError)  # response for an idle stream
     return
   let stream = h2.streams[sid]
-  if stream.clientCb == nil:
+  if not hasClientHandler(stream):
     h2.connError(H2ProtocolError)
     return
   if h2.fragStream >= 0 and h2.fragStream != sid:
@@ -1610,15 +1786,19 @@ proc handleClientHeaders(h2: H2Conn, f: H2Frame) =
   if firstBlock and not stream.respHeaders.anyIt(it.name == ":status"):
     h2.failClientStream(sid, "protocol error", H2ProtocolError)
     return
+  h2.fireClientHeaders(sid)
   if (f.flags and H2FlagEndStream) != 0:
-    h2.finishClientStream(sid)
+    if stream.clientDataCb != nil:
+      h2.finishClientStreamStreaming(sid, "")
+    else:
+      h2.finishClientStream(sid)
 
 proc handleClientContinuation(h2: H2Conn, f: H2Frame) =
   if h2.fragStream < 0 or f.streamId != h2.fragStream:
     h2.connError(H2ProtocolError)
     return
   let sid = f.streamId
-  if not h2.streams.hasKey(sid) or h2.streams[sid].clientCb == nil:
+  if not h2.streams.hasKey(sid) or not hasClientHandler(h2.streams[sid]):
     h2.connError(H2ProtocolError)
     return
   inc h2.fragFrags
@@ -1640,9 +1820,15 @@ proc handleClientContinuation(h2: H2Conn, f: H2Frame) =
   if firstBlock and not stream.respHeaders.anyIt(it.name == ":status"):
     h2.failClientStream(sid, "protocol error", H2ProtocolError)
     return
+  h2.fireClientHeaders(sid)
   if h2.fragEndStream:
     h2.fragEndStream = false
-    h2.finishClientStream(sid)
+    if not h2.streams.hasKey(sid):
+      return
+    if h2.streams[sid].clientDataCb != nil:
+      h2.finishClientStreamStreaming(sid, "")
+    else:
+      h2.finishClientStream(sid)
 
 proc handleClientData(h2: H2Conn, f: H2Frame) =
   if h2.fragStream >= 0:
@@ -1659,7 +1845,7 @@ proc handleClientData(h2: H2Conn, f: H2Frame) =
       h2.connError(H2ProtocolError)  # DATA on idle stream
     return
   let stream = h2.streams[sid]
-  if stream.clientCb == nil:
+  if not hasClientHandler(stream):
     h2.connError(H2ProtocolError)
     return
   if stream.respHeaders.len == 0:
@@ -1672,6 +1858,15 @@ proc handleClientData(h2: H2Conn, f: H2Frame) =
     return
   stream.recvWindow -= int32(f.payload.len)
   h2.recvWindow -= int32(f.payload.len)
+  if stream.clientDataCb != nil:
+    # Streaming mode: deliver straight to the callback; no accumulation
+    # and no maxBody cap (the tunnelled protocol bounds message sizes).
+    h2.topUpRecv(sid, stream)
+    if f.payload.len > 0:
+      stream.clientDataCb(f.payload)
+    if (f.flags and H2FlagEndStream) != 0:
+      h2.finishClientStreamStreaming(sid, "")
+    return
   if stream.respBody.len + f.payload.len > h2.maxBody:
     h2.failClientStream(sid, "response too large")
     return
@@ -1688,8 +1883,11 @@ proc handleClientRst(h2: H2Conn, f: H2Frame) =
       h2.connError(H2ProtocolError)
     return
   let stream = h2.streams[sid]
-  if stream.clientCb == nil:
+  if not hasClientHandler(stream):
     h2.connError(H2ProtocolError)
+    return
+  if stream.clientDataCb != nil:
+    h2.finishClientStreamStreaming(sid, "reset by peer")
     return
   let cb = stream.clientCb
   stream.clientCb = nil
@@ -2163,10 +2361,16 @@ proc newH2Server*(loop: Loop, handler: OnH2RequestCallback,
     ,
     onClose = proc(conn: Connection) =
       let dead = s.conns.getOrDefault(conn.fd.int)
+      var endCbs: seq[proc() {.closure.}]
       if dead != nil:
         for _, st in dead.streams:
           st.discardStreamBody()
+          if st.extEndCb != nil:
+            endCbs.add(st.extEndCb)
+            st.extEndCb = nil
       s.conns.del(conn.fd.int)
+      for cb in endCbs:
+        cb()
   )
   s.tcp = tcp
   s
@@ -2182,7 +2386,10 @@ proc startTimeoutSweep(s: H2Server) =
       if h2.state == CsClosed:
         continue
       for sid, st in h2.streams:
-        if now - st.lastActiveMs > s.streamTimeoutMs:
+        # Extended CONNECT tunnels are exempt: their lifetime is the
+        # tunnelled protocol's (e.g. the WS idle timer), not a request
+        # stream's inactivity bound.
+        if not st.extConnect and now - st.lastActiveMs > s.streamTimeoutMs:
           # Collect-then-act: streamError mutates the table mid-iteration.
           s.sweepStale.add(sid)
       for sid in s.sweepStale:
