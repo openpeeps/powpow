@@ -199,22 +199,25 @@ test "gzip_pump_survives_read_timeout_while_progressing":
   ## partial body.
   ##
   ## The timeout must sit well above the largest legitimate gap between
-  ## pump turns, yet well below the total transfer time. A 250 ms
-  ## timeout flaked on Windows CI: observed inter-turn gaps there reach
-  ## ~270 ms (debug-gzip turn + Windows delayed-ACK/scheduling quanta),
-  ## so the sweep legitimately fired during a gap. Here the client
-  ## sleeps ~10 ms per 4 KiB received (proportional to bytes, so the
-  ## pacing is independent of read chunk size and build speed): total
-  ## transfer time lands at several seconds — far past the 1 s timeout
-  ## from accept — while gaps between pump turns stay in the low
-  ## hundreds of milliseconds at worst. Without the touch the sweep
-  ## kills the transfer ~1 s in; with it, it completes intact.
+  ## pump turns, yet well below the total transfer time, and the client
+  ## must drain at full speed: sleeping in onData (same loop) throttles
+  ## the drain of a parked pump's backlog until the pump itself looks
+  ## inactive for >1 s (observed on macOS CI: killed at 88,577 bytes),
+  ## and a 250 ms timeout flaked on Windows CI where legitimate gaps
+  ## reach ~270 ms (debug-gzip turn + delayed-ACK/scheduling quanta,
+  ## including the accept-to-first-turn interval). So: no artificial
+  ## pacing. The 8 MiB transfer takes ~4 s in a debug build (see the
+  ## bounded-turns test above) against a 1.5 s timeout — without the
+  ## touch the sweep kills it at accept+1.5 s; with it, every turn
+  ## refreshes lastActive and it completes intact. (In a release build
+  ## the transfer finishes inside the timeout and this test passes
+  ## trivially; CI runs debug.)
   let dir = getTempDir() / "pp_pump_4"
-  let (path, content) = writeBigFile(dir, "big.txt", 4_000_000)
+  let (path, content) = writeBigFile(dir, "big.txt", 8_000_000)
   let loop = newLoop()
   let server = newHttpServer(loop)
   server.compressEnabled = true
-  server.readTimeoutMs = 1000
+  server.readTimeoutMs = 1500
   server.timeoutSweepMs = 25
   server.handler = proc(req: HttpRequest, res: HttpResponse) {.gcsafe.} =
     {.gcsafe.}:
@@ -232,8 +235,6 @@ test "gzip_pump_survives_read_timeout_while_progressing":
           let oldLen = received.len
           received.setLen(oldLen + data.len)
           copyMem(addr received[oldLen], unsafeAddr data[0], data.len)
-          # Deterministic pacing (see test docstring): ~10 ms per 4 KiB.
-          sleep(data.len * 10 div 4096)
         if not done and received.endsWith("\r\n0\r\n\r\n"):
           let sep = received.find("\r\n\r\n")
           if sep >= 0 and chunkedComplete(received, sep + 4):
@@ -244,7 +245,7 @@ test "gzip_pump_survives_read_timeout_while_progressing":
       {.gcsafe.}:
         loop.stop()
   )
-  discard loop.addTimer(120_000) do (id: int):
+  discard loop.addTimer(240_000) do (id: int):
     loop.stop()
   loop.run()
   server.close()
