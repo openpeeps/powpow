@@ -196,15 +196,25 @@ test "gzip_pump_survives_read_timeout_while_progressing":
   ## accept/last-request, so a parked pump that never touches it was
   ## killed mid-transfer once accept+readTimeoutMs passed — on slow
   ## Windows CI that truncated this 8 MiB download at ~30 s with a
-  ## partial body. A short read timeout makes the crossing deterministic:
-  ## the transfer takes far longer than 250 ms in a debug build, but
-  ## every pump turn is activity, so it must complete intact.
+  ## partial body.
+  ##
+  ## The timeout must sit well above the largest legitimate gap between
+  ## pump turns, yet well below the total transfer time. A 250 ms
+  ## timeout flaked on Windows CI: observed inter-turn gaps there reach
+  ## ~270 ms (debug-gzip turn + Windows delayed-ACK/scheduling quanta),
+  ## so the sweep legitimately fired during a gap. Here the client
+  ## sleeps ~10 ms per 4 KiB received (proportional to bytes, so the
+  ## pacing is independent of read chunk size and build speed): total
+  ## transfer time lands at several seconds — far past the 1 s timeout
+  ## from accept — while gaps between pump turns stay in the low
+  ## hundreds of milliseconds at worst. Without the touch the sweep
+  ## kills the transfer ~1 s in; with it, it completes intact.
   let dir = getTempDir() / "pp_pump_4"
   let (path, content) = writeBigFile(dir, "big.txt", 4_000_000)
   let loop = newLoop()
   let server = newHttpServer(loop)
   server.compressEnabled = true
-  server.readTimeoutMs = 250
+  server.readTimeoutMs = 1000
   server.timeoutSweepMs = 25
   server.handler = proc(req: HttpRequest, res: HttpResponse) {.gcsafe.} =
     {.gcsafe.}:
@@ -222,6 +232,8 @@ test "gzip_pump_survives_read_timeout_while_progressing":
           let oldLen = received.len
           received.setLen(oldLen + data.len)
           copyMem(addr received[oldLen], unsafeAddr data[0], data.len)
+          # Deterministic pacing (see test docstring): ~10 ms per 4 KiB.
+          sleep(data.len * 10 div 4096)
         if not done and received.endsWith("\r\n0\r\n\r\n"):
           let sep = received.find("\r\n\r\n")
           if sep >= 0 and chunkedComplete(received, sep + 4):
@@ -237,6 +249,7 @@ test "gzip_pump_survives_read_timeout_while_progressing":
   loop.run()
   server.close()
   loop.close()
+  echo "pump_timeout: done=", done, " receivedLen=", received.len
   check done
   let sep = received.find("\r\n\r\n")
   check sep >= 0
