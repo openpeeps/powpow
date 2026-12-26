@@ -159,9 +159,11 @@ test "gzip_pump_bounded_turns_slow_hook":
           endMs = monoMs()
         loop.stop()
   )
-  # Hang backstop only: slow CI runners (windows debug builds have
-  # been observed at ~1 s per pump turn) need minutes for 8 MiB.
-  discard loop.addTimer(300_000) do (id: int):
+  # Watchdog only: a slow debug Windows runner needs well over 60 s for
+  # this 8 MiB transfer (~600 ms per pump turn worst-case). The server's
+  # 30 s read timeout is an inactivity bound — pump turns touch
+  # lastActive — so it must not (and no longer does) cut the transfer off.
+  discard loop.addTimer(240_000) do (id: int):
     loop.stop()
   loop.run()
   server.close()
@@ -185,6 +187,74 @@ test "gzip_pump_bounded_turns_slow_hook":
   let complete = sep >= 0 and chunkedComplete(received, sep + 4)
   check complete
   if complete:
+    let (gzBody, _) = dechunk(received, sep + 4)
+    check gzipDecompress(gzBody) == content
+
+test "gzip_pump_survives_read_timeout_while_progressing":
+  ## Regression: pumpTurn must touch lastActive (like SseStream touches
+  ## per chunk). The sweep enforces readTimeoutMs as inactivity from
+  ## accept/last-request, so a parked pump that never touches it was
+  ## killed mid-transfer once accept+readTimeoutMs passed — on slow
+  ## Windows CI that truncated this 8 MiB download at ~30 s with a
+  ## partial body.
+  ##
+  ## The timeout must sit well above the largest legitimate gap between
+  ## pump turns, yet well below the total transfer time, and the client
+  ## must drain at full speed: sleeping in onData (same loop) throttles
+  ## the drain of a parked pump's backlog until the pump itself looks
+  ## inactive for >1 s (observed on macOS CI: killed at 88,577 bytes),
+  ## and a 250 ms timeout flaked on Windows CI where legitimate gaps
+  ## reach ~270 ms (debug-gzip turn + delayed-ACK/scheduling quanta,
+  ## including the accept-to-first-turn interval). So: no artificial
+  ## pacing. The 8 MiB transfer takes ~4 s in a debug build (see the
+  ## bounded-turns test above) against a 1.5 s timeout — without the
+  ## touch the sweep kills it at accept+1.5 s; with it, every turn
+  ## refreshes lastActive and it completes intact. (In a release build
+  ## the transfer finishes inside the timeout and this test passes
+  ## trivially; CI runs debug.)
+  let dir = getTempDir() / "pp_pump_4"
+  let (path, content) = writeBigFile(dir, "big.txt", 8_000_000)
+  let loop = newLoop()
+  let server = newHttpServer(loop)
+  server.compressEnabled = true
+  server.readTimeoutMs = 1500
+  server.timeoutSweepMs = 25
+  server.handler = proc(req: HttpRequest, res: HttpResponse) {.gcsafe.} =
+    {.gcsafe.}:
+      discard res.serveFile(req, path)
+  server.listen("127.0.0.1", 20035)
+  var received = ""
+  var done = false
+  loop.connect("127.0.0.1", 20035,
+    onConnect = proc(conn: Connection) =
+      discard conn.send("GET /big.txt HTTP/1.1\r\nHost: x\r\n" &
+        "Accept-Encoding: gzip\r\nConnection: close\r\n\r\n"),
+    onData = proc(conn: Connection, data: openArray[byte]) =
+      {.gcsafe.}:
+        if data.len > 0:
+          let oldLen = received.len
+          received.setLen(oldLen + data.len)
+          copyMem(addr received[oldLen], unsafeAddr data[0], data.len)
+        if not done and received.endsWith("\r\n0\r\n\r\n"):
+          let sep = received.find("\r\n\r\n")
+          if sep >= 0 and chunkedComplete(received, sep + 4):
+            done = true
+            conn.close()
+            loop.stop(),
+    onClose = proc(conn: Connection) =
+      {.gcsafe.}:
+        loop.stop()
+  )
+  discard loop.addTimer(240_000) do (id: int):
+    loop.stop()
+  loop.run()
+  server.close()
+  loop.close()
+  echo "pump_timeout: done=", done, " receivedLen=", received.len
+  check done
+  let sep = received.find("\r\n\r\n")
+  check sep >= 0
+  if sep >= 0 and chunkedComplete(received, sep + 4):
     let (gzBody, _) = dechunk(received, sep + 4)
     check gzipDecompress(gzBody) == content
 
