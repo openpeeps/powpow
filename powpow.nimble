@@ -9,13 +9,13 @@ srcDir        = "src"
 # Dependencies
 
 requires "nim >= 2.2.0"
-requires "voodoo >= 0.2.0"
+requires "voodoo >= 0.2.3"
 requires "nimsimd >= 1.3.2"
 requires "mimedb >= 0.1.5"
-requires "openparser >= 0.3.8"
+requires "openparser >= 0.4.11"
 requires "multipart >= 0.1.4"
 requires "checksums >= 0.2.2"
-requires "archive >= 0.1.0"
+requires "archive >= 0.1.1"
 requires "buffalo >= 0.1.0"
 
 # Features
@@ -42,26 +42,26 @@ task testThreads, "Thread-safety smoke tests (--threads:on)":
   exec "nim c -r --threads:on tests/test_threadpool.nim"
 
 task benchAsyncio, "Build (release) and run the powpow/asyncio benchmarks":
-  exec "clue build examples/benches/bench_await.nim --release --out:examples/bin/bench_await && ./examples/bin/bench_await"
-  exec "clue build examples/benches/bench_gather.nim --release --out:examples/bin/bench_gather && ./examples/bin/bench_gather"
-  exec "clue build examples/benches/bench_echo.nim --release --out:examples/bin/bench_echo && ./examples/bin/bench_echo"
-  exec "clue build examples/benches/bench_ready.nim --release --out:examples/bin/bench_ready && ./examples/bin/bench_ready"
-  exec "clue build examples/benches/bench_pingpong.nim --release --out:examples/bin/bench_pingpong && ./examples/bin/bench_pingpong"
-  exec "clue build examples/benches/bench_spawn.nim --release --out:examples/bin/bench_spawn && ./examples/bin/bench_spawn"
-  exec "clue build examples/benches/bench_race.nim --release --out:examples/bin/bench_race && ./examples/bin/bench_race"
-  exec "clue build examples/benches/bench_cancel.nim --release --out:examples/bin/bench_cancel && ./examples/bin/bench_cancel"
-  exec "clue build examples/benches/bench_timer.nim --release --out:examples/bin/bench_timer && ./examples/bin/bench_timer"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_await examples/benches/bench_await.nim && ./examples/bin/bench_await"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_gather examples/benches/bench_gather.nim && ./examples/bin/bench_gather"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_echo examples/benches/bench_echo.nim && ./examples/bin/bench_echo"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_ready examples/benches/bench_ready.nim && ./examples/bin/bench_ready"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_pingpong examples/benches/bench_pingpong.nim && ./examples/bin/bench_pingpong"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_spawn examples/benches/bench_spawn.nim && ./examples/bin/bench_spawn"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_race examples/benches/bench_race.nim && ./examples/bin/bench_race"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_cancel examples/benches/bench_cancel.nim && ./examples/bin/bench_cancel"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_timer examples/benches/bench_timer.nim && ./examples/bin/bench_timer"
 
 task benchAsyncioAd, "Build (release) and run the std/asyncdispatch baseline benchmarks":
-  exec "clue build examples/benches/bench_await_ad.nim --release --out:examples/bin/bench_await_ad && ./examples/bin/bench_await_ad"
-  exec "clue build examples/benches/bench_gather_ad.nim --release --out:examples/bin/bench_gather_ad && ./examples/bin/bench_gather_ad"
-  exec "clue build examples/benches/bench_echo_ad.nim --release --out:examples/bin/bench_echo_ad && ./examples/bin/bench_echo_ad"
-  exec "clue build examples/benches/bench_ready_ad.nim --release --out:examples/bin/bench_ready_ad && ./examples/bin/bench_ready_ad"
-  exec "clue build examples/benches/bench_pingpong_ad.nim --release --out:examples/bin/bench_pingpong_ad && ./examples/bin/bench_pingpong_ad"
-  exec "clue build examples/benches/bench_spawn_ad.nim --release --out:examples/bin/bench_spawn_ad && ./examples/bin/bench_spawn_ad"
-  exec "clue build examples/benches/bench_race_ad.nim --release --out:examples/bin/bench_race_ad && ./examples/bin/bench_race_ad"
-  exec "clue build examples/benches/bench_cancel_ad.nim --release --out:examples/bin/bench_cancel_ad && ./examples/bin/bench_cancel_ad"
-  exec "clue build examples/benches/bench_timer_ad.nim --release --out:examples/bin/bench_timer_ad && ./examples/bin/bench_timer_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_await_ad examples/benches/bench_await_ad.nim && ./examples/bin/bench_await_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_gather_ad examples/benches/bench_gather_ad.nim && ./examples/bin/bench_gather_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_echo_ad examples/benches/bench_echo_ad.nim && ./examples/bin/bench_echo_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_ready_ad examples/benches/bench_ready_ad.nim && ./examples/bin/bench_ready_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_pingpong_ad examples/benches/bench_pingpong_ad.nim && ./examples/bin/bench_pingpong_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_spawn_ad examples/benches/bench_spawn_ad.nim && ./examples/bin/bench_spawn_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_race_ad examples/benches/bench_race_ad.nim && ./examples/bin/bench_race_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_cancel_ad examples/benches/bench_cancel_ad.nim && ./examples/bin/bench_cancel_ad"
+  exec "nim c -d:release --opt:size --out:examples/bin/bench_timer_ad examples/benches/bench_timer_ad.nim && ./examples/bin/bench_timer_ad"
 
 task benchChronos, "Compile and run the pkg/chronos baseline benchmarks (nim c -r; flags in examples/benches/*.nims)":
   exec "nim c -r examples/benches/bench_await_chronos.nim"
@@ -75,13 +75,13 @@ task benchChronos, "Compile and run the pkg/chronos baseline benchmarks (nim c -
   exec "nim c -r examples/benches/bench_timer_chronos.nim"
 
 task benchHttp, "Build both HttpServer benchmark servers (release); run wrk yourself":
-  exec "clue build examples/asyncio_httpserver.nim --release --out:examples/bin/asyncio_http"
-  exec "clue build examples/asyn_httpserver.nim --release --out:examples/bin/asyn_http"
+  exec "nim c -d:release --opt:size --out:examples/bin/asyncio_http examples/asyncio_httpserver.nim"
+  exec "nim c -d:release --opt:size --out:examples/bin/asyn_http examples/asyn_httpserver.nim"
   echo "run: ./examples/bin/asyncio_http & wrk -t4 -c100 -d10s http://127.0.0.1:9031/hello"
   echo "run: ./examples/bin/asyn_http & wrk -t4 -c100 -d10s http://127.0.0.1:9032/hello"
 
 task benchHttpMt, "Build both multithreaded HttpServer benchmark servers (release); run wrk yourself":
-  exec "clue build examples/asyncio_httpserver_threads.nim --threads:on --release --out:examples/bin/asyncio_http_mt"
-  exec "clue build examples/asyn_httpserver_threads.nim --threads:on --release --out:examples/bin/asyn_http_mt"
+  exec "nim c --threads:on -d:release --opt:size --out:examples/bin/asyncio_http_mt examples/asyncio_httpserver_threads.nim"
+  exec "nim c --threads:on -d:release --opt:size --out:examples/bin/asyn_http_mt examples/asyn_httpserver_threads.nim"
   echo "run: ./examples/bin/asyncio_http_mt & wrk -t8 -c400 -d10s http://127.0.0.1:9041/hello"
   echo "run: ./examples/bin/asyn_http_mt & wrk -t8 -c400 -d10s http://127.0.0.1:9042/hello"
