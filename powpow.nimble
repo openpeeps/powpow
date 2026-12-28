@@ -38,7 +38,7 @@ feature "ntls":
   ## resumption or client auth in v1). Opt-in: build with
   ## `clue --features:ntls <cmd>` or depend via `requires "powpow[ntls]"`.
   ## Guarded in code with `when ntlsEnabled` (powpow/types).
-  requires "nimcypher >= 0.5.1"
+  requires "nimcypher >= 0.5.2"
 
 # Tasks
 task testSmuggler, "Fuzz powpow with the smuggler package (requires smuggler installed)":

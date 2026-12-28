@@ -35,6 +35,7 @@ when ntlsEnabled:
   import pkg/nimcypher/tls/server
   import pkg/nimcypher/tls/config
   import pkg/nimcypher/tls/keys
+  import pkg/nimcypher/tls/handshake
 
 export loop.acquireBuf, loop.releaseBuf
 
@@ -166,6 +167,13 @@ when ntlsEnabled:
       server: TlsServerConn
       plainBuf: seq[byte]
       plainPos: int
+      onTicket*: proc(t: SessionTicket) {.closure.}
+        ## Client side: fired when a new resumption ticket arrives in
+        ## the traffic phase (harvested by net/tls into the SslContext).
+      onTicketsIssued*: proc(n: int) {.closure.}
+        ## Server side: fired with the delta when tickets are issued.
+      lastTicketSeen: seq[byte]
+      ticketsIssuedSeen: int
 
   proc newPureClient*(config: ClientConfig, hostname: string): PureTlsSession =
     PureTlsSession(isClient: true, client: newClientConn(config, hostname))
@@ -187,6 +195,9 @@ when ntlsEnabled:
   proc pureAlpn*(s: PureTlsSession): string {.inline.} =
     if s.isClient: s.client.alpnSelected else: s.server.alpnSelected
 
+  proc pureResumed*(s: PureTlsSession): bool {.inline.} =
+    if s.isClient: s.client.resumed else: s.server.resumed
+
   proc purePlainAvail*(s: PureTlsSession): int {.inline.} =
     s.plainBuf.len - s.plainPos
 
@@ -200,17 +211,31 @@ when ntlsEnabled:
     {.cast(gcsafe).}:
       if s.isClient: s.client.feed(data) else: s.server.feed(data)
       let app = if s.isClient: s.client.readApp() else: s.server.readApp()
-      if app.len == 0: return
-      if s.plainPos > 0:
-        let rem = s.plainBuf.len - s.plainPos
-        if rem == 0:
-          s.plainBuf.setLen(0)
-        else:
-          for i in 0 ..< rem:
-            s.plainBuf[i] = s.plainBuf[s.plainPos + i]
-          s.plainBuf.setLen(rem)
-        s.plainPos = 0
-      s.plainBuf.add(app)
+      if app.len > 0:
+        if s.plainPos > 0:
+          let rem = s.plainBuf.len - s.plainPos
+          if rem == 0:
+            s.plainBuf.setLen(0)
+          else:
+            for i in 0 ..< rem:
+              s.plainBuf[i] = s.plainBuf[s.plainPos + i]
+            s.plainBuf.setLen(rem)
+          s.plainPos = 0
+        s.plainBuf.add(app)
+    # Harvest resumption tickets into the owning SslContext (sinks set
+    # by net/tls at wrapTls time). Runs on the loop thread like feed.
+    {.cast(gcsafe).}:
+      if s.isClient:
+        if s.onTicket != nil:
+          let lt = s.client.lastTicket
+          if lt.identity.len > 0 and lt.identity != s.lastTicketSeen:
+            s.lastTicketSeen = lt.identity
+            s.onTicket(lt)
+      elif s.onTicketsIssued != nil and
+          s.server.ticketsIssued > s.ticketsIssuedSeen:
+        let delta = s.server.ticketsIssued - s.ticketsIssuedSeen
+        s.ticketsIssuedSeen = s.server.ticketsIssued
+        s.onTicketsIssued(delta)
 
   proc pureEncrypt*(s: PureTlsSession, data: openArray[byte]) {.gcsafe.} =
     ## Raises ValueError when the handshake is not complete (callers

@@ -140,8 +140,9 @@
 ## - OpenSSL 3.x, non-blocking handshake driven by the event loop; server
 ##   (implicit or STARTTLS-style) and client, implicit TLS and ALPN
 ## - Opt-in pure-Nim backend (`--features:ntls` / `-d:powpowNtls`, TLS
-##   1.3 only via nimcypher): no libssl link, works on Windows; no
-##   resumption, client auth, or kTLS (those knobs raise `SslError`)
+##   1.3 only via nimcypher): no libssl link, works on Windows;
+##   stateless-ticket resumption and client auth included; no early
+##   data (0-RTT) or kTLS offload
 ## - Opt-in kernel-TLS offload via `configureKtls`: `KtlsOff` (default),
 ##   `KtlsAuto` (request, fall back silently) or `KtlsRequired` (drop the
 ##   connection rather than quietly serve in userspace crypto)

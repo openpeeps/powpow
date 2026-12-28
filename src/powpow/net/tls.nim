@@ -19,9 +19,10 @@
 ##   certificates, and kTLS offload are supported.
 ## - `ntls` (`-d:powpowNtls` / `--features:ntls`): pure Nim TLS 1.3 via
 ##   nimcypher, no libssl/libcrypto link, works on Windows. TLS 1.3
-##   only; no PSK resumption, client auth, or kTLS offload (those knobs
-##   raise `SslError`). DTLS stays OpenSSL-only and leaves the umbrella
-##   import under ntls (import powpow/net/dtls directly to opt back in).
+##   only, with stateless-ticket resumption and client authentication;
+##   no early data (0-RTT) or kTLS offload (`KtlsRequired` raises).
+##   DTLS stays OpenSSL-only and leaves the umbrella import under ntls
+##   (import powpow/net/dtls directly to opt back in).
 ##
 ## ```nim
 ## import powpow
@@ -50,7 +51,12 @@ when ntlsEnabled:
   import pkg/nimcypher/tls/keys
   import pkg/nimcypher/tls/verify
   import pkg/nimcypher/tls/enums
+  import pkg/nimcypher/tls/handshake
+  import pkg/nimcypher/tls/x509
+  import pkg/nimcypher/tls/pem
+  import pkg/nimcypher/utils
   import std/strutils
+  import std/times
 
 type
   TlsRole* = enum
@@ -97,6 +103,27 @@ type
         ## Parsed-at-construct cert chain PEM (leaf first).
       key: PrivateKey
         ## Parsed server private key; validated against the leaf.
+      lastTicket: SessionTicket
+        ## Client side: latest harvested resumption ticket, offered on
+        ## the next `wrapTls` when `resumption` is on.
+      ticketKey: seq[byte]
+        ## Server side: 32-byte stateless ticket sealing key.
+      ticketsIssued: int
+        ## Server side: tickets issued so far (sessionCacheSize).
+      clientRoots: TrustStore
+        ## Server side: trust anchors for client certificates.
+      clientChainPem: string
+        ## Client side: cert chain PEM from `loadClientCert`.
+      clientKey: PrivateKey
+        ## Client side: signing key matching clientChainPem's leaf.
+      hasClientCert: bool
+      serverVerify: VerifyMode
+        ## Server-side peer policy (`setVerifyMode`).
+      sessionTimeoutSecs: int
+        ## -1 = unset. Server: issued ticket lifetime. Client: max
+        ## accepted ticket age on top of the server-granted lifetime.
+      sessionIdContext: string
+        ## Stored for API compatibility; unused by TLS 1.3 PSK.
     else:
       ctx:  SslCtx
       alpnWire: string
@@ -107,8 +134,10 @@ type
 
 when ntlsEnabled:
   # Pure-Nim TLS 1.3 backend (nimcypher), same public API as the OpenSSL
-  # backend below. TLS 1.3 only: no PSK resumption, no client auth, no
-  # kTLS offload. Unsupported knobs raise SslError (loud over silent).
+  # backend below. TLS 1.3 only, with stateless-ticket PSK resumption
+  # and client authentication; no early data (0-RTT) or kTLS offload.
+  # Still-unsupported knobs (TLS 1.2 cipher lists, KtlsRequired) raise
+  # SslError (loud over silent).
   proc raiseNtlsUnsupported(what: string) {.noreturn.} =
     raise newException(SslError,
       what & " is not supported by the ntls (pure Nim) TLS backend")
@@ -157,28 +186,60 @@ when ntlsEnabled:
     ctx.configureKtls(KtlsOff)
 
   proc setVerifyMode*(ctx: SslContext, mode: VerifyMode) =
+    ## Client: VerifyNone disables chain+hostname checks; VerifyPeer and
+    ## VerifyRequire both verify (hostname checks need a serverName at
+    ## wrapTls). Server: selects the client-auth policy (none / optional
+    ## / required) mirroring the OpenSSL backend.
+    ctx.serverVerify = mode
     case mode
     of VerifyNone:
       ctx.verifyPeer = false
-    of VerifyPeer:
-      ctx.verifyPeer = true
-    of VerifyRequire:
-      if ctx.role == TlsServer:
-        raiseNtlsUnsupported(
-          "client certificate requirement (VerifyRequire on a server context)")
+    of VerifyPeer, VerifyRequire:
       ctx.verifyPeer = true
 
   proc loadVerifyCaFile*(ctx: SslContext, caFile: string) =
-    ## Add a trust-anchor bundle for verifying the peer.
+    ## Add a trust-anchor bundle for verifying the peer (client certs on
+    ## a server ctx, server certs on a client ctx).
     try:
-      ctx.roots.addPemFile(caFile)
+      if ctx.role == TlsServer:
+        ctx.clientRoots.addPemFile(caFile)
+      else:
+        ctx.roots.addPemFile(caFile)
     except IOError as e:
       raise newException(SslError, "CA file load failed: " & e.msg)
     except ValueError as e:
       raise newException(SslError, "CA file load failed: " & e.msg)
 
   proc loadClientCert*(ctx: SslContext, certFile, keyFile: string) =
-    raiseNtlsUnsupported("client certificates (mTLS)")
+    ## Install a certificate/key pair presented when the server asks for
+    ## a client certificate (mTLS). Raises SslError on load, parse, or
+    ## key/leaf mismatch.
+    var chainPem: string
+    try:
+      chainPem = readFile(certFile)
+    except IOError as e:
+      raise newException(SslError, "certificate load failed: " & e.msg)
+    var key: PrivateKey
+    try:
+      key = loadPrivateKeyPem(readFile(keyFile))
+    except IOError as e:
+      raise newException(SslError, "private key load failed: " & e.msg)
+    except ValueError as e:
+      raise newException(SslError, "private key parse failed: " & e.msg)
+    let blocks = pemBlocks(chainPem)
+    if blocks.len == 0:
+      raise newException(SslError,
+        "certificate load failed: no certificate in file")
+    try:
+      let leaf = parseCertificate(blocks[0])
+      if not privateKeyMatchesSpki(key, leaf.tbs.spki):
+        raise newException(SslError,
+          "certificate/private key mismatch: key does not own the leaf")
+    except ValueError as e:
+      raise newException(SslError, "certificate load failed: " & e.msg)
+    ctx.clientChainPem = chainPem
+    ctx.clientKey = key
+    ctx.hasClientCert = true
 
   proc setCiphers*(ctx: SslContext, ciphers: string) =
     raiseNtlsUnsupported("TLS 1.2 cipher lists (setCiphers)")
@@ -201,15 +262,25 @@ when ntlsEnabled:
     ctx.suites = parsed
 
   proc setSessionCache*(ctx: SslContext, on: bool = true) =
-    raiseNtlsUnsupported("session resumption (setSessionCache)")
+    ## Enable session resumption: client ctxs carry the latest ticket
+    ## onto the next connection; server ctxs issue stateless tickets.
+    ## Loop-affine like the OpenSSL backend.
+    ctx.resumption = on
 
   proc setSessionTimeout*(ctx: SslContext, secs: int) =
+    ## Ticket lifetime (server) / max accepted ticket age (client).
+    ## Raises SslError on negative values.
     if secs < 0:
       raise newException(SslError, "session timeout must be >= 0")
-    raiseNtlsUnsupported("session timeouts (setSessionTimeout)")
+    ctx.sessionTimeoutSecs = secs
 
   proc setSessionIdContext*(ctx: SslContext, appId: string) =
-    raiseNtlsUnsupported("session ID contexts (setSessionIdContext)")
+    ## Accepted for API compatibility with the OpenSSL backend (which
+    ## needs it for TLS <= 1.2 server resumption). TLS 1.3 PSK tickets
+    ## do not use a session-id context, so it is validated and stored.
+    if appId.len == 0 or appId.len > 32:
+      raise newException(SslError, "session id context must be 1..32 bytes")
+    ctx.sessionIdContext = appId
 
   proc reloadCerts*(ctx: SslContext, certFile, keyFile: string) =
     ## Hot-swap the certificate/key pair on a live server ctx. New
@@ -237,14 +308,19 @@ when ntlsEnabled:
     ## Server context from PEM certificate chain + private key files.
     ## Raises SslError on load, parse, or key/leaf mismatch.
     let (chainPem, key) = loadServerPair(certFile, keyFile)
+    let tk = randomBytes[32]()
     result = SslContext(role: TlsServer, certFile: certFile, keyFile: keyFile,
-                        chainPem: chainPem, key: key, verifyPeer: true)
+                        chainPem: chainPem, key: key, verifyPeer: true,
+                        sessionTimeoutSecs: -1)
+    result.ticketKey = newSeq[byte](32)
+    for i in 0 ..< 32: result.ticketKey[i] = tk[i]
 
   proc newClientTlsContext*(verifyPeer = true): SslContext =
     ## Client context. With `verifyPeer` (default) the peer chain is
     ## verified against the system roots and the hostname (SNI name from
     ## `wrapTls`); set false only for self-signed or testing servers.
-    result = SslContext(role: TlsClient, verifyPeer: verifyPeer)
+    result = SslContext(role: TlsClient, verifyPeer: verifyPeer,
+                        sessionTimeoutSecs: -1)
     if verifyPeer:
       result.roots = loadSystemRoots()
 
@@ -270,13 +346,38 @@ when ntlsEnabled:
         # that offer it). Explicit h2 setups (http2conn) set it themselves.
         cfg.alpn = ctx.alpnProtos
         if ctx.suites.len > 0: cfg.suites = ctx.suites
+        cfg.ticketKey = ctx.ticketKey
+        cfg.ticketLifetime = if ctx.resumption:
+          (if ctx.sessionTimeoutSecs >= 0: ctx.sessionTimeoutSecs else: 300)
+        else:
+          0
+        cfg.clientAuth = case ctx.serverVerify
+          of VerifyNone: caNone
+          of VerifyPeer: caOptional
+          of VerifyRequire: caRequired
+        cfg.clientRoots = ctx.clientRoots
         session = newPureServer(cfg, ctx.chainPem, ctx.key)
+        session.onTicketsIssued = proc(n: int) {.closure.} =
+          ctx.ticketsIssued += n
       of TlsClient:
         var cfg = defaultClientConfigWithRoots(ctx.roots)
         cfg.skipVerify = not ctx.verifyPeer
         cfg.alpn = ctx.alpnProtos
         if ctx.suites.len > 0: cfg.suites = ctx.suites
+        if ctx.resumption:
+          var t = ctx.lastTicket
+          if ctx.sessionTimeoutSecs >= 0 and t.obtainedAt > 0 and
+              getTime().toUnix() - t.obtainedAt >=
+                int64(ctx.sessionTimeoutSecs):
+            t = SessionTicket() # past local timeout: full handshake
+          cfg.ticket = t
+        if ctx.hasClientCert:
+          cfg.hasClientCert = true
+          cfg.clientChainPem = ctx.clientChainPem
+          cfg.clientKey = ctx.clientKey
         session = newPureClient(cfg, serverName)
+        session.onTicket = proc(t: SessionTicket) {.closure.} =
+          ctx.lastTicket = t
     except ValueError as e:
       raise newException(SslError, "TLS session setup failed: " & e.msg)
     conn.pureTls = session
@@ -293,12 +394,18 @@ when ntlsEnabled:
     conn.tlsState == TlsActive
 
   proc tlsSessionReused*(conn: Connection): bool {.inline.} =
-    ## Always false under ntls (no PSK/resumption in v1).
-    false
+    ## True when this connection resumed via an accepted PSK ticket.
+    conn.pureTls != nil and conn.pureTls.pureResumed()
 
   proc sessionCacheSize*(ctx: SslContext): int =
-    ## Always 0 under ntls (no session cache without resumption).
-    0
+    ## Client ctx: 1 when a resumption ticket is stored, else 0.
+    ## Server ctx: number of stateless tickets issued so far (tickets
+    ## are not stored server-side, so this is a counter, not a cache).
+    case ctx.role
+    of TlsClient:
+      if ctx.lastTicket.identity.len > 0: 1 else: 0
+    of TlsServer:
+      ctx.ticketsIssued
 
   proc ktlsTxActive*(conn: Connection): bool =
     conn.ktlsTxOffloaded()

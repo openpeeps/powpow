@@ -186,24 +186,27 @@ when ntlsEnabled:
     doAssert clientAlpn == "h2", "client ALPN mismatch: got '" & clientAlpn & "'"
     loop.close()
 
-  test "ntls_unsupported_knobs_raise":
+  test "ntls_supported_and_unsupported_knobs":
     let (cert, key) = writeTestCert()
     let serverCtx = newServerTlsContext(cert, key)
     let clientCtx = newClientTlsContext(verifyPeer = false)
-    expect(SslError):
-      serverCtx.setSessionCache(true)
-    expect(SslError):
-      clientCtx.setSessionTimeout(300)
+    # Resumption + client-auth knobs are supported now: must not raise.
+    serverCtx.setSessionCache(true)
+    check serverCtx.resumption
+    clientCtx.setSessionCache(true)
+    check clientCtx.resumption
+    clientCtx.setSessionTimeout(300)
     expect(SslError):
       clientCtx.setSessionTimeout(-1)
+    serverCtx.setSessionIdContext("powpow-test")
     expect(SslError):
-      serverCtx.setSessionIdContext("powpow-test")
-    expect(SslError):
-      clientCtx.loadClientCert(cert, key)
+      serverCtx.setSessionIdContext("")
+    clientCtx.loadClientCert(cert, key)
+    serverCtx.setVerifyMode(VerifyRequire)
+    serverCtx.setVerifyMode(VerifyPeer)
+    # Still unsupported under ntls: TLS 1.2 cipher lists.
     expect(SslError):
       clientCtx.setCiphers("DEFAULT")
-    expect(SslError):
-      serverCtx.setVerifyMode(VerifyRequire)
     expect(SslError):
       clientCtx.setCipherSuites("BOGUS-SUITE-XYZ-NOPE")
     clientCtx.setCipherSuites("TLS_AES_128_GCM_SHA256") # must not raise
