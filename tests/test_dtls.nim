@@ -67,7 +67,7 @@ proc writeTestCert(): tuple[cert, key: string] =
   writeFile(result.cert, TestCert)
   writeFile(result.key, TestKey)
 
-when not defined(windows):
+when not defined(windows) and not ntlsEnabled:
   test "dtls_echo_roundtrip_cookie":
     let (cert, key) = writeTestCert()
     let ctx = newServerDtlsContext(cert, key)   # cookie exchange on by default
@@ -521,3 +521,5 @@ when not defined(windows):
     doAssert stage == 1, "first echo should trigger second connect"
     doAssert secondReused, "second handshake should resume the cached session"
     loop.close()
+else:
+  echo "SKIP test_dtls: DTLS needs the OpenSSL backend (not ntls)"

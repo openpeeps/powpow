@@ -988,9 +988,9 @@ proc beginConn(st: HttpReq, client: HttpClientBase, conn: Connection,
   if not st.active:
     conn.close()
     return
-  # A pooled CONNECT tunnel is already established (ssl != nil): reuse it
+  # A pooled CONNECT tunnel is already established (hasTls): reuse it
   # directly. Fresh connections (and plain sockets) need the handshake.
-  st.proxyPending = st.needsProxyTunnel and conn.ssl == nil
+  st.proxyPending = st.needsProxyTunnel and not conn.hasTls()
   if st.proxyPending:
     # HTTPS-over-proxy: the CONNECT head goes out now; the real request
     # (and TLS) wait for the proxy's 200, handled in onFdImpl.

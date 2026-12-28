@@ -4,7 +4,7 @@
 #          Made by Humans from OpenPeeps
 #          https://github.com/openpeeps/powpow
 
-## powpow/net/tls.nim — Non-blocking TLS over powpow Connections (OpenSSL).
+## powpow/net/tls.nim: Non-blocking TLS over powpow Connections.
 ##
 ## This module lets you wrap a `Connection` in TLS, both as a server (implicit
 ## TLS on accept, or an in-place STARTTLS-style upgrade) and as a client
@@ -12,8 +12,16 @@
 ## read/write notifications; once `TlsActive`, all reads/writes on the
 ## connection are transparently encrypted.
 ##
-## TLS is currently only compiled on POSIX platforms (macOS, BSD, Linux).
-## On Windows the API is present but every call raises `SslError`.
+## Two backends, selected at compile time by the `ntls` feature
+## (`when ntlsEnabled`, see powpow/types):
+## - Default: OpenSSL (POSIX only; on Windows the API is present but
+##   every call raises `SslError`). TLS 1.2/1.3, resumption, client
+##   certificates, and kTLS offload are supported.
+## - `ntls` (`-d:powpowNtls` / `--features:ntls`): pure Nim TLS 1.3 via
+##   nimcypher, no libssl/libcrypto link, works on Windows. TLS 1.3
+##   only; no PSK resumption, client auth, or kTLS offload (those knobs
+##   raise `SslError`). DTLS stays OpenSSL-only and leaves the umbrella
+##   import under ntls (import powpow/net/dtls directly to opt back in).
 ##
 ## ```nim
 ## import powpow
@@ -34,8 +42,15 @@
 import ./tcp
 import ./common
 import ../types
-import ./tlsapi
+when not ntlsEnabled:
+  import ./tlsapi
 import std/tables
+when ntlsEnabled:
+  import pkg/nimcypher/tls/config
+  import pkg/nimcypher/tls/keys
+  import pkg/nimcypher/tls/verify
+  import pkg/nimcypher/tls/enums
+  import std/strutils
 
 type
   TlsRole* = enum
@@ -50,28 +65,251 @@ type
                   ## On a client ctx this equals `VerifyPeer`.
 
   SslContext* = ref object
-    ctx:  SslCtx
     role: TlsRole
     alpnProtos*: seq[string]
-    alpnWire: string
     ktlsMode*: KtlsMode
       ## Requested kernel-TLS policy. Set with `configureKtls`; applied to
       ## every `SSL*` that `wrapTls` creates on a socket-BIO backend, and
       ## ignored on memory-BIO backends (io_uring) where OpenSSL never sees
-      ## the fd and so cannot offload.
+      ## the fd and so cannot offload. Under the ntls backend offload is
+      ## impossible: `KtlsRequired` raises at `wrapTls`, others are inert.
     ktlsZerocopySendfile*: bool
       ## Additionally set `SSL_OP_ENABLE_KTLS_TX_ZEROCOPY_SENDFILE`. Only
       ## meaningful alongside a `KtlsMode` other than `KtlsOff`.
     resumption*: bool
       ## Auto-carry the latest session onto the next client connection
       ## (`setSessionCache`). Loop-affine: use a client ctx from one loop
-      ## thread when resumption is on.
-    lastSession: SslSession
-      ## Latest cached session (owned ref, freed on replace). Client side.
+      ## thread when resumption is on. Always false under ntls (no PSK).
+    when ntlsEnabled:
+      verifyPeer: bool
+        ## Client side: verify chain + hostname (see `skipVerify` in
+        ## nimcypher). Server side: unused in v1 (no client auth).
+      roots: TrustStore
+        ## Client trust anchors. System roots unless `loadVerifyCaFile`
+        ## replaced them.
+      suites: seq[CipherSuiteId]
+        ## `setCipherSuites` restriction (empty = nimcypher defaults).
+      certFile: string
+        ## Server cert chain file (re-read by `reloadCerts`).
+      keyFile: string
+        ## Server private key file.
+      chainPem: string
+        ## Parsed-at-construct cert chain PEM (leaf first).
+      key: PrivateKey
+        ## Parsed server private key; validated against the leaf.
+    else:
+      ctx:  SslCtx
+      alpnWire: string
+      lastSession: SslSession
+        ## Latest cached session (owned ref, freed on replace). Client side.
 
   SslError* = object of CatchableError
 
-when not defined(windows):
+when ntlsEnabled:
+  # Pure-Nim TLS 1.3 backend (nimcypher), same public API as the OpenSSL
+  # backend below. TLS 1.3 only: no PSK resumption, no client auth, no
+  # kTLS offload. Unsupported knobs raise SslError (loud over silent).
+  proc raiseNtlsUnsupported(what: string) {.noreturn.} =
+    raise newException(SslError,
+      what & " is not supported by the ntls (pure Nim) TLS backend")
+
+  proc loadServerPair(certFile, keyFile: string):
+      tuple[chainPem: string, key: PrivateKey] =
+    ## Read + validate a server cert/key pair. Raises SslError; on failure
+    ## the caller keeps whatever pair it already had.
+    try:
+      result.chainPem = readFile(certFile)
+    except IOError as e:
+      raise newException(SslError, "certificate load failed: " & e.msg)
+    try:
+      result.key = loadPrivateKeyPem(readFile(keyFile))
+    except IOError as e:
+      raise newException(SslError, "private key load failed: " & e.msg)
+    except ValueError as e:
+      raise newException(SslError, "private key parse failed: " & e.msg)
+    try:
+      discard newPureServer(defaultServerConfig(), result.chainPem, result.key)
+    except ValueError as e:
+      raise newException(SslError,
+        "certificate/private key mismatch: " & e.msg)
+
+  proc setAlpnProtocols*(ctx: SslContext, protos: openArray[string]) =
+    ## Advertise ALPN protocols. Same validation as the OpenSSL backend;
+    ## selection itself happens inside the nimcypher handshake.
+    if protos.len == 0:
+      raise newException(SslError, "ALPN protocol list must not be empty")
+    for p in protos:
+      if p.len < 1 or p.len > 255:
+        raise newException(SslError, "ALPN protocol name must be 1..255 bytes")
+    ctx.alpnProtos = @protos
+
+  proc configureKtls*(ctx: SslContext, mode: KtlsMode,
+                      zerocopySendfile = false) =
+    ## Stored for API parity. The ntls backend never offloads (userspace
+    ## crypto only), so `KtlsRequired` fails at `wrapTls` instead.
+    ctx.ktlsMode = mode
+    ctx.ktlsZerocopySendfile = zerocopySendfile and mode != KtlsOff
+
+  proc enableKtls*(ctx: SslContext, zerocopySendfile = false) =
+    ctx.configureKtls(KtlsAuto, zerocopySendfile)
+
+  proc disableKtls*(ctx: SslContext) =
+    ctx.configureKtls(KtlsOff)
+
+  proc setVerifyMode*(ctx: SslContext, mode: VerifyMode) =
+    case mode
+    of VerifyNone:
+      ctx.verifyPeer = false
+    of VerifyPeer:
+      ctx.verifyPeer = true
+    of VerifyRequire:
+      if ctx.role == TlsServer:
+        raiseNtlsUnsupported(
+          "client certificate requirement (VerifyRequire on a server context)")
+      ctx.verifyPeer = true
+
+  proc loadVerifyCaFile*(ctx: SslContext, caFile: string) =
+    ## Add a trust-anchor bundle for verifying the peer.
+    try:
+      ctx.roots.addPemFile(caFile)
+    except IOError as e:
+      raise newException(SslError, "CA file load failed: " & e.msg)
+    except ValueError as e:
+      raise newException(SslError, "CA file load failed: " & e.msg)
+
+  proc loadClientCert*(ctx: SslContext, certFile, keyFile: string) =
+    raiseNtlsUnsupported("client certificates (mTLS)")
+
+  proc setCiphers*(ctx: SslContext, ciphers: string) =
+    raiseNtlsUnsupported("TLS 1.2 cipher lists (setCiphers)")
+
+  proc setCipherSuites*(ctx: SslContext, suites: string) =
+    ## Restrict the TLS 1.3 ciphersuites by name (comma-separated, e.g.
+    ## `"TLS_AES_128_GCM_SHA256"`). Unknown names raise SslError.
+    var parsed: seq[CipherSuiteId]
+    for part in suites.split(','):
+      let name = part.strip()
+      if name.len == 0: continue
+      case name
+      of "TLS_AES_128_GCM_SHA256": parsed.add(TlsAes128GcmSha256)
+      of "TLS_AES_256_GCM_SHA384": parsed.add(TlsAes256GcmSha384)
+      of "TLS_CHACHA20_POLY1305_SHA256": parsed.add(TlsChacha20Poly1305Sha256)
+      else:
+        raise newException(SslError, "ciphersuite rejected: unknown suite " & name)
+    if parsed.len == 0:
+      raise newException(SslError, "ciphersuites rejected: empty list")
+    ctx.suites = parsed
+
+  proc setSessionCache*(ctx: SslContext, on: bool = true) =
+    raiseNtlsUnsupported("session resumption (setSessionCache)")
+
+  proc setSessionTimeout*(ctx: SslContext, secs: int) =
+    if secs < 0:
+      raise newException(SslError, "session timeout must be >= 0")
+    raiseNtlsUnsupported("session timeouts (setSessionTimeout)")
+
+  proc setSessionIdContext*(ctx: SslContext, appId: string) =
+    raiseNtlsUnsupported("session ID contexts (setSessionIdContext)")
+
+  proc reloadCerts*(ctx: SslContext, certFile, keyFile: string) =
+    ## Hot-swap the certificate/key pair on a live server ctx. New
+    ## handshakes use the new pair; existing connections are unaffected.
+    ## Raises SslError on load/parse/mismatch; the previous pair stays.
+    if ctx.role != TlsServer:
+      raise newException(SslError, "reloadCerts requires a server context")
+    let (chainPem, key) = loadServerPair(certFile, keyFile)
+    ctx.certFile = certFile
+    ctx.keyFile = keyFile
+    ctx.chainPem = chainPem
+    ctx.key = key
+
+  proc ktlsSupported*(): bool =
+    ## Always false under ntls: the record layer is userspace Nim crypto.
+    false
+
+  proc alpnSelected*(conn: Connection): string =
+    ## Negotiated ALPN protocol after the handshake, or "" if none.
+    if conn.pureTls == nil:
+      return ""
+    conn.pureTls.pureAlpn()
+
+  proc newServerTlsContext*(certFile, keyFile: string): SslContext =
+    ## Server context from PEM certificate chain + private key files.
+    ## Raises SslError on load, parse, or key/leaf mismatch.
+    let (chainPem, key) = loadServerPair(certFile, keyFile)
+    result = SslContext(role: TlsServer, certFile: certFile, keyFile: keyFile,
+                        chainPem: chainPem, key: key, verifyPeer: true)
+
+  proc newClientTlsContext*(verifyPeer = true): SslContext =
+    ## Client context. With `verifyPeer` (default) the peer chain is
+    ## verified against the system roots and the hostname (SNI name from
+    ## `wrapTls`); set false only for self-signed or testing servers.
+    result = SslContext(role: TlsClient, verifyPeer: verifyPeer)
+    if verifyPeer:
+      result.roots = loadSystemRoots()
+
+  proc wrapTls*(conn: Connection, ctx: SslContext, serverName = "") =
+    ## Wrap a connected `Connection` in TLS and begin a non-blocking
+    ## handshake. For clients, `serverName` is sent as SNI and (when the
+    ## ctx verifies) matched against the peer certificate; empty means
+    ## no SNI and no hostname check. Raises SslError on setup failure
+    ## (empty serverName never raises here; unknown suite/config does).
+    if conn.pureTls != nil:
+      return
+    if ctx.ktlsMode == KtlsRequired:
+      raise newException(SslError,
+        "kTLS offload required but the ntls backend cannot offload")
+    var session: PureTlsSession
+    try:
+      case ctx.role
+      of TlsServer:
+        var cfg = defaultServerConfig()
+        # ALPN mirrors the OpenSSL backend: advertised only when the
+        # user called setAlpnProtocols (nimcypher defaults to h2/http1.1,
+        # which would silently switch HTTP/1.1 servers to h2 on peers
+        # that offer it). Explicit h2 setups (http2conn) set it themselves.
+        cfg.alpn = ctx.alpnProtos
+        if ctx.suites.len > 0: cfg.suites = ctx.suites
+        session = newPureServer(cfg, ctx.chainPem, ctx.key)
+      of TlsClient:
+        var cfg = defaultClientConfigWithRoots(ctx.roots)
+        cfg.skipVerify = not ctx.verifyPeer
+        cfg.alpn = ctx.alpnProtos
+        if ctx.suites.len > 0: cfg.suites = ctx.suites
+        session = newPureClient(cfg, serverName)
+    except ValueError as e:
+      raise newException(SslError, "TLS session setup failed: " & e.msg)
+    conn.pureTls = session
+    conn.tlsState = TlsHandshaking
+    conn.ktlsMode = ctx.ktlsMode
+    conn.ktlsTx = false
+    conn.ktlsRx = false
+    conn.ktlsTxFinal = true
+    conn.ktlsRxFinal = true
+    if ctx.role == TlsClient:
+      discard conn.driveHandshake()
+
+  proc isTlsActive*(conn: Connection): bool {.inline.} =
+    conn.tlsState == TlsActive
+
+  proc tlsSessionReused*(conn: Connection): bool {.inline.} =
+    ## Always false under ntls (no PSK/resumption in v1).
+    false
+
+  proc sessionCacheSize*(ctx: SslContext): int =
+    ## Always 0 under ntls (no session cache without resumption).
+    0
+
+  proc ktlsTxActive*(conn: Connection): bool =
+    conn.ktlsTxOffloaded()
+
+  proc ktlsRxActive*(conn: Connection): bool =
+    conn.ktlsRxOffloaded()
+
+  proc ktlsActive*(conn: Connection): bool =
+    conn.ktlsTxActive() or conn.ktlsRxActive()
+
+elif not defined(windows):
   var alpnProtosByCtx {.global.}: Table[pointer, seq[string]]
   var resumptionCtxByPtr {.global.}: Table[pointer, SslContext]
 
@@ -397,7 +635,7 @@ when not defined(windows):
     for i in 0 ..< int(dlen):
       result[i] = char(src[i])
 
-when not defined(windows):
+when not ntlsEnabled and not defined(windows):
   proc newServerTlsContext*(certFile, keyFile: string): SslContext =
     ## Creates a server-side TLS context loaded from the given PEM certificate
     ## and private key files. Raises `SslError` on failure.
@@ -556,7 +794,7 @@ when not defined(windows):
     ## which cannot offload at all.
     conn.ktlsTxActive() or conn.ktlsRxActive()
 
-else:
+when not ntlsEnabled and defined(windows):
   proc newServerTlsContext*(certFile, keyFile: string): SslContext =
     raise newException(SslError, "TLS is not supported on Windows")
 

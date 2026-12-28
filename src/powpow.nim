@@ -139,6 +139,9 @@
 ## ### TLS (`net/tls.nim`)
 ## - OpenSSL 3.x, non-blocking handshake driven by the event loop; server
 ##   (implicit or STARTTLS-style) and client, implicit TLS and ALPN
+## - Opt-in pure-Nim backend (`--features:ntls` / `-d:powpowNtls`, TLS
+##   1.3 only via nimcypher): no libssl link, works on Windows; no
+##   resumption, client auth, or kTLS (those knobs raise `SslError`)
 ## - Opt-in kernel-TLS offload via `configureKtls`: `KtlsOff` (default),
 ##   `KtlsAuto` (request, fall back silently) or `KtlsRequired` (drop the
 ##   connection rather than quietly serve in userspace crypto)

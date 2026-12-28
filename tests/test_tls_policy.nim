@@ -67,212 +67,216 @@ proc writePolicyCert(): tuple[cert, key: string] =
   writeFile(result.key, TestKey)
 
 when not defined(windows):
-  test "tls_session_resumption":
-    let (cert, key) = writePolicyCert()
-    let serverCtx = newServerTlsContext(cert, key)
-    serverCtx.setSessionCache(true)
-    serverCtx.setSessionIdContext("powpow-test")
-    let clientCtx = newClientTlsContext(verifyPeer = false)
-    clientCtx.setSessionCache(true)
-    let loop = newLoop()
-    var reused1 = false
-    var reused2 = false
-    var done1, done2 = false
-
-    var server: TcpServer
-    server = newTcpServer(loop,
-      onAccept = proc(conn: Connection) =
-        conn.wrapTls(serverCtx)
-      ,
-      onData = proc(conn: Connection, data: openArray[byte]) =
-        discard conn.send(data)
-      ,
-    )
-    server.listen("127.0.0.1", 29911)
-
-    proc secondConnect() =
-      loop.connect("127.0.0.1", 29911,
-        onConnect = proc(conn: Connection) =
-          conn.wrapTls(clientCtx)
-          discard conn.send("second")
-        ,
-        onData = proc(conn: Connection, data: openArray[byte]) =
-          reused2 = conn.tlsSessionReused()
-          done2 = true
-          conn.close()
-          server.close()
-          loop.stop()
-        ,
-      )
-
-    discard loop.addTimer(50) do (id: int):
-      loop.connect("127.0.0.1", 29911,
-        onConnect = proc(conn: Connection) =
-          conn.wrapTls(clientCtx)
-          discard conn.send("first")
-        ,
-        onData = proc(conn: Connection, data: openArray[byte]) =
-          reused1 = conn.tlsSessionReused()
-          done1 = true
-          conn.close()
-          # Tickets arrive post-handshake; give the client ctx time to
-          # store the session before the second handshake.
-          discard loop.addTimer(300) do (id2: int):
-            secondConnect()
-        ,
-      )
-
-    discard loop.addTimer(5000) do (id: int):
-      server.close()
-      loop.stop()
-
-    loop.run()
-    doAssert done1, "first TLS connection should complete"
-    doAssert done2, "second TLS connection should complete"
-    doAssert not reused1, "first handshake must be full, got reused=true"
-    doAssert reused2, "second handshake should resume the session"
-    loop.close()
-
-  test "tls_mtls_require_with_client_cert":
-    let (cert, key) = writePolicyCert()
-    let serverCtx = newServerTlsContext(cert, key)
-    serverCtx.loadVerifyCaFile(cert)  # self-signed test cert is its own CA
-    serverCtx.setVerifyMode(VerifyRequire)
-    let loop = newLoop()
-    var gotEcho = false
-
-    var server: TcpServer
-    server = newTcpServer(loop,
-      onAccept = proc(conn: Connection) =
-        conn.wrapTls(serverCtx)
-      ,
-      onData = proc(conn: Connection, data: openArray[byte]) =
-        discard conn.send(data)
-      ,
-    )
-    server.listen("127.0.0.1", 29912)
-
-    discard loop.addTimer(50) do (id: int):
+  when not ntlsEnabled:
+    test "tls_session_resumption":
+      let (cert, key) = writePolicyCert()
+      let serverCtx = newServerTlsContext(cert, key)
+      serverCtx.setSessionCache(true)
+      serverCtx.setSessionIdContext("powpow-test")
       let clientCtx = newClientTlsContext(verifyPeer = false)
-      clientCtx.loadClientCert(cert, key)
-      loop.connect("127.0.0.1", 29912,
-        onConnect = proc(conn: Connection) =
-          conn.wrapTls(clientCtx)
-          discard conn.send("mtls hello")
+      clientCtx.setSessionCache(true)
+      let loop = newLoop()
+      var reused1 = false
+      var reused2 = false
+      var done1, done2 = false
+
+      var server: TcpServer
+      server = newTcpServer(loop,
+        onAccept = proc(conn: Connection) =
+          conn.wrapTls(serverCtx)
         ,
         onData = proc(conn: Connection, data: openArray[byte]) =
-          gotEcho = true
-          conn.close()
-          server.close()
-          loop.stop()
+          discard conn.send(data)
         ,
       )
+      server.listen("127.0.0.1", 29911)
 
-    discard loop.addTimer(5000) do (id: int):
-      server.close()
-      loop.stop()
+      proc secondConnect() =
+        loop.connect("127.0.0.1", 29911,
+          onConnect = proc(conn: Connection) =
+            conn.wrapTls(clientCtx)
+            discard conn.send("second")
+          ,
+          onData = proc(conn: Connection, data: openArray[byte]) =
+            reused2 = conn.tlsSessionReused()
+            done2 = true
+            conn.close()
+            server.close()
+            loop.stop()
+          ,
+        )
 
-    loop.run()
-    doAssert gotEcho, "mTLS client with cert should get an echo"
-    loop.close()
+      discard loop.addTimer(50) do (id: int):
+        loop.connect("127.0.0.1", 29911,
+          onConnect = proc(conn: Connection) =
+            conn.wrapTls(clientCtx)
+            discard conn.send("first")
+          ,
+          onData = proc(conn: Connection, data: openArray[byte]) =
+            reused1 = conn.tlsSessionReused()
+            done1 = true
+            conn.close()
+            # Tickets arrive post-handshake; give the client ctx time to
+            # store the session before the second handshake.
+            discard loop.addTimer(300) do (id2: int):
+              secondConnect()
+          ,
+        )
 
-  test "tls_mtls_require_rejects_bare_client":
-    let (cert, key) = writePolicyCert()
-    let serverCtx = newServerTlsContext(cert, key)
-    serverCtx.loadVerifyCaFile(cert)
-    serverCtx.setVerifyMode(VerifyRequire)
-    let loop = newLoop()
-    var clientGotData = false
+      discard loop.addTimer(5000) do (id: int):
+        server.close()
+        loop.stop()
 
-    var server: TcpServer
-    server = newTcpServer(loop,
-      onAccept = proc(conn: Connection) =
-        conn.wrapTls(serverCtx)
-      ,
-      onData = proc(conn: Connection, data: openArray[byte]) =
-        discard conn.send(data)
-      ,
-    )
-    server.listen("127.0.0.1", 29913)
+      loop.run()
+      doAssert done1, "first TLS connection should complete"
+      doAssert done2, "second TLS connection should complete"
+      doAssert not reused1, "first handshake must be full, got reused=true"
+      doAssert reused2, "second handshake should resume the session"
+      loop.close()
 
-    discard loop.addTimer(50) do (id: int):
-      let clientCtx = newClientTlsContext(verifyPeer = false)
-      # No client cert: the server must abort the handshake.
-      loop.connect("127.0.0.1", 29913,
-        onConnect = proc(conn: Connection) =
-          conn.wrapTls(clientCtx)
-          discard conn.send("no cert")
+  when not ntlsEnabled:
+    test "tls_mtls_require_with_client_cert":
+      let (cert, key) = writePolicyCert()
+      let serverCtx = newServerTlsContext(cert, key)
+      serverCtx.loadVerifyCaFile(cert)  # self-signed test cert is its own CA
+      serverCtx.setVerifyMode(VerifyRequire)
+      let loop = newLoop()
+      var gotEcho = false
+
+      var server: TcpServer
+      server = newTcpServer(loop,
+        onAccept = proc(conn: Connection) =
+          conn.wrapTls(serverCtx)
         ,
         onData = proc(conn: Connection, data: openArray[byte]) =
-          clientGotData = true
-        ,
-        onClose = proc(conn: Connection) =
-          server.close()
-          loop.stop()
+          discard conn.send(data)
         ,
       )
+      server.listen("127.0.0.1", 29912)
 
-    discard loop.addTimer(3000) do (id: int):
-      server.close()
-      loop.stop()
+      discard loop.addTimer(50) do (id: int):
+        let clientCtx = newClientTlsContext(verifyPeer = false)
+        clientCtx.loadClientCert(cert, key)
+        loop.connect("127.0.0.1", 29912,
+          onConnect = proc(conn: Connection) =
+            conn.wrapTls(clientCtx)
+            discard conn.send("mtls hello")
+          ,
+          onData = proc(conn: Connection, data: openArray[byte]) =
+            gotEcho = true
+            conn.close()
+            server.close()
+            loop.stop()
+          ,
+        )
 
-    loop.run()
-    doAssert not clientGotData,
-      "bare client must not exchange data with a VerifyRequire server"
-    loop.close()
+      discard loop.addTimer(5000) do (id: int):
+        server.close()
+        loop.stop()
 
-  test "tls_cipher_config":
-    let (cert, key) = writePolicyCert()
-    let ctxA = newServerTlsContext(cert, key)
-    ctxA.setCiphers("DEFAULT")  # must not raise
-    ctxA.setCipherSuites("TLS_AES_128_GCM_SHA256")  # must not raise
-    var rejected = 0
-    try:
-      ctxA.setCiphers("BOGUS-CIPHER-XYZ-NOPE")
-    except SslError:
-      inc rejected
-    try:
-      ctxA.setCipherSuites("BOGUS-SUITE-XYZ-NOPE")
-    except SslError:
-      inc rejected
-    doAssert rejected == 2, "bogus cipher/suite must raise SslError"
+      loop.run()
+      doAssert gotEcho, "mTLS client with cert should get an echo"
+      loop.close()
 
-    # A server restricted to DEFAULT still handshakes.
-    let loop = newLoop()
-    var gotEcho = false
-    var server: TcpServer
-    server = newTcpServer(loop,
-      onAccept = proc(conn: Connection) =
-        conn.wrapTls(ctxA)
-      ,
-      onData = proc(conn: Connection, data: openArray[byte]) =
-        discard conn.send(data)
-      ,
-    )
-    server.listen("127.0.0.1", 29914)
+  when not ntlsEnabled:
+    test "tls_mtls_require_rejects_bare_client":
+      let (cert, key) = writePolicyCert()
+      let serverCtx = newServerTlsContext(cert, key)
+      serverCtx.loadVerifyCaFile(cert)
+      serverCtx.setVerifyMode(VerifyRequire)
+      let loop = newLoop()
+      var clientGotData = false
 
-    discard loop.addTimer(50) do (id: int):
-      let clientCtx = newClientTlsContext(verifyPeer = false)
-      loop.connect("127.0.0.1", 29914,
-        onConnect = proc(conn: Connection) =
-          conn.wrapTls(clientCtx)
-          discard conn.send("ciphers")
+      var server: TcpServer
+      server = newTcpServer(loop,
+        onAccept = proc(conn: Connection) =
+          conn.wrapTls(serverCtx)
         ,
         onData = proc(conn: Connection, data: openArray[byte]) =
-          gotEcho = true
-          conn.close()
-          server.close()
-          loop.stop()
+          discard conn.send(data)
         ,
       )
+      server.listen("127.0.0.1", 29913)
 
-    discard loop.addTimer(5000) do (id: int):
-      server.close()
-      loop.stop()
+      discard loop.addTimer(50) do (id: int):
+        let clientCtx = newClientTlsContext(verifyPeer = false)
+        # No client cert: the server must abort the handshake.
+        loop.connect("127.0.0.1", 29913,
+          onConnect = proc(conn: Connection) =
+            conn.wrapTls(clientCtx)
+            discard conn.send("no cert")
+          ,
+          onData = proc(conn: Connection, data: openArray[byte]) =
+            clientGotData = true
+          ,
+          onClose = proc(conn: Connection) =
+            server.close()
+            loop.stop()
+          ,
+        )
 
-    loop.run()
-    doAssert gotEcho, "handshake with DEFAULT ciphers should succeed"
-    loop.close()
+      discard loop.addTimer(3000) do (id: int):
+        server.close()
+        loop.stop()
+
+      loop.run()
+      doAssert not clientGotData,
+        "bare client must not exchange data with a VerifyRequire server"
+      loop.close()
+
+  when not ntlsEnabled:
+    test "tls_cipher_config":
+      let (cert, key) = writePolicyCert()
+      let ctxA = newServerTlsContext(cert, key)
+      ctxA.setCiphers("DEFAULT")  # must not raise
+      ctxA.setCipherSuites("TLS_AES_128_GCM_SHA256")  # must not raise
+      var rejected = 0
+      try:
+        ctxA.setCiphers("BOGUS-CIPHER-XYZ-NOPE")
+      except SslError:
+        inc rejected
+      try:
+        ctxA.setCipherSuites("BOGUS-SUITE-XYZ-NOPE")
+      except SslError:
+        inc rejected
+      doAssert rejected == 2, "bogus cipher/suite must raise SslError"
+
+      # A server restricted to DEFAULT still handshakes.
+      let loop = newLoop()
+      var gotEcho = false
+      var server: TcpServer
+      server = newTcpServer(loop,
+        onAccept = proc(conn: Connection) =
+          conn.wrapTls(ctxA)
+        ,
+        onData = proc(conn: Connection, data: openArray[byte]) =
+          discard conn.send(data)
+        ,
+      )
+      server.listen("127.0.0.1", 29914)
+
+      discard loop.addTimer(50) do (id: int):
+        let clientCtx = newClientTlsContext(verifyPeer = false)
+        loop.connect("127.0.0.1", 29914,
+          onConnect = proc(conn: Connection) =
+            conn.wrapTls(clientCtx)
+            discard conn.send("ciphers")
+          ,
+          onData = proc(conn: Connection, data: openArray[byte]) =
+            gotEcho = true
+            conn.close()
+            server.close()
+            loop.stop()
+          ,
+        )
+
+      discard loop.addTimer(5000) do (id: int):
+        server.close()
+        loop.stop()
+
+      loop.run()
+      doAssert gotEcho, "handshake with DEFAULT ciphers should succeed"
+      loop.close()
 
   test "tls_reload_certs":
     let (cert, key) = writePolicyCert()
@@ -322,22 +326,23 @@ when not defined(windows):
     doAssert gotEcho, "server must serve after reload"
     loop.close()
 
-  test "tls_session_timeout_validation":
-    let (cert, key) = writePolicyCert()
-    let ctx = newServerTlsContext(cert, key)
-    ctx.setSessionTimeout(300)  # must not raise
-    var rejected = false
-    try:
-      ctx.setSessionTimeout(-1)
-    except SslError:
-      rejected = true
-    doAssert rejected, "negative session timeout must raise SslError"
-    var badCtx = false
-    try:
-      ctx.setSessionIdContext("")
-    except SslError:
-      badCtx = true
-    doAssert badCtx, "empty session id context must raise SslError"
+  when not ntlsEnabled:
+    test "tls_session_timeout_validation":
+      let (cert, key) = writePolicyCert()
+      let ctx = newServerTlsContext(cert, key)
+      ctx.setSessionTimeout(300)  # must not raise
+      var rejected = false
+      try:
+        ctx.setSessionTimeout(-1)
+      except SslError:
+        rejected = true
+      doAssert rejected, "negative session timeout must raise SslError"
+      var badCtx = false
+      try:
+        ctx.setSessionIdContext("")
+      except SslError:
+        badCtx = true
+      doAssert badCtx, "empty session id context must raise SslError"
 
   test "tls_load_verify_ca_rejects_bogus":
     let (cert, key) = writePolicyCert()

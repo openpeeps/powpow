@@ -20,6 +20,14 @@ const
     ## macOS cannot pull in the Linux-only io/uring module.
     ## Guard backend-specific code with `when iouEnabled:`.
 
+  ntlsEnabled* = defined(features.powpow.ntls) or defined(powpowNtls)
+    ## Compile-time switch for the pure-Nim TLS 1.3 backend (nimcypher).
+    ## Activated via the nimble/clue `--features:ntls` mechanism (which
+    ## defines `features.powpow.ntls`) or directly with `-d:powpowNtls`.
+    ## When on, TLS runs entirely in Nim: no libssl/libcrypto link.
+    ## When off, the OpenSSL backend in net/tls + net/tlsapi is used.
+    ## Guard backend-specific code with `when ntlsEnabled`.
+
 type
   HttpMethod* {.extensible.} = enum
     ## HTTP request method. Mirrors `std/httpcore.HttpMethod` wire tokens and

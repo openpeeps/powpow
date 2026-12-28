@@ -14,7 +14,8 @@
 ##     happens synchronously in the event callbacks (recv/send/accept/connect).
 ##   - io_uring (`when iouEnabled`): I/O is submitted to the ring — one-shot
 ##     `IORING_OP_ACCEPT`/`RECV`/`SEND`/`CONNECT` per connection, one in flight
-##     each; TLS runs over OpenSSL memory-BIOs; close() drains pending writes
+##     each; TLS runs over memory BIOs (OpenSSL) or the pure-Nim ntls engine;
+##     close() drains pending writes
 ##     before tearing the socket down.
 ## The public API, pooling, close semantics and connect fallback are shared.
 
@@ -29,6 +30,11 @@ import ../asyncio/asyncmacro
 from ../asyncio/eventloop import resolveLoop
 when iouEnabled:
   import ../io/uring
+when ntlsEnabled:
+  import pkg/nimcypher/tls/client
+  import pkg/nimcypher/tls/server
+  import pkg/nimcypher/tls/config
+  import pkg/nimcypher/tls/keys
 
 export loop.acquireBuf, loop.releaseBuf
 
@@ -147,6 +153,79 @@ when iouEnabled:
       ## Payloads at or above this size are sent with IORING_OP_SEND_ZC (below it
       ## the page-pinning cost exceeds the copy the zero-copy send avoids).
 
+when ntlsEnabled:
+  type
+    PureTlsSession* = ref object
+      ## One live ntls (nimcypher) TLS session. Exactly one of
+      ## `client`/`server` is meaningful, selected by `isClient`.
+      ## `plainBuf` stages decrypted application bytes between `feed`
+      ## (which fills the engine's appIncoming) and the backend read
+      ## paths, so `readApp` is drained eagerly at feed time.
+      isClient: bool
+      client: TlsClientConn
+      server: TlsServerConn
+      plainBuf: seq[byte]
+      plainPos: int
+
+  proc newPureClient*(config: ClientConfig, hostname: string): PureTlsSession =
+    PureTlsSession(isClient: true, client: newClientConn(config, hostname))
+
+  proc newPureServer*(config: ServerConfig, chainPem: string,
+                      key: PrivateKey): PureTlsSession =
+    PureTlsSession(isClient: false,
+                   server: newServerConn(config, chainPem, key))
+
+  proc pureEstablished*(s: PureTlsSession): bool {.inline.} =
+    if s.isClient: s.client.established else: s.server.established
+
+  proc pureFailed*(s: PureTlsSession): bool {.inline.} =
+    if s.isClient: s.client.failed else: s.server.failed
+
+  proc pureFailReason*(s: PureTlsSession): string {.inline.} =
+    if s.isClient: s.client.failReason else: s.server.failReason
+
+  proc pureAlpn*(s: PureTlsSession): string {.inline.} =
+    if s.isClient: s.client.alpnSelected else: s.server.alpnSelected
+
+  proc purePlainAvail*(s: PureTlsSession): int {.inline.} =
+    s.plainBuf.len - s.plainPos
+
+  proc feedPure*(s: PureTlsSession, data: openArray[byte]) {.gcsafe.} =
+    ## Push ciphertext into the engine and stage decrypted application
+    ## bytes for the backend read paths.
+    ## `{.gcsafe.}` by contract: sessions are loop-thread confined (the
+    ## caller is always the owning loop thread), exactly like the OpenSSL
+    ## contexts in this file. nimcypher's own feed is not annotated
+    ## gcsafe (curve globals), hence the cast.
+    {.cast(gcsafe).}:
+      if s.isClient: s.client.feed(data) else: s.server.feed(data)
+      let app = if s.isClient: s.client.readApp() else: s.server.readApp()
+      if app.len == 0: return
+      if s.plainPos > 0:
+        let rem = s.plainBuf.len - s.plainPos
+        if rem == 0:
+          s.plainBuf.setLen(0)
+        else:
+          for i in 0 ..< rem:
+            s.plainBuf[i] = s.plainBuf[s.plainPos + i]
+          s.plainBuf.setLen(rem)
+        s.plainPos = 0
+      s.plainBuf.add(app)
+
+  proc pureEncrypt*(s: PureTlsSession, data: openArray[byte]) {.gcsafe.} =
+    ## Raises ValueError when the handshake is not complete (callers
+    ## only encrypt once traffic keys exist). Gcsafe by the same
+    ## loop-thread confinement contract as `feedPure`.
+    {.cast(gcsafe).}:
+      if s.isClient: s.client.encryptApp(data) else: s.server.encryptApp(data)
+
+  proc pureTakeOutbox*(s: PureTlsSession): seq[byte] {.inline.} =
+    if s.isClient: s.client.takeOutbox() else: s.server.takeOutbox()
+
+  proc pureCloseNotify*(s: PureTlsSession) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      if s.isClient: s.client.sendCloseNotify() else: s.server.sendCloseNotify()
+
 type
   ConnState* = enum
     Connecting
@@ -206,7 +285,15 @@ type
       ## releaseConnection so pooled connections never carry a stale hook.
     data*:            pointer
     clientAddr:       Sockaddr_storage
-    ssl*:             pointer
+    when ntlsEnabled:
+      pureTls*:         PureTlsSession
+        ## Live ntls session (nil = TLS off). Replaces the OpenSSL
+        ## `ssl` handle, which only exists when ntls is off.
+      pureOut:          seq[byte]
+        ## Selector backend: staged ciphertext awaiting socket space.
+      pureOutPos:       int
+    else:
+      ssl*:             pointer
     tlsState*:        TlsState
     ktlsMode*:        KtlsMode
       ## Requested kTLS policy, copied from the `SslContext` at `wrapTls`
@@ -327,13 +414,25 @@ proc newConnection*(fd: SocketHandle, loop: Loop, server: TcpServer,
   when iouEnabled:
     result.splicePipe = [-1.cint, -1.cint]
 
+proc hasTls*(conn: Connection): bool {.inline.} =
+  ## True when this connection carries a TLS session (either backend).
+  when ntlsEnabled:
+    conn.pureTls != nil
+  else:
+    conn.ssl != nil
+
 proc resetTlsState(conn: Connection) {.inline.} =
   ## Forget every scrap of TLS/kTLS state so a pooled `Connection` can be
   ## handed to a new socket. Kept as one proc on purpose: `ktlsTx` gates the
   ## raw `sendfile(2)` path, so a connection recycled with a stale
   ## a stale `ktlsTx` would put unencrypted file bytes on the wire of a
   ## userspace-TLS session. Every reset site must go through here.
-  conn.ssl = nil
+  when ntlsEnabled:
+    conn.pureTls = nil
+    conn.pureOut.setLen(0)
+    conn.pureOutPos = 0
+  else:
+    conn.ssl = nil
   conn.tlsState = TlsOff
   conn.ktlsMode = KtlsOff
   conn.ktlsTx = false
@@ -456,7 +555,8 @@ type
     onError: OnError
 
 when iouEnabled:
-  import ./tlsapi
+  when not ntlsEnabled:
+    import ./tlsapi
 
   # ── io_uring backend (submission-based) ─────────────────────────────
 
@@ -465,9 +565,10 @@ when iouEnabled:
       hsDone, hsWantRead, hsWantWrite, hsError
 
   proc tlsFree(conn: Connection) {.gcsafe.} =
-    if conn.ssl != nil:
-      discard SSL_shutdown(cast[SslPtr](conn.ssl))
-      SSL_free(cast[SslPtr](conn.ssl))
+    when not ntlsEnabled:
+      if conn.ssl != nil:
+        discard SSL_shutdown(cast[SslPtr](conn.ssl))
+        SSL_free(cast[SslPtr](conn.ssl))
     resetTlsState(conn)
 
   # Forward declarations (TLS + write paths, defined below `close`).
@@ -524,7 +625,7 @@ when iouEnabled:
       if conn.fixedFd:
         conn.loop.unregisterFixedFd(conn.fd.int)
         conn.fixedFd = false
-      if conn.ssl != nil:
+      if conn.hasTls():
         conn.tlsFree()
       sockClose(conn.fd)
       conn.fd = SocketHandle(-1)
@@ -1681,34 +1782,61 @@ when iouEnabled:
   # ── TLS (memory-BIO) ─────────────────────────────────────────────────────────
 
   proc sslPutRead(conn: Connection, buf: ptr UncheckedArray[byte], n: int) {.gcsafe.} =
-    ## Feed `n` ciphertext bytes into the SSL read BIO (from a RECV completion).
-    if conn.ssl == nil: return
-    var bio = SSL_get_rbio(cast[SslPtr](conn.ssl))
-    let written = BIO_write(bio, buf, n.cint)
-    if written != n.cint:
-      conn.close()
+    ## Feed `n` ciphertext bytes into the TLS engine (from a RECV completion).
+    when ntlsEnabled:
+      if conn.pureTls != nil:
+        conn.pureTls.feedPure(buf.toOpenArray(0, n - 1))
+    else:
+      if conn.ssl == nil: return
+      var bio = SSL_get_rbio(cast[SslPtr](conn.ssl))
+      let written = BIO_write(bio, buf, n.cint)
+      if written != n.cint:
+        conn.close()
 
   proc ktlsTxOffloaded*(conn: Connection): bool = false
   proc ktlsRxOffloaded*(conn: Connection): bool = false
   proc refreshKtlsState*(conn: Connection) = discard
 
   proc tlsRead*(conn: Connection, buf: pointer, count: int): int {.gcsafe.} =
-    if conn.ssl == nil: return -1
-    let r = SSL_read(cast[SslPtr](conn.ssl), cast[cstring](buf), count.cint)
-    if r > 0: return r
-    let e = SSL_get_error(cast[SslPtr](conn.ssl), r)
-    if e == SSL_ERROR_WANT_READ or e == SSL_ERROR_WANT_WRITE:
-      return -2
-    0
+    when ntlsEnabled:
+      let s = conn.pureTls
+      if s == nil: return -1
+      let avail = s.purePlainAvail()
+      if avail == 0:
+        return (if s.pureFailed(): 0 else: -2)
+      let n = min(count, avail)
+      copyMem(buf, unsafeAddr s.plainBuf[s.plainPos], n)
+      s.plainPos += n
+      n
+    else:
+      if conn.ssl == nil: return -1
+      let r = SSL_read(cast[SslPtr](conn.ssl), cast[cstring](buf), count.cint)
+      if r > 0: return r
+      let e = SSL_get_error(cast[SslPtr](conn.ssl), r)
+      if e == SSL_ERROR_WANT_READ or e == SSL_ERROR_WANT_WRITE:
+        return -2
+      0
 
   proc tlsWrite*(conn: Connection, buf: pointer, count: int): int {.gcsafe.} =
-    if conn.ssl == nil: return -1
-    let r = SSL_write(cast[SslPtr](conn.ssl), cast[cstring](buf), count.cint)
-    if r > 0: return r
-    let e = SSL_get_error(cast[SslPtr](conn.ssl), r)
-    if e == SSL_ERROR_WANT_READ or e == SSL_ERROR_WANT_WRITE:
-      return -2
-    -1
+    when ntlsEnabled:
+      let s = conn.pureTls
+      if s == nil: return -1
+      if count == 0: return 0
+      if not s.pureEstablished(): return -2
+      try:
+        s.pureEncrypt(
+          cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, count - 1))
+      except ValueError:
+        return -1
+      count
+    else:
+      if conn.ssl == nil: return -1
+      let r = SSL_write(cast[SslPtr](conn.ssl), cast[cstring](buf), count.cint)
+      if r > 0: return r
+      let e = SSL_get_error(cast[SslPtr](conn.ssl), r)
+      if e == SSL_ERROR_WANT_READ or e == SSL_ERROR_WANT_WRITE:
+        return -2
+      -1
 
   proc tlsSend(conn: Connection, data: openArray[byte]) {.gcsafe.} =
     ## SSL_write then pump any ciphertext the BIO produced into the TLS output
@@ -1805,24 +1933,38 @@ when iouEnabled:
     conn.tlsWriteToken = conn.loop.commitOp(sqe, conn.tlsWriteCb)
 
   proc pumpBioWrite(conn: Connection) {.gcsafe.} =
-    ## Drain ciphertext queued in the SSL write BIO into the TLS output queue
+    ## Drain ciphertext queued in the TLS engine into the TLS output queue
     ## and submit it. TLS ciphertext never shares the raw writeBuf path.
-    if conn.ssl == nil: return
-    var bio = SSL_get_wbio(cast[SslPtr](conn.ssl))
-    var buf: array[16 * 1024, byte]
-    while true:
-      let n = BIO_read(bio, addr buf[0], buf.len.cint)
-      if n <= 0:
-        break
+    when ntlsEnabled:
+      let s = conn.pureTls
+      if s == nil: return
+      let cipher = s.pureTakeOutbox()
+      if cipher.len == 0: return
       if conn.tlsWriteToken != 0:
-        # A SEND is in flight referencing tlsOutBuf; coalesce here instead of
-        # growing the in-flight seq (a reallocation would free the very memory
-        # the kernel SEND is reading).
-        conn.tlsPending.add(buf.toOpenArray(0, n - 1))
+        # A SEND is in flight referencing tlsOutBuf; coalesce here instead
+        # of growing the in-flight seq (see OpenSSL branch below).
+        conn.tlsPending.add(cipher)
       else:
-        conn.tlsOutBuf.add(buf.toOpenArray(0, n - 1))
-    if conn.tlsOutBuf.len > 0:
-      conn.armTlsWrite()
+        conn.tlsOutBuf.add(cipher)
+      if conn.tlsOutBuf.len > 0:
+        conn.armTlsWrite()
+    else:
+      if conn.ssl == nil: return
+      var bio = SSL_get_wbio(cast[SslPtr](conn.ssl))
+      var buf: array[16 * 1024, byte]
+      while true:
+        let n = BIO_read(bio, addr buf[0], buf.len.cint)
+        if n <= 0:
+          break
+        if conn.tlsWriteToken != 0:
+          # A SEND is in flight referencing tlsOutBuf; coalesce here instead of
+          # growing the in-flight seq (a reallocation would free the very memory
+          # the kernel SEND is reading).
+          conn.tlsPending.add(buf.toOpenArray(0, n - 1))
+        else:
+          conn.tlsOutBuf.add(buf.toOpenArray(0, n - 1))
+      if conn.tlsOutBuf.len > 0:
+        conn.armTlsWrite()
 
   proc handleTlsData(conn: Connection, data: ptr UncheckedArray[byte], n: int) =
     conn.sslPutRead(data, n)
@@ -1841,6 +1983,13 @@ when iouEnabled:
           conn.onDataCb(conn, outBuf.toOpenArray(0, r - 1))
         elif conn.server != nil and conn.server.onData != nil:
           conn.server.onData(conn, outBuf.toOpenArray(0, r - 1))
+      when ntlsEnabled:
+        if conn.pureTls != nil and conn.pureTls.pureFailed():
+          # Flush the queued fatal alert via close()'s TLS drain, then tear
+          # down (close defers finishClose until the SEND completes).
+          conn.pumpBioWrite()
+          conn.close()
+          return
       conn.pumpBioWrite()
     of TlsOff:
       discard
@@ -1851,6 +2000,24 @@ when iouEnabled:
     ## write BIO (e.g. the client's ClientHello on the first call, which returns
     ## WANT_READ), so the BIO is drained after every attempt regardless of the
     ## WANT_READ/WANT_WRITE result.
+    when ntlsEnabled:
+      let s = conn.pureTls
+      if s == nil or conn.tlsState == TlsActive:
+        return true
+      conn.pumpBioWrite()
+      if s.pureFailed():
+        conn.close()
+        return false
+      if s.pureEstablished():
+        conn.tlsState = TlsActive
+        if conn.writeBuf.len > 0:
+          # Flush plaintext buffered while the handshake was in progress.
+          let data = conn.writeBuf
+          conn.writeBuf.setLen(0)
+          conn.writePos = 0
+          conn.tlsSend(data)
+        return true
+      return false
     if conn.ssl == nil or conn.tlsState == TlsActive:
       return true
     let r = SSL_do_handshake(cast[SslPtr](conn.ssl))
@@ -2595,6 +2762,8 @@ else:
   proc tlsRead*(conn: Connection, buf: pointer, count: int): int
   proc tlsWrite*(conn: Connection, buf: pointer, count: int): int
   proc tlsFree*(conn: Connection)
+  when ntlsEnabled:
+    proc drainPureOut(conn: Connection): bool
 
   # ── Connection ───────────────────────────────────────────────────────────────
 
@@ -2619,7 +2788,7 @@ else:
       txDrop(conn.fd)
     setLinger0(conn.fd)
     conn.loop.unregisterFd(conn.fd.int)
-    if conn.ssl != nil:
+    if conn.hasTls():
       conn.tlsFree()
     sockClose(conn.fd)
     conn.fd = SocketHandle(-1)   # never close/register a reused fd via stale state
@@ -2646,6 +2815,9 @@ else:
     true
 
   proc flushWriteBuffer*(conn: Connection): bool =
+    when ntlsEnabled:
+      if conn.pureTls != nil and conn.tlsState == TlsActive:
+        discard conn.drainPureOut()
     while conn.writePos < conn.writeBuf.len:
       let remaining = conn.writeBuf.len - conn.writePos
       let n = if conn.tlsState == TlsActive:
@@ -2669,6 +2841,9 @@ else:
     if conn.corked:
       setTcpCork(conn.fd, false)
       conn.corked = false
+    when ntlsEnabled:
+      if conn.pureTls != nil:
+        return conn.pureOutPos >= conn.pureOut.len
     return true
 
   proc pendingBytes*(conn: Connection): int {.inline.} =
@@ -2677,14 +2852,191 @@ else:
     ## inside the OpenSSL BIO is not visible here; plaintext queued in
     ## `writeBuf` is.
     if conn == nil or conn.state != Connected: return 0
-    conn.writeBuf.len - conn.writePos
+    result = conn.writeBuf.len - conn.writePos
+    when ntlsEnabled:
+      if conn.pureTls != nil:
+        result += conn.pureOut.len - conn.pureOutPos
 
   # ── TLS ───────────────────────────────────────────────────────────────────────
   # The connection carries an optional OpenSSL `SSL*` pointer (`ssl`). When set,
   # all reads/writes are routed through SSL_read/SSL_write and the handshake is
   # driven non-blockingly from the event loop (see wrapTls in net/tls.nim).
 
-  when not defined(windows):
+  when ntlsEnabled:
+    # Pure-Nim TLS (nimcypher) over the selector backend. Unlike the
+    # OpenSSL socket-BIO shape (SSL_read pulls the fd itself), ciphertext
+    # is staged explicitly: reads recv + feed, writes encrypt into
+    # `pureOut` and drain on writability (see drainPureOut).
+    type
+      HandshakeState = enum
+        hsDone, hsWantRead, hsWantWrite, hsError
+
+    proc queryKtlsState(conn: Connection) =
+      conn.ktlsTx = false
+      conn.ktlsRx = false
+
+    proc refreshKtlsState*(conn: Connection) = discard
+    proc enforceKtlsMode(conn: Connection): bool = true
+    proc settleKtlsAfterWrite(conn: Connection) = discard
+    proc ktlsTxOffloaded*(conn: Connection): bool = false
+    proc ktlsRxOffloaded*(conn: Connection): bool = false
+
+    proc drainPureOut(conn: Connection): bool =
+      ## Send staged ciphertext. True when fully drained; on would-block
+      ## the remainder stays staged and writability is armed.
+      while conn.pureOutPos < conn.pureOut.len:
+        if conn.fd.int < 0:
+          conn.pureOut.setLen(0)
+          conn.pureOutPos = 0
+          return true
+        let n = sockSend(conn.fd,
+                         unsafeAddr conn.pureOut[conn.pureOutPos],
+                         conn.pureOut.len - conn.pureOutPos)
+        if n > 0:
+          conn.pureOutPos += n
+          continue
+        if n < 0 and sockInterrupted():
+          continue
+        if n < 0 and not sockWouldBlock():
+          conn.close()
+          return true
+        # Would-block (or a 0 return): wait for the socket to drain.
+        if conn.loop != nil:
+          conn.loop.modify(conn.fd.int, {Read, Write})
+        return false
+      conn.pureOut.setLen(0)
+      conn.pureOutPos = 0
+      true
+
+    proc pureStageOut(conn: Connection) =
+      ## Move engine outbox (handshake flight, records, alerts) into the
+      ## staged ciphertext buffer, compacting any sent prefix first.
+      let cipher = conn.pureTls.pureTakeOutbox()
+      if cipher.len == 0: return
+      if conn.pureOutPos > 0:
+        if conn.pureOutPos >= conn.pureOut.len:
+          conn.pureOut.setLen(0)
+        else:
+          let rem = conn.pureOut.len - conn.pureOutPos
+          for i in 0 ..< rem:
+            conn.pureOut[i] = conn.pureOut[conn.pureOutPos + i]
+          conn.pureOut.setLen(rem)
+        conn.pureOutPos = 0
+      conn.pureOut.add(cipher)
+
+    proc pureRecvOnce(conn: Connection, buf: pointer, len: int): int =
+      ## One non-blocking ciphertext recv: >0 bytes, 0 = EOF, -1 = would-block.
+      when defined(windows):
+        result = conn.loop.platform.getReadData(conn.fd.int,
+          cast[ptr UncheckedArray[byte]](buf), len)
+      else:
+        while true:
+          result = sockRecv(conn.fd, buf, len)
+          if result >= 0 or not sockInterrupted():
+            break
+
+    proc progressHandshake(conn: Connection): HandshakeState =
+      let s = conn.pureTls
+      if s == nil: return hsDone
+      # Feed whatever ciphertext is available (socket-BIO OpenSSL pulls
+      # inside SSL_do_handshake; ntls has no fd-pulling engine).
+      var tmp: array[16384, byte]
+      var eof = false
+      while true:
+        let n = conn.pureRecvOnce(addr tmp[0], tmp.len)
+        if n > 0:
+          s.feedPure(tmp.toOpenArray(0, n - 1))
+          continue
+        eof = n == 0
+        break
+      conn.pureStageOut()
+      if eof or s.pureFailed():
+        discard conn.drainPureOut() # best-effort alert/flight flush
+        conn.close()
+        return hsError
+      if s.pureEstablished():
+        conn.tlsState = TlsActive
+        conn.ktlsTx = false
+        conn.ktlsRx = false
+        conn.ktlsTxFinal = true
+        conn.ktlsRxFinal = true
+        return hsDone
+      if conn.pureOutPos < conn.pureOut.len:
+        return (if conn.drainPureOut(): hsWantRead else: hsWantWrite)
+      hsWantRead
+
+    proc driveHandshake*(conn: Connection): bool =
+      ## Advance the ntls handshake (client kick-off or loop-driven progress).
+      let s = conn.pureTls
+      if s == nil or conn.tlsState == TlsActive: return true
+      case conn.progressHandshake()
+      of hsDone:
+        if conn.writeBuf.len > 0:
+          if not conn.flushWriteBuffer():
+            conn.loop.modify(conn.fd.int, {Read, Write})
+        return true
+      of hsWantWrite:
+        conn.loop.modify(conn.fd.int, {Read, Write})
+        false
+      of hsWantRead:
+        conn.loop.modify(conn.fd.int, {Read})
+        false
+      of hsError:
+        false
+
+    proc tlsRead*(conn: Connection, buf: pointer, count: int): int =
+      ## Serve staged plaintext; recv + feed more ciphertext as needed.
+      ## -2 = would-block, 0 = EOF or fatal engine failure (caller closes).
+      let s = conn.pureTls
+      if s == nil: return -1
+      var tmp: array[16384, byte]
+      while s.purePlainAvail() == 0 and not s.pureFailed():
+        let n = conn.pureRecvOnce(addr tmp[0], tmp.len)
+        if n > 0:
+          s.feedPure(tmp.toOpenArray(0, n - 1))
+          conn.pureStageOut()
+          discard conn.drainPureOut()
+          continue
+        if n == 0:
+          return 0 # EOF
+        break # would-block
+      let avail = s.purePlainAvail()
+      if avail == 0:
+        return (if s.pureFailed(): 0 else: -2)
+      let take = min(count, avail)
+      copyMem(buf, unsafeAddr s.plainBuf[s.plainPos], take)
+      s.plainPos += take
+      take
+
+    proc tlsWrite*(conn: Connection, buf: pointer, count: int): int =
+      ## Encrypt into the staged ciphertext buffer and try to send.
+      ## Returns bytes consumed (all of them; backpressure is tracked by
+      ## the staged buffer, see flushWriteBuffer), -2 before traffic keys
+      ## exist, -1 on engine failure.
+      let s = conn.pureTls
+      if s == nil: return -1
+      if count == 0: return 0
+      if not s.pureEstablished(): return -2
+      try:
+        s.pureEncrypt(
+          cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, count - 1))
+      except ValueError:
+        return -1
+      conn.pureStageOut()
+      discard conn.drainPureOut()
+      count
+
+    proc tlsFree*(conn: Connection) =
+      conn.pureTls = nil
+      conn.pureOut.setLen(0)
+      conn.pureOutPos = 0
+      conn.tlsState = TlsOff
+      conn.ktlsTx = false
+      conn.ktlsRx = false
+      conn.ktlsTxFinal = true
+      conn.ktlsRxFinal = true
+
+  elif not defined(windows):
     import ./tlsapi
 
     type
@@ -3194,7 +3546,7 @@ else:
     if conn.server != nil:
       conn.server.fdConnDel(conn.fd.int)
     conn.loop.unregisterFd(conn.fd.int)
-    if conn.ssl != nil:
+    if conn.hasTls():
       conn.tlsFree()
     # NOTE: no setLinger0 here — RST would discard queued response bytes.
     # Plain close lets the kernel deliver data + FIN in the background while
@@ -3223,7 +3575,12 @@ else:
           # tail was just SSL_written (e.g. sendFile headers + body
           # chunks). A best-effort close_notify goes first so peers see a
           # clean shutdown rather than a truncation-style EOF.
-          when not defined(windows):
+          when ntlsEnabled:
+            if conn.pureTls != nil and conn.pureTls.pureEstablished():
+              conn.pureTls.pureCloseNotify()
+              conn.pureStageOut()
+              discard conn.drainPureOut()
+          elif not defined(windows):
             if conn.ssl != nil:
               discard SSL_shutdown(cast[SslPtr](conn.ssl))
           conn.shutdown()

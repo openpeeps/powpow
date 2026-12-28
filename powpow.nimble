@@ -32,6 +32,14 @@ feature "asyncio":
   ## Guarded in code with `when defined(features.powpow.asyncio)`. The
   ## `import powpow/asyncio` module itself always works without the flag.
 
+feature "ntls":
+  ## Pure-Nim TLS 1.3 backend (nimcypher) instead of OpenSSL: no
+  ## libssl/libcrypto link, works on Windows, TLS 1.3 only (no PSK
+  ## resumption or client auth in v1). Opt-in: build with
+  ## `clue --features:ntls <cmd>` or depend via `requires "powpow[ntls]"`.
+  ## Guarded in code with `when ntlsEnabled` (powpow/types).
+  requires "nimcypher >= 0.5.1"
+
 # Tasks
 task testSmuggler, "Fuzz powpow with the smuggler package (requires smuggler installed)":
   exec "nim c -r --threads:on tests/smuggler_integration.nim"

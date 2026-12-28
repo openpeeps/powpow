@@ -19,7 +19,11 @@ import ./net/common
 import ./net/tcp
 import ./net/tls
 import ./net/udp
-import ./net/dtls
+when not ntlsEnabled:
+  # DTLS is OpenSSL-only; under ntls it stays out of the umbrella so a
+  # pure build never links libssl. Import powpow/net/dtls directly to
+  # opt back into OpenSSL for DTLS.
+  import ./net/dtls
 import ./net/dns
 import ./stream
 
@@ -27,7 +31,8 @@ export common
 export tcp
 export tls
 export udp
-export dtls
+when not ntlsEnabled:
+  export dtls
 export dns
 export stream
 export loop
