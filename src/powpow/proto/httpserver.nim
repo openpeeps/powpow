@@ -2101,6 +2101,31 @@ type
     readTimeoutMs*, wsIdleTimeoutMs*, timeoutSweepMs*, keepAliveMs*: int
       ## Millisecond timeouts. `keepAliveMs = 0` disables idle close.
 
+  HttpSettings* = ref object
+    ## Operator-tunable runtime knobs for `HttpServer`, passed as a
+    ## ref so one settings object can be shared and applied to many
+    ## servers. `nil` means "use the const defaults" everywhere a
+    ## settings object is accepted (`applySettings`, `newHttpServer`).
+    ## Non-nil settings apply literally; start from
+    ## `defaultHttpSettings()` to keep the powpow defaults and
+    ## override individual fields.
+    maxBodySize*, maxStreamBodySize*, minStreamBodySize*: int64
+      ## Request-body caps (bytes); 0 keeps each field's powpow
+      ## fallback meaning (see the `HttpServer` fields).
+    maxFileSize*, maxFieldSize*: int64
+      ## Per-file / per-text-field multipart caps (bytes).
+    maxConnections*, maxPipelineDepth*: int
+    readTimeoutMs*, wsIdleTimeoutMs*, timeoutSweepMs*, keepAliveMs*: int
+      ## Millisecond timeouts. `keepAliveMs = 0` disables idle close.
+    compressEnabled*: bool
+      ## Master switch for response compression (default off).
+    compressMinLen*: int
+      ## Bodies below this size are never compressed (default 1024).
+    compressLevel*: int
+      ## Gzip level 0..9 (default 6).
+    proxyProtocol*: bool
+      ## Accept haproxy PROXY v1/v2 ingress (default off).
+
 proc defaultHttpServerOptions*(): HttpServerOptions =
   ## `HttpServerOptions` matching the `newHttpServer` constructor defaults.
   HttpServerOptions(
@@ -2109,13 +2134,31 @@ proc defaultHttpServerOptions*(): HttpServerOptions =
     keepAliveMs: DefaultKeepAliveMs
   )
 
+proc defaultHttpSettings*(): HttpSettings =
+  ## `HttpSettings` matching the `newHttpServer` constructor defaults:
+  ## the `Default*Ms` consts, compression off (min length 1024, level
+  ## 6), PROXY protocol off, and every cap at its 0 = powpow fallback.
+  HttpSettings(
+    keepAliveMs: DefaultKeepAliveMs,
+    readTimeoutMs: DefaultReadTimeoutMs,
+    timeoutSweepMs: DefaultTimeoutSweepMs,
+    compressMinLen: 1024,
+    compressLevel: 6
+  )
+
 proc populatePools*(server: HttpServer; poolSize = 256)
 
-proc newHttpServer*(loop: Loop; populate: bool = true): HttpServer =
+proc applySettings*(server: HttpServer; settings: HttpSettings)
+  ## Forward declaration: `newHttpServer` applies settings at
+  ## construction; the definition sits with `applyOptions` below.
+
+proc newHttpServer*(loop: Loop; populate: bool = true;
+    settings: HttpSettings = nil): HttpServer =
   ## Create an HTTP server on the given event loop. Pools (parsers,
   ## responses, connections, read buffers) are prewarmed by default so the
   ## request hot path performs no allocations; pass `populate = false` to
-  ## defer ~1 MB of startup allocations.
+  ## defer ~1 MB of startup allocations. `settings` (default `nil` = the
+  ## const defaults) applies literally when given.
   let srv = HttpServer(
     tcpServers: @[],
     loop:      loop,
@@ -2147,38 +2190,43 @@ proc newHttpServer*(loop: Loop; populate: bool = true): HttpServer =
   )
   if populate:
     srv.populatePools()
+  if settings != nil:
+    srv.applySettings(settings)
   srv
 
-proc newHttpServer*(populate: bool = true): HttpServer =
+proc newHttpServer*(populate: bool = true;
+    settings: HttpSettings = nil): HttpServer =
   ## Create an HTTP server with its own internal event loop.
   ## `run`/`start` drive it; `close` frees it. Use `getLoop`
   ## to share the loop with other subsystems.
   var eventLoop = newLoop()
   try:
-    result = newHttpServer(eventLoop, populate)
+    result = newHttpServer(eventLoop, populate, settings)
     result.ownsLoop = true
   except CatchableError:
     eventLoop.close()
     raise
 
-proc newAsyncHttpServer*(loop: Loop; populate: bool = true): HttpServer =
+proc newAsyncHttpServer*(loop: Loop; populate: bool = true;
+    settings: HttpSettings = nil): HttpServer =
   ## Create an HTTP server on the given event loop, intended for async
   ## handlers (`asyncHandler` + `runAsync`/`startAsync`). Same type as
   ## `newHttpServer` — async is a serving mode, not a distinct type — so any
   ## `HttpServer` works either way; this alias just signals intent and mirrors
   ## the `newHttpClient` / `newAsyncHttpClient` naming.
-  newHttpServer(loop, populate)
+  newHttpServer(loop, populate, settings)
 
-proc newAsyncHttpServer*(populate: bool = true): HttpServer =
+proc newAsyncHttpServer*(populate: bool = true;
+    settings: HttpSettings = nil): HttpServer =
   ## Owned-loop variant of `newAsyncHttpServer`: `runAsync`/`startAsync`
   ## drive it and `close` frees the loop on exit, mirroring `run`.
   ## Under `--features:asyncio` the server runs on the asyncio default loop
   ## (driven by `waitFor`), so it borrows that shared loop instead of
   ## allocating a private one.
   when defined(features.powpow.asyncio):
-    newHttpServer(getDefaultLoop(), populate)
+    newHttpServer(getDefaultLoop(), populate, settings)
   else:
-    newHttpServer(populate)
+    newHttpServer(populate, settings)
 
 proc start*(server: HttpServer, handler: OnRequestCallback, port: Port) =
   server.handler = handler
@@ -2328,6 +2376,30 @@ proc applyOptions*(server: HttpServer, opts: HttpServerOptions) =
   server.wsIdleTimeoutMs = opts.wsIdleTimeoutMs
   server.timeoutSweepMs = opts.timeoutSweepMs
   server.setKeepAliveTimeout(opts.keepAliveMs)
+
+proc applySettings*(server: HttpServer; settings: HttpSettings) =
+  ## Applies `settings` to `server`, overwriting every knob
+  ## literally (compression and PROXY settings included; `applyOptions`
+  ## covers only the `HttpServerOptions` subset). A `nil` settings
+  ## object applies the const defaults from `defaultHttpSettings()`,
+  ## so callers can pass an optional settings ref straight through:
+  ## `server.applySettings(maybeSettings)`.
+  let s = if settings != nil: settings else: defaultHttpSettings()
+  server.maxBodySize = s.maxBodySize
+  server.maxStreamBodySize = s.maxStreamBodySize
+  server.minStreamBodySize = s.minStreamBodySize
+  server.maxFileSize = s.maxFileSize
+  server.maxFieldSize = s.maxFieldSize
+  server.maxConnections = s.maxConnections
+  server.maxPipelineDepth = s.maxPipelineDepth
+  server.readTimeoutMs = s.readTimeoutMs
+  server.wsIdleTimeoutMs = s.wsIdleTimeoutMs
+  server.timeoutSweepMs = s.timeoutSweepMs
+  server.setKeepAliveTimeout(s.keepAliveMs)
+  server.compressEnabled = s.compressEnabled
+  server.compressMinLen = s.compressMinLen
+  server.compressLevel = s.compressLevel
+  server.proxyProtocol = s.proxyProtocol
 
 proc acquireConnHttp(server: HttpServer, conn: Connection): ConnHttp =
   ## Take a per-connection session from the pool (or allocate). The parser is
