@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -75,6 +75,11 @@
   statusCode*: uint16
   durationMs*: int64
   streaming*: bool">AccessLogEntry</a></li>
+<li><a class="reference" href="#ConnectTunnel" title="ConnectTunnel = ref object
+  client*: Connection
+  upstream*: Connection
+  pending*: seq[byte]        ## client bytes buffered until upstream connects
+  closed*: bool">ConnectTunnel</a></li>
 <li><a class="reference" href="#ConnHttp" title="ConnHttp = ref object">ConnHttp</a></li>
 <li><a class="reference" href="#DrainCallback" title="DrainCallback = proc () {.closure, gcsafe.}">DrainCallback</a></li>
 <li><a class="reference" href="#HttpResponse" title="HttpResponse = ref object
@@ -88,7 +93,10 @@
   asyncHandler*: OnAsyncRequestCallback ## Per-server async handler (see `OnAsyncRequestCallback`). When set,
                                         ## every request is dispatched through it; `handler` is ignored.
   sslCtx*: tls.SslContext
-  connRoots*: Table[int, ConnHttp]
+  connRoots*: seq[ConnHttp] ## Idle keep-alive sessions (never hashed):
+                            ## dense append + swap-remove via `rootIdx`, like `pendingConns`.
+                            ## `Connection: close` sessions never enter here; the sweep iterates
+                            ## only live entries.
   pendingConns*: seq[ConnHttp] ## Sessions before their first completed
                                ## request (never hashed): pure append + swap-remove. A `Connection:
                                ## close` connection lives and dies here without ever touching
@@ -134,12 +142,23 @@
                        ## per-request timer add/cancel on the hot path.
   onAccessLog*: OnAccessLog  ## Structured per-request hook (nil = disabled, zero hot-path cost).
   draining*: bool ## Graceful shutdown in progress: listeners closed, idle sessions shut,
-                  ## in-flight requests/streams run to completion. See `drain`.">HttpServer</a></li>
+                  ## in-flight requests/streams run to completion. See `drain`.
+  when false:">HttpServer</a></li>
 <li><a class="reference" href="#HttpServerOptions" title="HttpServerOptions = object
   maxBodySize*, maxStreamBodySize*: int64 ## Total request-body caps (bytes).
   maxFileSize*, maxFieldSize*: int64 ## Per-file / per-text-field multipart caps (bytes).
   maxConnections*, maxPipelineDepth*: int
   readTimeoutMs*, wsIdleTimeoutMs*, timeoutSweepMs*, keepAliveMs*: int ## Millisecond timeouts. `keepAliveMs = 0` disables idle close.">HttpServerOptions</a></li>
+<li><a class="reference" href="#HttpSettings" title="HttpSettings = ref object
+  maxBodySize*, maxStreamBodySize*, minStreamBodySize*: int64 ## Request-body caps (bytes); 0 keeps each field's powpow
+                                                              ## fallback meaning (see the `HttpServer` fields).
+  maxFileSize*, maxFieldSize*: int64 ## Per-file / per-text-field multipart caps (bytes).
+  maxConnections*, maxPipelineDepth*: int
+  readTimeoutMs*, wsIdleTimeoutMs*, timeoutSweepMs*, keepAliveMs*: int ## Millisecond timeouts. `keepAliveMs = 0` disables idle close.
+  compressEnabled*: bool     ## Master switch for response compression (default off).
+  compressMinLen*: int       ## Bodies below this size are never compressed (default 1024).
+  compressLevel*: int        ## Gzip level 0..9 (default 6).
+  proxyProtocol*: bool       ## Accept haproxy PROXY v1/v2 ingress (default off).">HttpSettings</a></li>
 <li><a class="reference" href="#OnAccessLog" title="OnAccessLog = proc (entry: AccessLogEntry) {.closure, gcsafe.}">OnAccessLog</a></li>
 <li><a class="reference" href="#OnAsyncRequestCallback" title="OnAsyncRequestCallback = proc (req: HttpRequest; res: HttpResponse): Future[void] {.
     closure.}">OnAsyncRequestCallback</a></li>
@@ -157,6 +176,7 @@
 <li><a class="reference" href="#DefaultKeepAliveMs" title="DefaultKeepAliveMs = 5000">DefaultKeepAliveMs</a></li>
 <li><a class="reference" href="#DefaultReadTimeoutMs" title="DefaultReadTimeoutMs = 30000">DefaultReadTimeoutMs</a></li>
 <li><a class="reference" href="#DefaultTimeoutSweepMs" title="DefaultTimeoutSweepMs = 200">DefaultTimeoutSweepMs</a></li>
+<li><a class="reference" href="#MaxTunnelPending" title="MaxTunnelPending = 1048576">MaxTunnelPending</a></li>
 <li><a class="reference" href="#MaxWsPoolSize" title="MaxWsPoolSize = 2048">MaxWsPoolSize</a></li>
 
     </ul>
@@ -166,7 +186,11 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#12" id="62">Procs</a></summary>
     <ul class="simple simple-toc-section">
-      <ul class="simple nested-toc-section">addConnection
+      <ul class="simple nested-toc-section">acceptsEncodingToken
+  <li><a class="reference" href="#acceptsEncodingToken%2Cstring%2Cstring" title="acceptsEncodingToken(v, token: string): bool">acceptsEncodingToken(v, token: string): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">addConnection
   <li><a class="reference" href="#addConnection%2CHttpServer%2CSocketHandle" title="addConnection(server: HttpServer; fd: SocketHandle)">addConnection(server: HttpServer; fd: SocketHandle)</a></li>
 
 </ul>
@@ -178,10 +202,18 @@
   <li><a class="reference" href="#applyOptions%2CHttpServer%2CHttpServerOptions" title="applyOptions(server: HttpServer; opts: HttpServerOptions)">applyOptions(server: HttpServer; opts: HttpServerOptions)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">applySettings
+  <li><a class="reference" href="#applySettings%2CHttpServer%2CHttpSettings" title="applySettings(server: HttpServer; settings: HttpSettings)">applySettings(server: HttpServer; settings: HttpSettings)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">close
   <li><a class="reference" href="#close%2CHttpResponse" title="close(res: HttpResponse): HttpResponse">close(res: HttpResponse): HttpResponse</a></li>
 <li><a class="reference" href="#close%2CSseStream%2CopenArray%5B%5D" title="close(s: SseStream; trailers: openArray[(string, string)] = [])">close(s: SseStream; trailers: openArray[(string, string)] = [])</a></li>
 <li><a class="reference" href="#close%2CHttpServer" title="close(server: HttpServer)">close(server: HttpServer)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">closeTunnel
+  <li><a class="reference" href="#closeTunnel%2CConnectTunnel" title="closeTunnel(t: ConnectTunnel)">closeTunnel(t: ConnectTunnel)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">compress
@@ -193,8 +225,17 @@
   <li><a class="reference" href="#defaultHttpServerOptions" title="defaultHttpServerOptions(): HttpServerOptions">defaultHttpServerOptions(): HttpServerOptions</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">defaultHttpSettings
+  <li><a class="reference" href="#defaultHttpSettings" title="defaultHttpSettings(): HttpSettings">defaultHttpSettings(): HttpSettings</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">drain
   <li><a class="reference" href="#drain%2CHttpServer%2Cint%2CDrainCallback" title="drain(server: HttpServer; timeoutMs = 30000; onDrained: DrainCallback = nil)">drain(server: HttpServer; timeoutMs = 30000; onDrained: DrainCallback = nil)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">earlyHints
+  <li><a class="reference" href="#earlyHints%2CHttpResponse%2CopenArray%5B%5D" title="earlyHints(res: HttpResponse; headers: openArray[(string, string)])">earlyHints(res: HttpResponse; headers: openArray[(string, string)])</a></li>
+<li><a class="reference" href="#earlyHints%2CHttpResponse%2Cstring" title="earlyHints(res: HttpResponse; link: string)">earlyHints(res: HttpResponse; link: string)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">ensureTcpServer
@@ -250,13 +291,19 @@
 
 </ul>
 <ul class="simple nested-toc-section">newAsyncHttpServer
-  <li><a class="reference" href="#newAsyncHttpServer%2CLoop%2Cbool" title="newAsyncHttpServer(loop: Loop; populate: bool = true): HttpServer">newAsyncHttpServer(loop: Loop; populate: bool = true): HttpServer</a></li>
-<li><a class="reference" href="#newAsyncHttpServer%2Cbool" title="newAsyncHttpServer(populate: bool = true): HttpServer">newAsyncHttpServer(populate: bool = true): HttpServer</a></li>
+  <li><a class="reference" href="#newAsyncHttpServer%2CLoop%2Cbool%2CHttpSettings" title="newAsyncHttpServer(loop: Loop; populate: bool = true;
+                   settings: HttpSettings = nil): HttpServer">newAsyncHttpServer(loop: Loop; populate: bool = true;
+                   settings: HttpSettings = nil): HttpServer</a></li>
+<li><a class="reference" href="#newAsyncHttpServer%2Cbool%2CHttpSettings" title="newAsyncHttpServer(populate: bool = true; settings: HttpSettings = nil): HttpServer">newAsyncHttpServer(populate: bool = true; settings: HttpSettings = nil): HttpServer</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">newHttpServer
-  <li><a class="reference" href="#newHttpServer%2CLoop%2Cbool" title="newHttpServer(loop: Loop; populate: bool = true): HttpServer">newHttpServer(loop: Loop; populate: bool = true): HttpServer</a></li>
-<li><a class="reference" href="#newHttpServer%2Cbool" title="newHttpServer(populate: bool = true): HttpServer">newHttpServer(populate: bool = true): HttpServer</a></li>
+  <li><a class="reference" href="#newHttpServer%2CLoop%2Cbool%2CHttpSettings" title="newHttpServer(loop: Loop; populate: bool = true; settings: HttpSettings = nil): HttpServer">newHttpServer(loop: Loop; populate: bool = true; settings: HttpSettings = nil): HttpServer</a></li>
+<li><a class="reference" href="#newHttpServer%2Cbool%2CHttpSettings" title="newHttpServer(populate: bool = true; settings: HttpSettings = nil): HttpServer">newHttpServer(populate: bool = true; settings: HttpSettings = nil): HttpServer</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">parseConnectAuthority
+  <li><a class="reference" href="#parseConnectAuthority%2Cstring" title="parseConnectAuthority(target: string): tuple[host: string, port: int, ok: bool]">parseConnectAuthority(target: string): tuple[host: string, port: int, ok: bool]</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">parseRange
@@ -306,27 +353,33 @@
 
 </ul>
 <ul class="simple nested-toc-section">sendFile
-  <li><a class="reference" href="#sendFile%2CHttpResponse%2Cstring%2CHttpRequest" title="sendFile(res: HttpResponse; path: string;
+  <li><a class="reference" href="#sendFile%2CHttpResponse%2Cstring%2CHttpRequest%2Cstring%2Cstring" title="sendFile(res: HttpResponse; path: string;
          req: HttpRequest = default(HttpRequest); closeConn = true;
-         contentDisposition = true; skipRange = false)">sendFile(res: HttpResponse; path: string;
+         contentDisposition = true; skipRange = false; contentEncoding = &quot;&quot;;
+         mimeOverride = &quot;&quot;)">sendFile(res: HttpResponse; path: string;
          req: HttpRequest = default(HttpRequest); closeConn = true;
-         contentDisposition = true; skipRange = false)</a></li>
+         contentDisposition = true; skipRange = false; contentEncoding = &quot;&quot;;
+         mimeOverride = &quot;&quot;)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">serveFile
-  <li><a class="reference" href="#serveFile%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2Cstring%2Cbool%2Cstring%2Cstring%2Cint64" title="serveFile(res: HttpResponse; req: HttpRequest; path: string;
+  <li><a class="reference" href="#serveFile%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2Cstring%2Cbool%2Cstring%2Cstring%2Cint64%2Cbool" title="serveFile(res: HttpResponse; req: HttpRequest; path: string;
           fsRoot: string = &quot;&quot;; contentType: string = &quot;&quot;; attach: bool = false;
-          etag: string = &quot;&quot;; lastModified: string = &quot;&quot;; chunkSize: int64 = 0): bool">serveFile(res: HttpResponse; req: HttpRequest; path: string;
+          etag: string = &quot;&quot;; lastModified: string = &quot;&quot;; chunkSize: int64 = 0;
+          precompressed: bool = false): bool">serveFile(res: HttpResponse; req: HttpRequest; path: string;
           fsRoot: string = &quot;&quot;; contentType: string = &quot;&quot;; attach: bool = false;
-          etag: string = &quot;&quot;; lastModified: string = &quot;&quot;; chunkSize: int64 = 0): bool</a></li>
+          etag: string = &quot;&quot;; lastModified: string = &quot;&quot;; chunkSize: int64 = 0;
+          precompressed: bool = false): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">serveStatic
-  <li><a class="reference" href="#serveStatic%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2CopenArray%5Bstring%5D" title="serveStatic(res: HttpResponse; req: HttpRequest; urlPrefix: string;
+  <li><a class="reference" href="#serveStatic%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2CopenArray%5Bstring%5D%2Cbool" title="serveStatic(res: HttpResponse; req: HttpRequest; urlPrefix: string;
             fsRoot: string;
-            indexFiles: openArray[string] = [&quot;index.html&quot;, &quot;index.htm&quot;]): bool">serveStatic(res: HttpResponse; req: HttpRequest; urlPrefix: string;
+            indexFiles: openArray[string] = [&quot;index.html&quot;, &quot;index.htm&quot;];
+            precompressed: bool = false): bool">serveStatic(res: HttpResponse; req: HttpRequest; urlPrefix: string;
             fsRoot: string;
-            indexFiles: openArray[string] = [&quot;index.html&quot;, &quot;index.htm&quot;]): bool</a></li>
+            indexFiles: openArray[string] = [&quot;index.html&quot;, &quot;index.htm&quot;];
+            precompressed: bool = false): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">setKeepAliveTimeout
@@ -357,6 +410,10 @@
   <li><a class="reference" href="#startChunked%2CHttpResponse%2Cstring" title="startChunked(res: HttpResponse; contentType: string): SseStream">startChunked(res: HttpResponse; contentType: string): SseStream</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">startConnectTunnel
+  <li><a class="reference" href="#startConnectTunnel%2CHttpResponse%2Cstring%2Cint" title="startConnectTunnel(res: HttpResponse; targetHost: string; targetPort: int): bool">startConnectTunnel(res: HttpResponse; targetHost: string; targetPort: int): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">startSse
   <li><a class="reference" href="#startSse%2CHttpResponse" title="startSse(res: HttpResponse): SseStream">startSse(res: HttpResponse): SseStream</a></li>
 
@@ -381,6 +438,12 @@
 </ul>
 <ul class="simple nested-toc-section">tcpServer=
   <li><a class="reference" href="#tcpServer%3D%2CHttpServer%2CTcpServer" title="tcpServer=(server: HttpServer; ts: TcpServer)">tcpServer=(server: HttpServer; ts: TcpServer)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">tryServePrecompressed
+  <li><a class="reference" href="#tryServePrecompressed%2CHttpResponse%2CHttpRequest%2Cstring" title="tryServePrecompressed(res: HttpResponse; req: HttpRequest; filePath: string;
+                      closeConn = false; contentDisposition = false): bool">tryServePrecompressed(res: HttpResponse; req: HttpRequest; filePath: string;
+                      closeConn = false; contentDisposition = false): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">withinRoot
@@ -450,6 +513,18 @@
     
   </dd>
 </div>
+<div id="ConnectTunnel">
+  <dt><pre><a href="#ConnectTunnel"><span class="Identifier">ConnectTunnel</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">client</span><span class="Operator">*</span><span class="Other">:</span> <a href="../net/tcp.html#Connection"><span class="Identifier">Connection</span></a>
+  <span class="Identifier">upstream</span><span class="Operator">*</span><span class="Other">:</span> <a href="../net/tcp.html#Connection"><span class="Identifier">Connection</span></a>
+  <span class="Identifier">pending</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span>        <span class="Comment">## client bytes buffered until upstream connects</span>
+  <span class="Identifier">closed</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
+  <dd>
+    
+    A live CONNECT tunnel: raw bidirectional pipe between the client that sent <tt class="docutils literal"><span class="pre"><span class="Identifier">CONNECT</span></span></tt> and the upstream it names. Peer-close driven — closing either side tears the pair down. Not tracked by the server after <tt class="docutils literal"><span class="pre"><span class="Identifier">startConnectTunnel</span></span></tt> detaches the session (same as an upgraded WebSocket): on a borrowed loop it lives until a peer closes it.
+    
+  </dd>
+</div>
 <div id="ConnHttp">
   <dt><pre><a href="#ConnHttp"><span class="Identifier">ConnHttp</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
   <dd>
@@ -485,7 +560,10 @@
   <span class="Identifier">asyncHandler</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a> <span class="Comment">## Per-server async handler (see `OnAsyncRequestCallback`). When set,</span>
                                         <span class="Comment">## every request is dispatched through it; `handler` is ignored.</span>
   <span class="Identifier">sslCtx</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">tls</span><span class="Other">.</span><span class="Identifier">SslContext</span>
-  <span class="Identifier">connRoots</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">Table</span><span class="Other">[</span><span class="Identifier">int</span><span class="Other">,</span> <a href="#ConnHttp"><span class="Identifier">ConnHttp</span></a><span class="Other">]</span>
+  <span class="Identifier">connRoots</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="#ConnHttp"><span class="Identifier">ConnHttp</span></a><span class="Other">]</span> <span class="Comment">## Idle keep-alive sessions (never hashed):</span>
+                            <span class="Comment">## dense append + swap-remove via `rootIdx`, like `pendingConns`.</span>
+                            <span class="Comment">## `Connection: close` sessions never enter here; the sweep iterates</span>
+                            <span class="Comment">## only live entries.</span>
   <span class="Identifier">pendingConns</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><a href="#ConnHttp"><span class="Identifier">ConnHttp</span></a><span class="Other">]</span> <span class="Comment">## Sessions before their first completed</span>
                                <span class="Comment">## request (never hashed): pure append + swap-remove. A `Connection:</span>
                                <span class="Comment">## close` connection lives and dies here without ever touching</span>
@@ -531,7 +609,8 @@
                        <span class="Comment">## per-request timer add/cancel on the hot path.</span>
   <span class="Identifier">onAccessLog</span><span class="Operator">*</span><span class="Other">:</span> <a href="#OnAccessLog"><span class="Identifier">OnAccessLog</span></a>  <span class="Comment">## Structured per-request hook (nil = disabled, zero hot-path cost).</span>
   <span class="Identifier">draining</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Comment">## Graceful shutdown in progress: listeners closed, idle sessions shut,</span>
-                  <span class="Comment">## in-flight requests/streams run to completion. See `drain`.</span></pre></dt>
+                  <span class="Comment">## in-flight requests/streams run to completion. See `drain`.</span>
+  <span class="Keyword">when</span> <span class="Identifier">false</span><span class="Other">:</span></pre></dt>
   <dd>
     
     
@@ -547,6 +626,23 @@
   <dd>
     
     Operator-tunable runtime knobs for <tt class="docutils literal"><span class="pre"><span class="Identifier">HttpServer</span></span></tt>. Zero values mean &quot;unlimited/disabled&quot; exactly as on the server fields, except <tt class="docutils literal"><span class="pre"><span class="Identifier">keepAliveMs</span></span></tt>, <tt class="docutils literal"><span class="pre"><span class="Identifier">readTimeoutMs</span></span></tt> and <tt class="docutils literal"><span class="pre"><span class="Identifier">timeoutSweepMs</span></span></tt> — start from <tt class="docutils literal"><span class="pre"><span class="Identifier">defaultHttpServerOptions</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> to keep the powpow defaults there.
+    
+  </dd>
+</div>
+<div id="HttpSettings">
+  <dt><pre><a href="#HttpSettings"><span class="Identifier">HttpSettings</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">maxBodySize</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">maxStreamBodySize</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">minStreamBodySize</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span> <span class="Comment">## Request-body caps (bytes); 0 keeps each field's powpow</span>
+                                                              <span class="Comment">## fallback meaning (see the `HttpServer` fields).</span>
+  <span class="Identifier">maxFileSize</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">maxFieldSize</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span> <span class="Comment">## Per-file / per-text-field multipart caps (bytes).</span>
+  <span class="Identifier">maxConnections</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">maxPipelineDepth</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">readTimeoutMs</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">wsIdleTimeoutMs</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">timeoutSweepMs</span><span class="Operator">*</span><span class="Other">,</span> <span class="Identifier">keepAliveMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Comment">## Millisecond timeouts. `keepAliveMs = 0` disables idle close.</span>
+  <span class="Identifier">compressEnabled</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>     <span class="Comment">## Master switch for response compression (default off).</span>
+  <span class="Identifier">compressMinLen</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>       <span class="Comment">## Bodies below this size are never compressed (default 1024).</span>
+  <span class="Identifier">compressLevel</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>        <span class="Comment">## Gzip level 0..9 (default 6).</span>
+  <span class="Identifier">proxyProtocol</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>       <span class="Comment">## Accept haproxy PROXY v1/v2 ingress (default off).</span></pre></dt>
+  <dd>
+    
+    Operator-tunable runtime knobs for <tt class="docutils literal"><span class="pre"><span class="Identifier">HttpServer</span></span></tt>, passed as a ref so one settings object can be shared and applied to many servers. <tt class="docutils literal"><span class="pre"><span class="Keyword">nil</span></span></tt> means &quot;use the const defaults&quot; everywhere a settings object is accepted (<tt class="docutils literal"><span class="pre"><span class="Identifier">applySettings</span></span></tt>, <tt class="docutils literal"><span class="pre"><span class="Identifier">newHttpServer</span></span></tt>). Non-nil settings apply literally; start from <tt class="docutils literal"><span class="pre"><span class="Identifier">defaultHttpSettings</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> to keep the powpow defaults and override individual fields.
     
   </dd>
 </div>
@@ -623,6 +719,14 @@
     
   </dd>
 </div>
+<div id="MaxTunnelPending">
+  <dt><pre><a href="#MaxTunnelPending"><span class="Identifier">MaxTunnelPending</span></a> <span class="Other">=</span> <span class="DecNumber">1048576</span></pre></dt>
+  <dd>
+    
+    Per-tunnel cap for client bytes buffered while upstream connects.
+    
+  </dd>
+</div>
 <div id="MaxWsPoolSize">
   <dt><pre><a href="#MaxWsPoolSize"><span class="Identifier">MaxWsPoolSize</span></a> <span class="Other">=</span> <span class="DecNumber">2048</span></pre></dt>
   <dd>
@@ -637,10 +741,22 @@
 <div class="section" id="12">
   <h1><a class="toc-backref" href="#12">Procs</a></h1>
   <dl class="item">
-    <div id="addConnection-procs-all">
+    <div id="acceptsEncodingToken-procs-all">
+  <div id="acceptsEncodingToken,string,string">
+  <dt><pre><span class="Keyword">func</span> <a href="#acceptsEncodingToken%2Cstring%2Cstring"><span class="Identifier">acceptsEncodingToken</span></a><span class="Other">(</span><span class="Identifier">v</span><span class="Other">,</span> <span class="Identifier">token</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    True when an <tt class="docutils literal"><span class="pre"><span class="Identifier">Accept</span><span class="Operator">-</span><span class="Identifier">Encoding</span></span></tt> value allows <tt class="docutils literal"><span class="pre"><span class="Identifier">token</span></span></tt> (or <tt class="docutils literal"><span class="pre"><span class="Operator">*</span></span></tt>) with q &gt; 0. An explicit <tt class="docutils literal"><span class="pre"><span class="Identifier">token</span><span class="Punctuation">;</span><span class="Identifier">q</span><span class="Operator">=</span><span class="DecNumber">0</span></span></tt> refuses even when <tt class="docutils literal"><span class="pre"><span class="Operator">*</span></span></tt> is present. Case-insensitive, whitespace-tolerant; unparsable qvalues count as q=1.
+    
+  </dd>
+</div>
+
+</div>
+<div id="addConnection-procs-all">
   <div id="addConnection,HttpServer,SocketHandle">
   <dt><pre><span class="Keyword">proc</span> <a href="#addConnection%2CHttpServer%2CSocketHandle"><span class="Identifier">addConnection</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Add an existing TCP connection to the server
@@ -652,7 +768,7 @@
 <div id="adoptListenFd-procs-all">
   <div id="adoptListenFd,HttpServer,SocketHandle">
   <dt><pre><span class="Keyword">proc</span> <a href="#adoptListenFd%2CHttpServer%2CSocketHandle"><span class="Identifier">adoptListenFd</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Serve on an already-bound listen socket (see <tt class="docutils literal"><span class="pre"><span class="Identifier">createListenSocket</span></span></tt>), adding one <tt class="docutils literal"><span class="pre"><span class="Identifier">TcpServer</span></span></tt> per call just like <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span></span></tt>. Intended for multi-worker servers, where a single listen socket is created once and adopted by every worker's loop; ownership stays with the creator, so <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> never sockCloses it.</p>
@@ -675,6 +791,18 @@
 </div>
 
 </div>
+<div id="applySettings-procs-all">
+  <div id="applySettings,HttpServer,HttpSettings">
+  <dt><pre><span class="Keyword">proc</span> <a href="#applySettings%2CHttpServer%2CHttpSettings"><span class="Identifier">applySettings</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">settings</span><span class="Other">:</span> <a href="#HttpSettings"><span class="Identifier">HttpSettings</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Forward declaration: <tt class="docutils literal"><span class="pre"><span class="Identifier">newHttpServer</span></span></tt> applies settings at construction; the definition sits with <tt class="docutils literal"><span class="pre"><span class="Identifier">applyOptions</span></span></tt> below.
+    
+  </dd>
+</div>
+
+</div>
 <div id="close-procs-all">
   <div id="close,HttpResponse">
   <dt><pre><span class="Keyword">proc</span> <a href="#close%2CHttpResponse"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">)</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a> {.<span class="Identifier">inline</span><span class="Other">,</span> <span class="Identifier">discardable</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
@@ -687,8 +815,7 @@
 </div>
 <div id="close,SseStream,openArray[]">
   <dt><pre><span class="Keyword">proc</span> <a href="#close%2CSseStream%2CopenArray%5B%5D"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a><span class="Other">;</span> <span class="Identifier">trailers</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Terminate the stream (<tt class="docutils literal"><span class="pre"><span class="DecNumber">0</span></span></tt>-chunk, optional trailers) and release the connection back to keep-alive (or FIN when <tt class="docutils literal"><span class="pre"><span class="Identifier">res</span><span class="Operator">.</span><span class="Identifier">close</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> was set at start). Idempotent; safe to call from any loop callback.
@@ -696,8 +823,8 @@
   </dd>
 </div>
 <div id="close,HttpServer">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CHttpServer"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-                                 <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CHttpServer"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                                 <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -706,11 +833,24 @@
 </div>
 
 </div>
+<div id="closeTunnel-procs-all">
+  <div id="closeTunnel,ConnectTunnel">
+  <dt><pre><span class="Keyword">proc</span> <a href="#closeTunnel%2CConnectTunnel"><span class="Identifier">closeTunnel</span></a><span class="Other">(</span><span class="Identifier">t</span><span class="Other">:</span> <a href="#ConnectTunnel"><span class="Identifier">ConnectTunnel</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+                                     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Tear a tunnel down (idempotent): closes both sides.
+    
+  </dd>
+</div>
+
+</div>
 <div id="compress-procs-all">
   <div id="compress,HttpResponse,seq[byte]">
   <dt><pre><span class="Keyword">proc</span> <a href="#compress%2CHttpResponse%2Cseq%5Bbyte%5D"><span class="Identifier">compress</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <tt class="docutils literal"><span class="pre"><span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">byte</span><span class="Punctuation">]</span></span></tt> variant of <tt class="docutils literal"><span class="pre"><span class="Identifier">compress</span></span></tt>.
@@ -719,8 +859,9 @@
 </div>
 <div id="compress,HttpResponse,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#compress%2CHttpResponse%2Cstring"><span class="Identifier">compress</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Compressing send: arms gzip for this response, then sends. Identical to <tt class="docutils literal"><span class="pre"><span class="Identifier">send</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> when <tt class="docutils literal"><span class="pre"><span class="Identifier">server</span><span class="Operator">.</span><span class="Identifier">compressEnabled</span></span></tt> is on; forces the attempt for one response when off. Falls back to identity whenever any gate fails (no Accept-Encoding, small/unknown/incompressible type, HEAD, ...).
@@ -741,15 +882,47 @@
 </div>
 
 </div>
+<div id="defaultHttpSettings-procs-all">
+  <div id="defaultHttpSettings">
+  <dt><pre><span class="Keyword">proc</span> <a href="#defaultHttpSettings"><span class="Identifier">defaultHttpSettings</span></a><span class="Other">(</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpSettings"><span class="Identifier">HttpSettings</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    <tt class="docutils literal"><span class="pre"><span class="Identifier">HttpSettings</span></span></tt> matching the <tt class="docutils literal"><span class="pre"><span class="Identifier">newHttpServer</span></span></tt> constructor defaults: the <tt class="docutils literal"><span class="pre"><span class="Identifier">Default</span><span class="Operator">*</span><span class="Identifier">Ms</span></span></tt> consts, compression off (min length 1024, level 6), PROXY protocol off, and every cap at its 0 = powpow fallback.
+    
+  </dd>
+</div>
+
+</div>
 <div id="drain-procs-all">
   <div id="drain,HttpServer,int,DrainCallback">
   <dt><pre><span class="Keyword">proc</span> <a href="#drain%2CHttpServer%2Cint%2CDrainCallback"><span class="Identifier">drain</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span> <span class="Other">=</span> <span class="DecNumber">30000</span><span class="Other">;</span> <span class="Identifier">onDrained</span><span class="Other">:</span> <a href="#DrainCallback"><span class="Identifier">DrainCallback</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Graceful shutdown: close listeners (no new connections), shut idle keep-alive sessions now, and let in-flight requests and open chunked/SSE streams run to completion. When the last session closes, <tt class="docutils literal"><span class="pre"><span class="Identifier">onDrained</span></span></tt> fires once on the loop thread — tear down there (<tt class="docutils literal"><span class="pre"><span class="Identifier">server</span><span class="Operator">.</span><span class="Identifier">close</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>). <tt class="docutils literal"><span class="pre"><span class="Identifier">timeoutMs</span></span></tt> (0 = no deadline) force-closes whatever remains. Safe to call from any loop callback; idempotent while draining (a missing callback can still be attached).</p>
 <p>Teardown writes (queued response bytes, the SSE terminator) flush on subsequent polls — do NOT stop the loop inside <tt class="docutils literal"><span class="pre"><span class="Identifier">onDrained</span></span></tt>, or the flush is truncated. Stop once clients observe close (or after a short grace timer).</p>
 
+    
+  </dd>
+</div>
+
+</div>
+<div id="earlyHints-procs-all">
+  <div id="earlyHints,HttpResponse,openArray[]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#earlyHints%2CHttpResponse%2CopenArray%5B%5D"><span class="Identifier">earlyHints</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">headers</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Other">(</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">]</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    <tt class="docutils literal"><span class="pre"><span class="DecNumber">103</span> <span class="Identifier">Early</span> <span class="Identifier">Hints</span></span></tt> with explicit headers instead of a single <tt class="docutils literal"><span class="pre"><span class="Identifier">Link</span></span></tt> value. <tt class="docutils literal"><span class="pre"><span class="Identifier">res</span><span class="Operator">.</span><span class="Identifier">headers</span></span></tt> set via <tt class="docutils literal"><span class="pre"><span class="Identifier">res</span><span class="Operator">.</span><span class="Identifier">header</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> are NOT included — they belong to the final response. Same no-op guards as the <tt class="docutils literal"><span class="pre"><span class="Identifier">link</span></span></tt> overload.
+    
+  </dd>
+</div>
+<div id="earlyHints,HttpResponse,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#earlyHints%2CHttpResponse%2Cstring"><span class="Identifier">earlyHints</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">link</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Send one <tt class="docutils literal"><span class="pre"><span class="DecNumber">103</span> <span class="Identifier">Early</span> <span class="Identifier">Hints</span></span></tt> interim response advertising <tt class="docutils literal"><span class="pre"><span class="Identifier">link</span></span></tt> (e.g. <tt class="docutils literal"><span class="pre"><span class="StringLit">&quot;&lt;/style.css&gt;; rel=preload; as=style&quot;</span></span></tt>). The final response is still sent normally afterwards with <tt class="docutils literal"><span class="pre"><span class="Identifier">send</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">sendFile</span></span></tt>/streams — this only flushes an interim header block and never marks the response sent. No-op once the final response went out, when the connection is gone, or for an empty link. May be called several times (one 103 per call).
     
   </dd>
 </div>
@@ -875,7 +1048,7 @@
 <div id="listen-procs-all">
   <div id="listen,HttpServer,string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#listen%2CHttpServer%2Cstring%2Cint"><span class="Identifier">listen</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -887,7 +1060,7 @@
 <div id="listenUnix-procs-all">
   <div id="listenUnix,HttpServer,string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#listenUnix%2CHttpServer%2Cstring%2Cint"><span class="Identifier">listenUnix</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">mode</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">0o000000000660</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Listen on a Unix domain socket. <tt class="docutils literal"><span class="pre"><span class="Identifier">mode</span></span></tt> is the file permission bits for the socket.
@@ -901,15 +1074,16 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#markSent%2CHttpResponse"><span class="Identifier">markSent</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Mark this response as sent without writing any bytes. Used by upgrade handlers that send the response manually.
+    Forward: marks the response sent without writing bytes (used by upgrade/tunnel handlers that send the response manually; defined below next to getConn).
     
   </dd>
 </div>
 
 </div>
 <div id="newAsyncHttpServer-procs-all">
-  <div id="newAsyncHttpServer,Loop,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncHttpServer%2CLoop%2Cbool"><span class="Identifier">newAsyncHttpServer</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
+  <div id="newAsyncHttpServer,Loop,bool,HttpSettings">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncHttpServer%2CLoop%2Cbool%2CHttpSettings"><span class="Identifier">newAsyncHttpServer</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span>
+                        <span class="Identifier">settings</span><span class="Other">:</span> <a href="#HttpSettings"><span class="Identifier">HttpSettings</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -917,35 +1091,48 @@
     
   </dd>
 </div>
-<div id="newAsyncHttpServer,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncHttpServer%2Cbool"><span class="Identifier">newAsyncHttpServer</span></a><span class="Other">(</span><span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
+<div id="newAsyncHttpServer,bool,HttpSettings">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newAsyncHttpServer%2Cbool%2CHttpSettings"><span class="Identifier">newAsyncHttpServer</span></a><span class="Other">(</span><span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">settings</span><span class="Other">:</span> <a href="#HttpSettings"><span class="Identifier">HttpSettings</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Owned-loop variant of <tt class="docutils literal"><span class="pre"><span class="Identifier">newAsyncHttpServer</span></span></tt>: <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> drive it and <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> frees the loop on exit, mirroring <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>.
+    Owned-loop variant of <tt class="docutils literal"><span class="pre"><span class="Identifier">newAsyncHttpServer</span></span></tt>: <tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> drive it and <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> frees the loop on exit, mirroring <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>. Under <tt class="docutils literal"><span class="pre"><span class="Operator">--</span><span class="Identifier">features</span><span class="Punctuation">:</span><span class="Identifier">asyncio</span></span></tt> the server runs on the asyncio default loop (driven by <tt class="docutils literal"><span class="pre"><span class="Identifier">waitFor</span></span></tt>), so it borrows that shared loop instead of allocating a private one.
     
   </dd>
 </div>
 
 </div>
 <div id="newHttpServer-procs-all">
-  <div id="newHttpServer,Loop,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newHttpServer%2CLoop%2Cbool"><span class="Identifier">newHttpServer</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
+  <div id="newHttpServer,Loop,bool,HttpSettings">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newHttpServer%2CLoop%2Cbool%2CHttpSettings"><span class="Identifier">newHttpServer</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span>
+                   <span class="Identifier">settings</span><span class="Other">:</span> <a href="#HttpSettings"><span class="Identifier">HttpSettings</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Create an HTTP server on the given event loop. Pools (parsers, responses, connections, read buffers) are prewarmed by default so the request hot path performs no allocations; pass <tt class="docutils literal"><span class="pre"><span class="Identifier">populate</span> <span class="Operator">=</span> <span class="Identifier">false</span></span></tt> to defer ~1 MB of startup allocations.
+    Create an HTTP server on the given event loop. Pools (parsers, responses, connections, read buffers) are prewarmed by default so the request hot path performs no allocations; pass <tt class="docutils literal"><span class="pre"><span class="Identifier">populate</span> <span class="Operator">=</span> <span class="Identifier">false</span></span></tt> to defer ~1 MB of startup allocations. <tt class="docutils literal"><span class="pre"><span class="Identifier">settings</span></span></tt> (default <tt class="docutils literal"><span class="pre"><span class="Keyword">nil</span></span></tt> = the const defaults) applies literally when given.
     
   </dd>
 </div>
-<div id="newHttpServer,bool">
-  <dt><pre><span class="Keyword">proc</span> <a href="#newHttpServer%2Cbool"><span class="Identifier">newHttpServer</span></a><span class="Other">(</span><span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
+<div id="newHttpServer,bool,HttpSettings">
+  <dt><pre><span class="Keyword">proc</span> <a href="#newHttpServer%2Cbool%2CHttpSettings"><span class="Identifier">newHttpServer</span></a><span class="Other">(</span><span class="Identifier">populate</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">settings</span><span class="Other">:</span> <a href="#HttpSettings"><span class="Identifier">HttpSettings</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a> {.
     <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Create an HTTP server with its own internal event loop. <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">start</span></span></tt> drive it; <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> frees it. Use <tt class="docutils literal"><span class="pre"><span class="Identifier">getLoop</span></span></tt> to share the loop with other subsystems.
+    
+  </dd>
+</div>
+
+</div>
+<div id="parseConnectAuthority-procs-all">
+  <div id="parseConnectAuthority,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#parseConnectAuthority%2Cstring"><span class="Identifier">parseConnectAuthority</span></a><span class="Other">(</span><span class="Identifier">target</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <span class="Keyword">tuple</span><span class="Other">[</span><span class="Identifier">host</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">,</span>
+    <span class="Identifier">ok</span><span class="Other">:</span> <span class="Identifier">bool</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Split CONNECT authority-form <tt class="docutils literal"><span class="pre"><span class="Identifier">host</span><span class="Punctuation">:</span><span class="Identifier">port</span></span></tt> (bare IPv6 <tt class="docutils literal"><span class="pre"><span class="Punctuation">[</span><span class="Punctuation">:</span><span class="Punctuation">:</span><span class="DecNumber">1</span><span class="Punctuation">]</span><span class="Punctuation">:</span><span class="DecNumber">443</span></span></tt> ok). Returns ok=false for missing/garbage ports.
     
   </dd>
 </div>
@@ -982,7 +1169,7 @@
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Detach <tt class="docutils literal"><span class="pre"><span class="Identifier">conn</span></span></tt> from session tracking and recycle its state (defined below, next to markIdle). Declared early for SseStream.close/drain.
+    Detach <tt class="docutils literal"><span class="pre"><span class="Identifier">conn</span></span></tt> from session tracking and recycle its state (defined below, next to markIdle). Declared early for SseStream.close/drain and the CONNECT tunnel.
     
   </dd>
 </div>
@@ -1002,7 +1189,7 @@
 </div>
 <div id="run-procs-all">
   <div id="run,HttpServer">
-  <dt><pre><span class="Keyword">proc</span> <a href="#run%2CHttpServer"><span class="Identifier">run</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#run%2CHttpServer"><span class="Identifier">run</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
                                <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1015,8 +1202,8 @@
 <div id="runAsync-procs-all">
   <div id="runAsync,HttpServer">
   <dt><pre><span class="Keyword">proc</span> <a href="#runAsync%2CHttpServer"><span class="Identifier">runAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">stackTrace</span><span class="Other">:</span> <span class="DecNumber">false</span><span class="Other">,</span>
-    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Serve cooperatively with the <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt> dispatcher until <tt class="docutils literal"><span class="pre"><span class="Identifier">stop</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt>: each turn blocks in <tt class="docutils literal"><span class="pre"><span class="Identifier">poll</span></span></tt> (bounded by the dispatcher's next timer), drains <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncdispatch</span></span></tt>, then yields so the calling thread keeps progressing. On Linux the dispatcher's selector fd is additionally registered so async I/O wakes the loop immediately (kqueue/IOCP expose no pollable equivalent, hence the timeout cap there — same approach as httpx). Handlers set via <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncHandler</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">startAsync</span></span></tt> may <tt class="docutils literal"><span class="pre"><span class="Identifier">await</span></span></tt> directly. When the server owns its loop it is closed on exit, mirroring <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt>.
@@ -1028,8 +1215,9 @@
 <div id="send-procs-all">
   <div id="send,HttpResponse,seq[byte]">
   <dt><pre><span class="Keyword">proc</span> <a href="#send%2CHttpResponse%2Cseq%5Bbyte%5D"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -1038,8 +1226,9 @@
 </div>
 <div id="send,HttpResponse,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#send%2CHttpResponse%2Cstring"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">body</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -1051,8 +1240,7 @@
 <div id="sendComment-procs-all">
   <div id="sendComment,SseStream,openArray[char]">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendComment%2CSseStream%2CopenArray%5Bchar%5D"><span class="Identifier">sendComment</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a><span class="Other">;</span> <span class="Identifier">comment</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">char</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Send an SSE heartbeat (<tt class="docutils literal"><span class="pre"><span class="Punctuation">:</span> <span class="Identifier">comment</span></span></tt>) — no event is dispatched. Call more often than <tt class="docutils literal"><span class="pre"><span class="Identifier">readTimeoutMs</span></span></tt> when events are sparse. Zero-alloc like <tt class="docutils literal"><span class="pre"><span class="Identifier">sendEvent</span></span></tt>: single-line comments scatter, multi-line comments use the pooled slow path.
@@ -1064,8 +1252,9 @@
 <div id="sendError-procs-all">
   <div id="sendError,HttpResponse,HttpCode,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendError%2CHttpResponse%2CHttpCode%2Cstring"><span class="Identifier">sendError</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">code</span><span class="Other">:</span> <span class="Identifier">HttpCode</span><span class="Other">;</span> <span class="Identifier">msg</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Send an error response and close the connection. When no <tt class="docutils literal"><span class="pre"><span class="Identifier">msg</span></span></tt> is given, the body defaults to the status code's reason phrase (statusText).
@@ -1078,8 +1267,7 @@
   <div id="sendEvent,SseStream,openArray[byte],openArray[char],openArray[char],int">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendEvent%2CSseStream%2CopenArray%5Bbyte%5D%2CopenArray%5Bchar%5D%2CopenArray%5Bchar%5D%2Cint"><span class="Identifier">sendEvent</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">event</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">char</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span>
                <span class="Identifier">id</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">char</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">retry</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Send one SSE message as a single chunk. Single-line payloads (the common case) scatter straight from the caller's memory via <tt class="docutils literal"><span class="pre"><span class="Identifier">sendv</span></span></tt>: no framing copy, no heap allocation. Multi-line payloads take the pooled-buffer slow path (one copy into reused thread-local storage, still no allocation after warmup).
@@ -1088,8 +1276,8 @@
 </div>
 <div id="sendEvent,SseStream,string,string,string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendEvent%2CSseStream%2Cstring%2Cstring%2Cstring%2Cint"><span class="Identifier">sendEvent</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">event</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">id</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">retry</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span> {.
-    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     String wrapper: views the input, no copy before framing.
@@ -1099,32 +1287,36 @@
 
 </div>
 <div id="sendFile-procs-all">
-  <div id="sendFile,HttpResponse,string,HttpRequest">
-  <dt><pre><span class="Keyword">proc</span> <a href="#sendFile%2CHttpResponse%2Cstring%2CHttpRequest"><span class="Identifier">sendFile</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+  <div id="sendFile,HttpResponse,string,HttpRequest,string,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#sendFile%2CHttpResponse%2Cstring%2CHttpRequest%2Cstring%2Cstring"><span class="Identifier">sendFile</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
               <span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a> <span class="Other">=</span> <span class="Identifier">default</span><span class="Other">(</span><a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">)</span><span class="Other">;</span> <span class="Identifier">closeConn</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span>
-              <span class="Identifier">contentDisposition</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">skipRange</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+              <span class="Identifier">contentDisposition</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">;</span> <span class="Identifier">skipRange</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">;</span>
+              <span class="Identifier">contentEncoding</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">mimeOverride</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Send a file for download using zero-copy when possible. Adds <tt class="docutils literal"><span class="pre"><span class="Identifier">Content</span><span class="Operator">-</span><span class="Identifier">Disposition</span><span class="Punctuation">:</span> <span class="Identifier">attachment</span><span class="Punctuation">;</span> <span class="Identifier">filename</span><span class="Operator">=</span><span class="StringLit">&quot;...&quot;</span></span></tt> when <tt class="docutils literal"><span class="pre"><span class="Identifier">contentDisposition</span></span></tt> is true. Supports HTTP Range requests when <tt class="docutils literal"><span class="pre"><span class="Identifier">req</span></span></tt> is provided. <tt class="docutils literal"><span class="pre"><span class="Identifier">closeConn</span></span></tt> controls connection lifetime: true (default) closes after the transfer; false keeps the connection alive. <tt class="docutils literal"><span class="pre"><span class="Identifier">skipRange</span></span></tt> bypasses Range header parsing (used when upper layer already decided Range should not be honored via If-Range).
+    Send a file for download using zero-copy when possible. Adds <tt class="docutils literal"><span class="pre"><span class="Identifier">Content</span><span class="Operator">-</span><span class="Identifier">Disposition</span><span class="Punctuation">:</span> <span class="Identifier">attachment</span><span class="Punctuation">;</span> <span class="Identifier">filename</span><span class="Operator">=</span><span class="StringLit">&quot;...&quot;</span></span></tt> when <tt class="docutils literal"><span class="pre"><span class="Identifier">contentDisposition</span></span></tt> is true. Supports HTTP Range requests when <tt class="docutils literal"><span class="pre"><span class="Identifier">req</span></span></tt> is provided. <tt class="docutils literal"><span class="pre"><span class="Identifier">closeConn</span></span></tt> controls connection lifetime: true (default) closes after the transfer; false keeps the connection alive. <tt class="docutils literal"><span class="pre"><span class="Identifier">skipRange</span></span></tt> bypasses Range header parsing (used when upper layer already decided Range should not be honored via If-Range). <tt class="docutils literal"><span class="pre"><span class="Identifier">contentEncoding</span></span></tt> marks the bytes as pre-encoded (e.g. a <tt class="docutils literal"><span class="pre"><span class="Operator">.</span><span class="Identifier">gz</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Operator">.</span><span class="Identifier">br</span></span></tt> sidecar): Range is skipped, <tt class="docutils literal"><span class="pre"><span class="Identifier">Content</span><span class="Operator">-</span><span class="Identifier">Encoding</span></span></tt> is emitted, and the <tt class="docutils literal"><span class="pre"><span class="Identifier">Content</span><span class="Operator">-</span><span class="Keyword">Type</span></span></tt> comes from <tt class="docutils literal"><span class="pre"><span class="Identifier">mimeOverride</span></span></tt> (or <tt class="docutils literal"><span class="pre"><span class="Identifier">path</span></span></tt> when empty).
     
   </dd>
 </div>
 
 </div>
 <div id="serveFile-procs-all">
-  <div id="serveFile,HttpResponse,HttpRequest,string,string,string,bool,string,string,int64">
-  <dt><pre><span class="Keyword">proc</span> <a href="#serveFile%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2Cstring%2Cbool%2Cstring%2Cstring%2Cint64"><span class="Identifier">serveFile</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+  <div id="serveFile,HttpResponse,HttpRequest,string,string,string,bool,string,string,int64,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#serveFile%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2Cstring%2Cbool%2Cstring%2Cstring%2Cint64%2Cbool"><span class="Identifier">serveFile</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
                <span class="Identifier">fsRoot</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">contentType</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span>
                <span class="Identifier">attach</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">;</span> <span class="Identifier">etag</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span>
-               <span class="Identifier">lastModified</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">chunkSize</span><span class="Other">:</span> <span class="Identifier">int64</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+               <span class="Identifier">lastModified</span><span class="Other">:</span> <span class="Identifier">string</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">;</span> <span class="Identifier">chunkSize</span><span class="Other">:</span> <span class="Identifier">int64</span> <span class="Other">=</span> <span class="DecNumber">0</span><span class="Other">;</span>
+               <span class="Identifier">precompressed</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>High-level static file serving with resume download support. Handles Range, If-Range, If-None-Match, If-Modified-Since, and ETag. Zero-copy: uses sendFile internally (sendfile syscall). Returns true if the file was served, false if file not found.</p>
-<p>When <tt class="docutils literal"><span class="pre"><span class="Identifier">etag</span></span></tt> is empty, a strong ETag is auto-computed from file size and mtime. When <tt class="docutils literal"><span class="pre"><span class="Identifier">fsRoot</span></span></tt> is set, path traversal attempts are rejected with 403. <tt class="docutils literal"><span class="pre"><span class="Identifier">chunkSize</span> <span class="Operator">&gt;</span> <span class="DecNumber">0</span></span></tt> enables byte-limited streaming for media seeking.</p>
+<p>When <tt class="docutils literal"><span class="pre"><span class="Identifier">etag</span></span></tt> is empty, a strong ETag is auto-computed from file size and mtime. When <tt class="docutils literal"><span class="pre"><span class="Identifier">fsRoot</span></span></tt> is set, path traversal attempts are rejected with 403. <tt class="docutils literal"><span class="pre"><span class="Identifier">chunkSize</span> <span class="Operator">&gt;</span> <span class="DecNumber">0</span></span></tt> enables byte-limited streaming for media seeking. With <tt class="docutils literal"><span class="pre"><span class="Identifier">precompressed</span> <span class="Operator">=</span> <span class="Identifier">true</span></span></tt>, a <tt class="docutils literal"><span class="pre"><span class="Identifier">path</span><span class="Operator">.</span><span class="Identifier">br</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">path</span><span class="Operator">.</span><span class="Identifier">gz</span></span></tt> sidecar is served when the client accepts it (ETag/304 handled against the sidecar).</p>
 
     
   </dd>
@@ -1132,15 +1324,18 @@
 
 </div>
 <div id="serveStatic-procs-all">
-  <div id="serveStatic,HttpResponse,HttpRequest,string,string,openArray[string]">
-  <dt><pre><span class="Keyword">proc</span> <a href="#serveStatic%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2CopenArray%5Bstring%5D"><span class="Identifier">serveStatic</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">;</span> <span class="Identifier">urlPrefix</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
+  <div id="serveStatic,HttpResponse,HttpRequest,string,string,openArray[string],bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#serveStatic%2CHttpResponse%2CHttpRequest%2Cstring%2Cstring%2CopenArray%5Bstring%5D%2Cbool"><span class="Identifier">serveStatic</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">;</span> <span class="Identifier">urlPrefix</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
                  <span class="Identifier">fsRoot</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
-                 <span class="Identifier">indexFiles</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="StringLit">&quot;index.html&quot;</span><span class="Other">,</span> <span class="StringLit">&quot;index.htm&quot;</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+                 <span class="Identifier">indexFiles</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">]</span> <span class="Other">=</span> <span class="Other">[</span><span class="StringLit">&quot;index.html&quot;</span><span class="Other">,</span> <span class="StringLit">&quot;index.htm&quot;</span><span class="Other">]</span><span class="Other">;</span>
+                 <span class="Identifier">precompressed</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Serve static files from <tt class="docutils literal"><span class="pre"><span class="Identifier">fsRoot</span></span></tt> for requests whose path starts with <tt class="docutils literal"><span class="pre"><span class="Identifier">urlPrefix</span></span></tt>. Path traversal protection: rejects paths containing &quot;..&quot; or &quot;~&quot;. Returns true if the file was served, false if not found (caller should send 404). Zero-copy: uses <tt class="docutils literal"><span class="pre"><span class="Identifier">sendFile</span></span></tt> internally, no body buffering.</p>
+<p>With <tt class="docutils literal"><span class="pre"><span class="Identifier">precompressed</span> <span class="Operator">=</span> <span class="Identifier">true</span></span></tt>, a <tt class="docutils literal"><span class="pre"><span class="Identifier">file</span><span class="Operator">.</span><span class="Identifier">br</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">file</span><span class="Operator">.</span><span class="Identifier">gz</span></span></tt> sidecar is served (with <tt class="docutils literal"><span class="pre"><span class="Identifier">Content</span><span class="Operator">-</span><span class="Identifier">Encoding</span></span></tt>) when the client accepts it — the on-disk equivalent of on-the-fly compression, without the per-request CPU cost.</p>
 <p>The prefix is matched at a path-component boundary: urlPrefix=&quot;/static&quot; serves &quot;/static/...&quot; but NOT the sibling-prefix path &quot;/staticx/...&quot;. Both &quot;/static&quot; and &quot;/static/&quot; are accepted as the prefix.</p>
 
     
@@ -1163,7 +1358,7 @@
 <div id="start-procs-all">
   <div id="start,HttpServer,OnRequestCallback,string,varargs[Port]">
   <dt><pre><span class="Keyword">proc</span> <a href="#start%2CHttpServer%2COnRequestCallback%2Cstring%2Cvarargs%5BPort%5D"><span class="Identifier">start</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnRequestCallback"><span class="Identifier">OnRequestCallback</span></a><span class="Other">;</span> <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span>
-           <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
+           <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
                                    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1173,7 +1368,7 @@
 </div>
 <div id="start,HttpServer,OnRequestCallback,Port">
   <dt><pre><span class="Keyword">proc</span> <a href="#start%2CHttpServer%2COnRequestCallback%2CPort"><span class="Identifier">start</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnRequestCallback"><span class="Identifier">OnRequestCallback</span></a><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">Port</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -1182,8 +1377,7 @@
 </div>
 <div id="start,HttpServer,OnRequestCallback,varargs[Port]">
   <dt><pre><span class="Keyword">proc</span> <a href="#start%2CHttpServer%2COnRequestCallback%2Cvarargs%5BPort%5D"><span class="Identifier">start</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnRequestCallback"><span class="Identifier">OnRequestCallback</span></a><span class="Other">;</span> <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Start the server on multiple ports on 0.0.0.0 with the same handler. <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span></span></tt> is additive, so this is equivalent to calling <tt class="docutils literal"><span class="pre"><span class="Identifier">listen</span></span></tt> for each port before <tt class="docutils literal"><span class="pre"><span class="Identifier">loop</span><span class="Operator">.</span><span class="Identifier">run</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>. At least one port is required.
@@ -1196,7 +1390,7 @@
   <div id="startAsync,HttpServer,OnAsyncRequestCallback,varargs[Port]">
   <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2Cvarargs%5BPort%5D"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
                 <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1207,7 +1401,7 @@
 <div id="startAsync,HttpServer,OnAsyncRequestCallback,string,varargs[Port]">
   <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2Cstring%2Cvarargs%5BPort%5D"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
                 <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span><span class="Identifier">void</span><span class="Other">]</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1217,7 +1411,7 @@
 </div>
 <div id="startAsync,HttpServer,OnAsyncRequestCallback,Port">
   <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CHttpServer%2COnAsyncRequestCallback%2CPort"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">server</span><span class="Other">:</span> <a href="#HttpServer"><span class="Identifier">HttpServer</span></a><span class="Other">;</span> <span class="Identifier">handler</span><span class="Other">:</span> <a href="#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">Port</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">Future</span><span class="Other">[</span>
-    <span class="Identifier">void</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">void</span><span class="Other">]</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
             <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -1230,8 +1424,7 @@
 <div id="startChunked-procs-all">
   <div id="startChunked,HttpResponse,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#startChunked%2CHttpResponse%2Cstring"><span class="Identifier">startChunked</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">contentType</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Send the response headers with <tt class="docutils literal"><span class="pre"><span class="Identifier">Transfer</span><span class="Operator">-</span><span class="Identifier">Encoding</span><span class="Punctuation">:</span> <span class="Identifier">chunked</span></span></tt> and return a stream for incremental writes. Uses <tt class="docutils literal"><span class="pre"><span class="Identifier">res</span><span class="Operator">.</span><span class="Identifier">statusCode</span></span></tt> and any headers set via <tt class="docutils literal"><span class="pre"><span class="Identifier">res</span><span class="Operator">.</span><span class="Identifier">header</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> before the call. Marks the response sent; further <tt class="docutils literal"><span class="pre"><span class="Identifier">send</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">sendFile</span></span></tt> calls on <tt class="docutils literal"><span class="pre"><span class="Identifier">res</span></span></tt> are no-ops — write via the stream. <tt class="docutils literal"><span class="pre"><span class="Identifier">Connection</span><span class="Punctuation">:</span> <span class="Identifier">keep</span><span class="Operator">-</span><span class="Identifier">alive</span></span></tt> is forced unless <tt class="docutils literal"><span class="pre"><span class="Identifier">res</span><span class="Operator">.</span><span class="Identifier">close</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> was called, in which case the connection FINs after the stream terminator.
@@ -1240,11 +1433,24 @@
 </div>
 
 </div>
+<div id="startConnectTunnel-procs-all">
+  <div id="startConnectTunnel,HttpResponse,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startConnectTunnel%2CHttpResponse%2Cstring%2Cint"><span class="Identifier">startConnectTunnel</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">targetHost</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">targetPort</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span class="Identifier">discardable</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">ReadIOEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Answer <tt class="docutils literal"><span class="pre"><span class="Identifier">CONNECT</span></span></tt> with <tt class="docutils literal"><span class="pre"><span class="DecNumber">200</span> <span class="Identifier">Connection</span> <span class="Identifier">Established</span></span></tt>, detach the connection from HTTP session tracking, and pipe raw bytes between the client and <tt class="docutils literal"><span class="pre"><span class="Identifier">targetHost</span><span class="Punctuation">:</span><span class="Identifier">targetPort</span></span></tt> until either side closes. Bytes already read past the CONNECT headers (pipelined tunnel data) are carried to the upstream. Upstream is plain TCP. Returns false when the response already went out or the connection is gone (caller should <tt class="docutils literal"><span class="pre"><span class="Identifier">sendError</span></span></tt>). Use with <tt class="docutils literal"><span class="pre"><span class="Identifier">parseConnectAuthority</span></span></tt> on the request target (<tt class="docutils literal"><span class="pre"><span class="Identifier">req</span><span class="Operator">.</span><span class="Identifier">getPath</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt> for CONNECT).
+    
+  </dd>
+</div>
+
+</div>
 <div id="startSse-procs-all">
   <div id="startSse,HttpResponse">
-  <dt><pre><span class="Keyword">proc</span> <a href="#startSse%2CHttpResponse"><span class="Identifier">startSse</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">)</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#startSse%2CHttpResponse"><span class="Identifier">startSse</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">)</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Start a <tt class="docutils literal"><span class="pre"><span class="Identifier">text</span><span class="Operator">/</span><span class="Identifier">event</span><span class="Operator">-</span><span class="Identifier">stream</span></span></tt> response (see <tt class="docutils literal"><span class="pre"><span class="Identifier">startChunked</span></span></tt>). Adds <tt class="docutils literal"><span class="pre"><span class="Identifier">Cache</span><span class="Operator">-</span><span class="Identifier">Control</span><span class="Punctuation">:</span> <span class="Identifier">no</span><span class="Operator">-</span><span class="Identifier">cache</span></span></tt> and the <tt class="docutils literal"><span class="pre"><span class="Identifier">X</span><span class="Operator">-</span><span class="Identifier">Accel</span><span class="Operator">-</span><span class="Identifier">Buffering</span><span class="Punctuation">:</span> <span class="Identifier">no</span></span></tt> proxy hint.
@@ -1271,7 +1477,7 @@
                                 <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Stop the HTTP server (use from a callback). Frees an owned loop via <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> semantics once <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt> returns; a borrowed loop is stopped but left alive for its owner.
+    Stop the HTTP server (use from a callback). Frees an owned loop via <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> semantics once <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt> returns; a borrowed loop is stopped but left alive for its owner. Under <tt class="docutils literal"><span class="pre"><span class="Operator">--</span><span class="Identifier">features</span><span class="Punctuation">:</span><span class="Identifier">asyncio</span></span></tt> the shared asyncio default loop is never stopped.
     
   </dd>
 </div>
@@ -1281,8 +1487,9 @@
   <div id="streamFile,HttpResponse,string,HttpRequest">
   <dt><pre><span class="Keyword">proc</span> <a href="#streamFile%2CHttpResponse%2Cstring%2CHttpRequest"><span class="Identifier">streamFile</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">;</span>
                 <span class="Identifier">chunkSize</span> <span class="Other">=</span> <span class="Identifier">DefaultChunkSize</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span>
-    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span>
-    <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">OpenParserJsonError</span><span class="Other">,</span> <span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">FlateError</span><span class="Other">,</span> <span class="Identifier">IOError</span><span class="Other">,</span> <span class="Identifier">IoError</span><span class="Other">,</span>
+    <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Stream a file for media playback with per-response byte limiting. Always process Range requests. Caps each response body to <tt class="docutils literal"><span class="pre"><span class="Identifier">chunkSize</span></span></tt> bytes (default 1 MB) so a seek only transfers one chunk, not the entire remaining file. Always uses keep-alive.</p>
@@ -1317,6 +1524,21 @@
 </div>
 
 </div>
+<div id="tryServePrecompressed-procs-all">
+  <div id="tryServePrecompressed,HttpResponse,HttpRequest,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#tryServePrecompressed%2CHttpResponse%2CHttpRequest%2Cstring"><span class="Identifier">tryServePrecompressed</span></a><span class="Other">(</span><span class="Identifier">res</span><span class="Other">:</span> <a href="#HttpResponse"><span class="Identifier">HttpResponse</span></a><span class="Other">;</span> <span class="Identifier">req</span><span class="Other">:</span> <a href="http.html#HttpRequest"><span class="Identifier">HttpRequest</span></a><span class="Other">;</span>
+                           <span class="Identifier">filePath</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">closeConn</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">;</span>
+                           <span class="Identifier">contentDisposition</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ReadDirEffect</span><span class="Other">,</span> <span class="Identifier">WriteIOEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Forward: serves a <tt class="docutils literal"><span class="pre"><span class="Operator">.</span><span class="Identifier">br</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Operator">.</span><span class="Identifier">gz</span></span></tt> sidecar when negotiable (defined below, next to the Accept-Encoding helpers).
+    
+  </dd>
+</div>
+
+</div>
 <div id="withinRoot-procs-all">
   <div id="withinRoot,string,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#withinRoot%2Cstring%2Cstring"><span class="Identifier">withinRoot</span></a><span class="Other">(</span><span class="Identifier">root</span><span class="Other">,</span> <span class="Identifier">path</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -1331,8 +1553,7 @@
 <div id="writeChunk-procs-all">
   <div id="writeChunk,SseStream,openArray[byte]">
   <dt><pre><span class="Keyword">proc</span> <a href="#writeChunk%2CSseStream%2CopenArray%5Bbyte%5D"><span class="Identifier">writeChunk</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Write one raw chunk. Empty payloads are skipped (use <tt class="docutils literal"><span class="pre"><span class="Identifier">sendComment</span></span></tt> for heartbeats). Dead connections mark the stream closed. Zero-alloc: the frame scatters (<tt class="docutils literal"><span class="pre"><span class="Identifier">chunk</span><span class="Operator">-</span><span class="Identifier">size</span> <span class="Identifier">CRLF</span> <span class="Identifier">payload</span> <span class="Identifier">CRLF</span></span></tt>) via <tt class="docutils literal"><span class="pre"><span class="Identifier">sendv</span></span></tt> — the payload is never copied.
@@ -1341,8 +1562,7 @@
 </div>
 <div id="writeChunk,SseStream,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#writeChunk%2CSseStream%2Cstring"><span class="Identifier">writeChunk</span></a><span class="Other">(</span><span class="Identifier">s</span><span class="Other">:</span> <a href="#SseStream"><span class="Identifier">SseStream</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">,</span> <span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     String variant of <tt class="docutils literal"><span class="pre"><span class="Identifier">writeChunk</span></span></tt>.
@@ -1397,7 +1617,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:05:00 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-29 14:55:01 UTC</small>
       </div>
     </div>
   </div>

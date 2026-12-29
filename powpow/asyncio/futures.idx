@@ -1,0 +1,43 @@
+nimTitle	futures	powpow/asyncio/futures.html	module powpow/asyncio/futures		0
+nim	CallbackFunc	powpow/asyncio/futures.html#CallbackFunc	type CallbackFunc		10
+nim	SettleFunc	powpow/asyncio/futures.html#SettleFunc	type SettleFunc		11
+nim	FutureBase	powpow/asyncio/futures.html#FutureBase	type FutureBase		13
+nim	Future	powpow/asyncio/futures.html#Future	type Future		25
+nim	FutureVar	powpow/asyncio/futures.html#FutureVar	type FutureVar		28
+nim	FutureError	powpow/asyncio/futures.html#FutureError	object FutureError		30
+nim	CancelledError	powpow/asyncio/futures.html#CancelledError	object CancelledError		33
+nim	TimeoutError	powpow/asyncio/futures.html#TimeoutError	object TimeoutError		34
+nim	NimAsyncContinueSuffix	powpow/asyncio/futures.html#NimAsyncContinueSuffix	const NimAsyncContinueSuffix		36
+nim	getCallSoonProc	powpow/asyncio/futures.html#getCallSoonProc	proc getCallSoonProc(): proc (cbproc: CallbackFunc) {.closure, gcsafe.}		40
+nim	setCallSoonProc	powpow/asyncio/futures.html#setCallSoonProc,proc(CallbackFunc)	proc setCallSoonProc(p: proc (cbproc: CallbackFunc) {.closure, gcsafe.})		43
+nim	callSoon	powpow/asyncio/futures.html#callSoon,CallbackFunc	proc callSoon(cbproc: CallbackFunc)		46
+nim	newFuture	powpow/asyncio/futures.html#newFuture,string	proc newFuture[T](fromProc: string = "unspecified"): Future[T]		52
+nim	newFutureVar	powpow/asyncio/futures.html#newFutureVar,string	proc newFutureVar[T](fromProc = "unspecified"): FutureVar[T]		61
+nim	MaxVoidPoolSize	powpow/asyncio/futures.html#MaxVoidPoolSize	const MaxVoidPoolSize		76
+nim	acquireVoidFuture	powpow/asyncio/futures.html#acquireVoidFuture,string	proc acquireVoidFuture(fromProc = "internal"): Future[void]		83
+nim	releaseVoidFuture	powpow/asyncio/futures.html#releaseVoidFuture,Future[void]	proc releaseVoidFuture(fut: Future[void])		96
+nim	futurePoolStats	powpow/asyncio/futures.html#futurePoolStats	proc futurePoolStats(): tuple[hits, allocs: int]		108
+nim	clean	powpow/asyncio/futures.html#clean,FutureVar[T]	proc clean[T](future: FutureVar[T])		112
+nim	complete	powpow/asyncio/futures.html#complete,Future[T],T	proc complete[T](fut: Future[T]; val: T)		156
+nim	complete	powpow/asyncio/futures.html#complete,Future[void],Future[void]	proc complete(fut: Future[void]; val: Future[void] = nil)		167
+nim	complete	powpow/asyncio/futures.html#complete,FutureVar[T]	proc complete[T](fv: FutureVar[T])		175
+nim	complete	powpow/asyncio/futures.html#complete,FutureVar[T],T	proc complete[T](fv: FutureVar[T]; val: T)		183
+nim	fail	powpow/asyncio/futures.html#fail,Future[T],ref.Exception	proc fail[T](fut: Future[T]; error: ref Exception)		187
+nim	cancel	powpow/asyncio/futures.html#cancel,Future[T]	proc cancel[T](fut: Future[T])		194
+nim	finished	powpow/asyncio/futures.html#finished,Future[T]	proc finished[T](fut: Future[T]): bool		203
+nim	finished	powpow/asyncio/futures.html#finished,FutureBase	proc finished(fut: FutureBase): bool		206
+nim	failed	powpow/asyncio/futures.html#failed,Future[T]	proc failed[T](fut: Future[T]): bool		209
+nim	cancelled	powpow/asyncio/futures.html#cancelled,Future[T]	proc cancelled[T](fut: Future[T]): bool		212
+nim	read	powpow/asyncio/futures.html#read,Future[T]	proc read[T](fut: Future[T]): T		215
+nim	addCallback	powpow/asyncio/futures.html#addCallback,Future[T],proc)	proc addCallback[T](fut: Future[T]; cb: proc () {.closure, gcsafe.})		225
+nim	addCallback	powpow/asyncio/futures.html#addCallback,Future[T],proc(Future[T])	proc addCallback[T](fut: Future[T]; cb: proc (fut: Future[T]) {.closure, gcsafe.})		232
+nim	addCallback	powpow/asyncio/futures.html#addCallback,FutureBase,proc)	proc addCallback(fut: FutureBase; cb: proc () {.closure, gcsafe.})		237
+nim	addSettleCallback	powpow/asyncio/futures.html#addSettleCallback,Future[T],SettleFunc	proc addSettleCallback[T](fut: Future[T]; cb: SettleFunc)		243
+nim	`==`	powpow/asyncio/futures.html#==,Future[T],Future[T]	proc `==`[T](a, b: Future[T]): bool		260
+nim	readyFuture	powpow/asyncio/futures.html#readyFuture,T	proc readyFuture[T](val: T): Future[T]		263
+nim	readyFuture	powpow/asyncio/futures.html#readyFuture	proc readyFuture(): Future[void]		268
+nim	failedFuture	powpow/asyncio/futures.html#failedFuture,ref.Exception	proc failedFuture[T](err: ref Exception): Future[T]		272
+nimgrp	finished	powpow/asyncio/futures.html#finished-procs-all	proc		203
+nimgrp	complete	powpow/asyncio/futures.html#complete-procs-all	proc		156
+nimgrp	addcallback	powpow/asyncio/futures.html#addCallback-procs-all	proc		225
+nimgrp	readyfuture	powpow/asyncio/futures.html#readyFuture-procs-all	proc		263

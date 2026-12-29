@@ -7,27 +7,34 @@ nim	DtlsActive	powpow/net/dtls.html#DtlsActive	DtlsSessionState.DtlsActive		51
 nim	DtlsClosed	powpow/net/dtls.html#DtlsClosed	DtlsSessionState.DtlsClosed		51
 nim	DtlsSessionState	powpow/net/dtls.html#DtlsSessionState	enum DtlsSessionState		51
 nim	DtlsConfig	powpow/net/dtls.html#DtlsConfig	object DtlsConfig		59
-nim	DtlsContext	powpow/net/dtls.html#DtlsContext	type DtlsContext		67
-nim	DtlsSession	powpow/net/dtls.html#DtlsSession	type DtlsSession		72
-nim	DtlsServer	powpow/net/dtls.html#DtlsServer	type DtlsServer		87
-nim	DtlsError	powpow/net/dtls.html#DtlsError	object DtlsError		101
-nim	DtlsMtuDefault	powpow/net/dtls.html#DtlsMtuDefault	const DtlsMtuDefault		106
-nim	DtlsMaxChunk	powpow/net/dtls.html#DtlsMaxChunk	const DtlsMaxChunk		107
-nim	DtlsMaxSessionsDefault	powpow/net/dtls.html#DtlsMaxSessionsDefault	const DtlsMaxSessionsDefault		108
-nim	DtlsHandshakeTimeoutDefaultMs	powpow/net/dtls.html#DtlsHandshakeTimeoutDefaultMs	const DtlsHandshakeTimeoutDefaultMs		109
-nim	DtlsIdleTimeoutDefaultMs	powpow/net/dtls.html#DtlsIdleTimeoutDefaultMs	const DtlsIdleTimeoutDefaultMs		110
-nim	DtlsSweepIntervalDefaultMs	powpow/net/dtls.html#DtlsSweepIntervalDefaultMs	const DtlsSweepIntervalDefaultMs		111
-nim	defaultDtlsConfig	powpow/net/dtls.html#defaultDtlsConfig	proc defaultDtlsConfig(cookieExchange = true): DtlsConfig		113
-nim	peerAddrStr	powpow/net/dtls.html#peerAddrStr,DtlsSession	proc peerAddrStr(sess: DtlsSession): string		157
-nim	close	powpow/net/dtls.html#close,DtlsSession	proc close(sess: DtlsSession)		294
-nim	send	powpow/net/dtls.html#send,DtlsSession,openArray[byte]	proc send(sess: DtlsSession; data: openArray[byte]): int		349
-nim	send	powpow/net/dtls.html#send,DtlsSession,string	proc send(sess: DtlsSession; data: string): int		381
-nim	newServerDtlsContext	powpow/net/dtls.html#newServerDtlsContext,string,string	proc newServerDtlsContext(certFile, keyFile: string; cookieExchange = true): DtlsContext		546
-nim	newClientDtlsContext	powpow/net/dtls.html#newClientDtlsContext	proc newClientDtlsContext(verifyPeer = false): DtlsContext		586
-nim	newDtlsServer	powpow/net/dtls.html#newDtlsServer,Loop,string,int,DtlsContext,proc(DtlsSession,openArray[byte]),proc(DtlsSession),proc(DtlsSession),proc(DtlsSession,string)	proc newDtlsServer(loop: Loop; address: string; port: int; ctx: DtlsContext; onData: proc (\n    sess: DtlsSession; data: openArray[byte]) {.closure.};\n              onHandshakeDone: proc (sess: DtlsSession) {.closure.} = nil;\n              onClose: proc (sess: DtlsSession) {.closure.} = nil;\n              onError: proc (sess: DtlsSession; msg: string) {.closure.} = nil;\n              config = defaultDtlsConfig()): DtlsServer		610
-nim	sessionCount	powpow/net/dtls.html#sessionCount,DtlsServer	proc sessionCount(srv: DtlsServer): int		643
-nim	close	powpow/net/dtls.html#close,DtlsServer	proc close(srv: DtlsServer)		647
-nim	sendTo	powpow/net/dtls.html#sendTo,DtlsServer,string,openArray[byte]	proc sendTo(srv: DtlsServer; peerKey: string; data: openArray[byte]): int		659
-nim	connectDtls	powpow/net/dtls.html#connectDtls,Loop,string,int,DtlsContext,proc(DtlsSession,openArray[byte]),proc(DtlsSession),proc(DtlsSession),proc(DtlsSession,string)	proc connectDtls(loop: Loop; address: string; port: int; ctx: DtlsContext; onData: proc (\n    sess: DtlsSession; data: openArray[byte]) {.closure.} = nil;\n            onHandshakeDone: proc (sess: DtlsSession) {.closure.} = nil;\n            onClose: proc (sess: DtlsSession) {.closure.} = nil;\n            onError: proc (sess: DtlsSession; msg: string) {.closure.} = nil;\n            config = defaultDtlsConfig()): DtlsSession		668
-nimgrp	close	powpow/net/dtls.html#close-procs-all	proc		294
-nimgrp	send	powpow/net/dtls.html#send-procs-all	proc		349
+nim	DtlsContext	powpow/net/dtls.html#DtlsContext	type DtlsContext		69
+nim	DtlsSession	powpow/net/dtls.html#DtlsSession	type DtlsSession		76
+nim	DtlsServer	powpow/net/dtls.html#DtlsServer	type DtlsServer		91
+nim	DtlsError	powpow/net/dtls.html#DtlsError	object DtlsError		105
+nim	DtlsMtuDefault	powpow/net/dtls.html#DtlsMtuDefault	const DtlsMtuDefault		110
+nim	DtlsMaxChunk	powpow/net/dtls.html#DtlsMaxChunk	const DtlsMaxChunk		111
+nim	DtlsMaxSessionsDefault	powpow/net/dtls.html#DtlsMaxSessionsDefault	const DtlsMaxSessionsDefault		112
+nim	DtlsHandshakeTimeoutDefaultMs	powpow/net/dtls.html#DtlsHandshakeTimeoutDefaultMs	const DtlsHandshakeTimeoutDefaultMs		113
+nim	DtlsIdleTimeoutDefaultMs	powpow/net/dtls.html#DtlsIdleTimeoutDefaultMs	const DtlsIdleTimeoutDefaultMs		114
+nim	DtlsSweepIntervalDefaultMs	powpow/net/dtls.html#DtlsSweepIntervalDefaultMs	const DtlsSweepIntervalDefaultMs		115
+nim	defaultDtlsConfig	powpow/net/dtls.html#defaultDtlsConfig	proc defaultDtlsConfig(cookieExchange = true): DtlsConfig		117
+nim	peerAddrStr	powpow/net/dtls.html#peerAddrStr,DtlsSession	proc peerAddrStr(sess: DtlsSession): string		163
+nim	close	powpow/net/dtls.html#close,DtlsSession	proc close(sess: DtlsSession)		323
+nim	send	powpow/net/dtls.html#send,DtlsSession,openArray[byte]	proc send(sess: DtlsSession; data: openArray[byte]): int		378
+nim	send	powpow/net/dtls.html#send,DtlsSession,string	proc send(sess: DtlsSession; data: string): int		411
+nim	newServerDtlsContext	powpow/net/dtls.html#newServerDtlsContext,string,string	proc newServerDtlsContext(certFile, keyFile: string; cookieExchange = true): DtlsContext		578
+nim	newClientDtlsContext	powpow/net/dtls.html#newClientDtlsContext	proc newClientDtlsContext(verifyPeer = false): DtlsContext		618
+nim	setDtlsSessionCache	powpow/net/dtls.html#setDtlsSessionCache,DtlsContext,bool	proc setDtlsSessionCache(ctx: DtlsContext; on: bool = true)		640
+nim	setDtlsSessionTimeout	powpow/net/dtls.html#setDtlsSessionTimeout,DtlsContext,int	proc setDtlsSessionTimeout(ctx: DtlsContext; secs: int)		663
+nim	setDtlsSessionIdContext	powpow/net/dtls.html#setDtlsSessionIdContext,DtlsContext,string	proc setDtlsSessionIdContext(ctx: DtlsContext; appId: string)		672
+nim	setDtlsMtu	powpow/net/dtls.html#setDtlsMtu,DtlsServer,int	proc setDtlsMtu(srv: DtlsServer; mtu: int)		685
+nim	setDtlsMtu	powpow/net/dtls.html#setDtlsMtu,DtlsSession,int	proc setDtlsMtu(sess: DtlsSession; mtu: int)		696
+nim	dtlsSessionReused	powpow/net/dtls.html#dtlsSessionReused,DtlsSession	proc dtlsSessionReused(sess: DtlsSession): bool		706
+nim	newDtlsServer	powpow/net/dtls.html#newDtlsServer,Loop,string,int,DtlsContext,proc(DtlsSession,openArray[byte]),proc(DtlsSession),proc(DtlsSession),proc(DtlsSession,string)	proc newDtlsServer(loop: Loop; address: string; port: int; ctx: DtlsContext; onData: proc (\n    sess: DtlsSession; data: openArray[byte]) {.closure.};\n              onHandshakeDone: proc (sess: DtlsSession) {.closure.} = nil;\n              onClose: proc (sess: DtlsSession) {.closure.} = nil;\n              onError: proc (sess: DtlsSession; msg: string) {.closure.} = nil;\n              config = defaultDtlsConfig()): DtlsServer		715
+nim	sessionCount	powpow/net/dtls.html#sessionCount,DtlsServer	proc sessionCount(srv: DtlsServer): int		748
+nim	close	powpow/net/dtls.html#close,DtlsServer	proc close(srv: DtlsServer)		752
+nim	sendTo	powpow/net/dtls.html#sendTo,DtlsServer,string,openArray[byte]	proc sendTo(srv: DtlsServer; peerKey: string; data: openArray[byte]): int		764
+nim	connectDtls	powpow/net/dtls.html#connectDtls,Loop,string,int,DtlsContext,proc(DtlsSession,openArray[byte]),proc(DtlsSession),proc(DtlsSession),proc(DtlsSession,string)	proc connectDtls(loop: Loop; address: string; port: int; ctx: DtlsContext; onData: proc (\n    sess: DtlsSession; data: openArray[byte]) {.closure.} = nil;\n            onHandshakeDone: proc (sess: DtlsSession) {.closure.} = nil;\n            onClose: proc (sess: DtlsSession) {.closure.} = nil;\n            onError: proc (sess: DtlsSession; msg: string) {.closure.} = nil;\n            config = defaultDtlsConfig()): DtlsSession		773
+nimgrp	close	powpow/net/dtls.html#close-procs-all	proc		323
+nimgrp	send	powpow/net/dtls.html#send-procs-all	proc		378
+nimgrp	setdtlsmtu	powpow/net/dtls.html#setDtlsMtu-procs-all	proc		685

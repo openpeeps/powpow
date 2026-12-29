@@ -1,0 +1,138 @@
+nimTitle	httpreverseproxy	powpow/proto/httpreverseproxy.html	module powpow/proto/httpreverseproxy		0
+nim	LbRoundRobin	powpow/proto/httpreverseproxy.html#LbRoundRobin	LbPolicy.LbRoundRobin		97
+nim	LbLeastConn	powpow/proto/httpreverseproxy.html#LbLeastConn	LbPolicy.LbLeastConn		97
+nim	LbIpHash	powpow/proto/httpreverseproxy.html#LbIpHash	LbPolicy.LbIpHash		97
+nim	LbPolicy	powpow/proto/httpreverseproxy.html#LbPolicy	enum LbPolicy		97
+nim	RTransport	powpow/proto/httpreverseproxy.html#RTransport	RetryReason.RTransport		104
+nim	RTimeout	powpow/proto/httpreverseproxy.html#RTimeout	RetryReason.RTimeout		104
+nim	R500	powpow/proto/httpreverseproxy.html#R500	RetryReason.R500		104
+nim	R502	powpow/proto/httpreverseproxy.html#R502	RetryReason.R502		104
+nim	R503	powpow/proto/httpreverseproxy.html#R503	RetryReason.R503		104
+nim	R504	powpow/proto/httpreverseproxy.html#R504	RetryReason.R504		104
+nim	RetryReason	powpow/proto/httpreverseproxy.html#RetryReason	enum RetryReason		104
+nim	RetryPolicy	powpow/proto/httpreverseproxy.html#RetryPolicy	object RetryPolicy		112
+nim	HUp	powpow/proto/httpreverseproxy.html#HUp	HeaderDir.HUp		117
+nim	HDown	powpow/proto/httpreverseproxy.html#HDown	HeaderDir.HDown		117
+nim	HeaderDir	powpow/proto/httpreverseproxy.html#HeaderDir	enum HeaderDir		117
+nim	HSet	powpow/proto/httpreverseproxy.html#HSet	HeaderAction.HSet		121
+nim	HAdd	powpow/proto/httpreverseproxy.html#HAdd	HeaderAction.HAdd		121
+nim	HRemove	powpow/proto/httpreverseproxy.html#HRemove	HeaderAction.HRemove		121
+nim	HeaderAction	powpow/proto/httpreverseproxy.html#HeaderAction	enum HeaderAction		121
+nim	ProxyHeaderRule	powpow/proto/httpreverseproxy.html#ProxyHeaderRule	object ProxyHeaderRule		126
+nim	ProxyMatch	powpow/proto/httpreverseproxy.html#ProxyMatch	object ProxyMatch		132
+nim	ProxyRewrite	powpow/proto/httpreverseproxy.html#ProxyRewrite	object ProxyRewrite		144
+nim	ProxyContinue	powpow/proto/httpreverseproxy.html#ProxyContinue	ProxyVerdict.ProxyContinue		153
+nim	ProxyResponded	powpow/proto/httpreverseproxy.html#ProxyResponded	ProxyVerdict.ProxyResponded		153
+nim	ProxyVerdict	powpow/proto/httpreverseproxy.html#ProxyVerdict	enum ProxyVerdict		153
+nim	ProxyRoute	powpow/proto/httpreverseproxy.html#ProxyRoute	type ProxyRoute		157
+nim	ProxyBeforeHook	powpow/proto/httpreverseproxy.html#ProxyBeforeHook	type ProxyBeforeHook		181
+nim	ProxyAfterHook	powpow/proto/httpreverseproxy.html#ProxyAfterHook	type ProxyAfterHook		187
+nim	ProxyLogEntry	powpow/proto/httpreverseproxy.html#ProxyLogEntry	object ProxyLogEntry		193
+nim	ProxyAccessLog	powpow/proto/httpreverseproxy.html#ProxyAccessLog	type ProxyAccessLog		204
+nim	Upstream	powpow/proto/httpreverseproxy.html#Upstream	object Upstream		206
+nim	HttpReverseProxy	powpow/proto/httpreverseproxy.html#HttpReverseProxy	type HttpReverseProxy		218
+nim	DefaultProxyMaxFails	powpow/proto/httpreverseproxy.html#DefaultProxyMaxFails	const DefaultProxyMaxFails		253
+nim	DefaultProxyCooldownMs	powpow/proto/httpreverseproxy.html#DefaultProxyCooldownMs	const DefaultProxyCooldownMs		254
+nim	DefaultProxyTimeoutMs	powpow/proto/httpreverseproxy.html#DefaultProxyTimeoutMs	const DefaultProxyTimeoutMs		255
+nim	DefaultProxyMaxBody	powpow/proto/httpreverseproxy.html#DefaultProxyMaxBody	const DefaultProxyMaxBody		256
+nim	DefaultProxyMaxIdlePerHost	powpow/proto/httpreverseproxy.html#DefaultProxyMaxIdlePerHost	const DefaultProxyMaxIdlePerHost		257
+nim	DefaultProxyMaxIdleTotal	powpow/proto/httpreverseproxy.html#DefaultProxyMaxIdleTotal	const DefaultProxyMaxIdleTotal		261
+nim	pickUpstream	powpow/proto/httpreverseproxy.html#pickUpstream,HttpReverseProxy,int64	proc pickUpstream(px: HttpReverseProxy; nowMs: int64): int		372
+nim	pickUpstreamForIp	powpow/proto/httpreverseproxy.html#pickUpstreamForIp,HttpReverseProxy,string,int64	proc pickUpstreamForIp(px: HttpReverseProxy; clientIp: string; nowMs: int64): int		378
+nim	pickRouteUpstream	powpow/proto/httpreverseproxy.html#pickRouteUpstream,ProxyRoute,int64	proc pickRouteUpstream(route: ProxyRoute; nowMs: int64): int		385
+nim	pickRouteUpstreamForIp	powpow/proto/httpreverseproxy.html#pickRouteUpstreamForIp,ProxyRoute,string,int64	proc pickRouteUpstreamForIp(route: ProxyRoute; clientIp: string; nowMs: int64): int		389
+nim	settleUpstream	powpow/proto/httpreverseproxy.html#settleUpstream,HttpReverseProxy,int,HttpCode	proc settleUpstream(px: HttpReverseProxy; ui: int; code: HttpCode)		394
+nim	settleUpstreamErr	powpow/proto/httpreverseproxy.html#settleUpstreamErr,HttpReverseProxy,int	proc settleUpstreamErr(px: HttpReverseProxy; ui: int)		405
+nim	settleUpstreamAbort	powpow/proto/httpreverseproxy.html#settleUpstreamAbort,HttpReverseProxy,int	proc settleUpstreamAbort(px: HttpReverseProxy; ui: int)		412
+nim	settleRouteUpstream	powpow/proto/httpreverseproxy.html#settleRouteUpstream,ProxyRoute,int,HttpCode	proc settleRouteUpstream(route: ProxyRoute; ui: int; code: HttpCode)		419
+nim	settleRouteUpstreamErr	powpow/proto/httpreverseproxy.html#settleRouteUpstreamErr,ProxyRoute,int	proc settleRouteUpstreamErr(route: ProxyRoute; ui: int)		429
+nim	settleRouteUpstreamAbort	powpow/proto/httpreverseproxy.html#settleRouteUpstreamAbort,ProxyRoute,int	proc settleRouteUpstreamAbort(route: ProxyRoute; ui: int)		434
+nim	nginxRetryOn	powpow/proto/httpreverseproxy.html#nginxRetryOn	proc nginxRetryOn(): set[RetryReason]		440
+nim	routeMatches	powpow/proto/httpreverseproxy.html#routeMatches,ProxyRoute,string,string,HttpMethod,HttpRequest	proc routeMatches(route: ProxyRoute; host, path: string; meth: HttpMethod;\n             req: HttpRequest): bool		484
+nim	matchRoute	powpow/proto/httpreverseproxy.html#matchRoute,HttpReverseProxy,HttpRequest	proc matchRoute(px: HttpReverseProxy; req: HttpRequest): ProxyRoute		513
+nim	applyRewrite	powpow/proto/httpreverseproxy.html#applyRewrite,string,ProxyRewrite	proc applyRewrite(pathAndQuery: string; rw: ProxyRewrite): string		523
+nim	redirectTarget	powpow/proto/httpreverseproxy.html#redirectTarget,string,ProxyRewrite	proc redirectTarget(originalPathAndQuery: string; rw: ProxyRewrite): string		546
+nim	applyUpRules	powpow/proto/httpreverseproxy.html#applyUpRules,seq[],openArray[ProxyHeaderRule]	proc applyUpRules(headers: var seq[(string, string)];\n             rules: openArray[ProxyHeaderRule])		557
+nim	applyDownRules	powpow/proto/httpreverseproxy.html#applyDownRules,HttpResponse,openArray[ProxyHeaderRule]	proc applyDownRules(res: HttpResponse; rules: openArray[ProxyHeaderRule])		578
+nim	isWsUpgrade	powpow/proto/httpreverseproxy.html#isWsUpgrade,HttpRequest	proc isWsUpgrade(req: HttpRequest): bool		606
+nim	sizeProxyPool	powpow/proto/httpreverseproxy.html#sizeProxyPool,HttpReverseProxy	proc sizeProxyPool(px: HttpReverseProxy)		1359
+nim	newReverseProxy	powpow/proto/httpreverseproxy.html#newReverseProxy,Loop	proc newReverseProxy(loop: Loop): HttpReverseProxy		1366
+nim	newReverseProxy	powpow/proto/httpreverseproxy.html#newReverseProxy	proc newReverseProxy(): HttpReverseProxy		1392
+nim	newReverseProxy	powpow/proto/httpreverseproxy.html#newReverseProxy,string,int,Loop	proc newReverseProxy(upstreamHost: string; upstreamPort: int; loop: Loop = nil): HttpReverseProxy		1398
+nim	addUpstream	powpow/proto/httpreverseproxy.html#addUpstream,HttpReverseProxy,string,int,int,bool	proc addUpstream(px: HttpReverseProxy; host: string; port: int; weight: int = 1;\n            tls: bool = false)		1435
+nim	setLB	powpow/proto/httpreverseproxy.html#setLB,HttpReverseProxy,LbPolicy	proc setLB(px: HttpReverseProxy; policy: LbPolicy)		1448
+nim	setHealthPolicy	powpow/proto/httpreverseproxy.html#setHealthPolicy,HttpReverseProxy,int,int64	proc setHealthPolicy(px: HttpReverseProxy; maxFails: int; cooldownMs: int64)		1452
+nim	setTimeouts	powpow/proto/httpreverseproxy.html#setTimeouts,HttpReverseProxy,int,int,int	proc setTimeouts(px: HttpReverseProxy; connectMs, readMs, totalMs: int)		1459
+nim	setMaxBodySize	powpow/proto/httpreverseproxy.html#setMaxBodySize,HttpReverseProxy,int	proc setMaxBodySize(px: HttpReverseProxy; bytes: int)		1466
+nim	setPoolSizes	powpow/proto/httpreverseproxy.html#setPoolSizes,HttpReverseProxy,int,int	proc setPoolSizes(px: HttpReverseProxy; maxIdlePerHost, maxIdleTotal: int)		1471
+nim	setVia	powpow/proto/httpreverseproxy.html#setVia,HttpReverseProxy,string	proc setVia(px: HttpReverseProxy; value: string)		1479
+nim	setActiveHealth	powpow/proto/httpreverseproxy.html#setActiveHealth,HttpReverseProxy,string,int	proc setActiveHealth(px: HttpReverseProxy; path: string; intervalMs: int)		1483
+nim	setTlsContext	powpow/proto/httpreverseproxy.html#setTlsContext,HttpReverseProxy,SslContext	proc setTlsContext(px: HttpReverseProxy; ctx: SslContext)		1497
+nim	setUpstreamTlsContext	powpow/proto/httpreverseproxy.html#setUpstreamTlsContext,HttpReverseProxy,SslContext	proc setUpstreamTlsContext(px: HttpReverseProxy; ctx: SslContext)		1501
+nim	setFrontendTls	powpow/proto/httpreverseproxy.html#setFrontendTls,HttpReverseProxy,string,string	proc setFrontendTls(px: HttpReverseProxy; certFile, keyFile: string)		1505
+nim	newProxyRoute	powpow/proto/httpreverseproxy.html#newProxyRoute,string,string,string,string,string,set[HttpMethod],string,string	proc newProxyRoute(name: string; hostExact = ""; hostSuffix = ""; pathPrefix = "";\n              pathExact = ""; methods: set[HttpMethod] = {}; headerName = "";\n              headerValue = ""): ProxyRoute		1513
+nim	addRoute	powpow/proto/httpreverseproxy.html#addRoute,HttpReverseProxy,ProxyRoute	proc addRoute(px: HttpReverseProxy; route: ProxyRoute)		1532
+nim	removeRoute	powpow/proto/httpreverseproxy.html#removeRoute,HttpReverseProxy,string	proc removeRoute(px: HttpReverseProxy; name: string): bool		1539
+nim	clearRoutes	powpow/proto/httpreverseproxy.html#clearRoutes,HttpReverseProxy	proc clearRoutes(px: HttpReverseProxy)		1547
+nim	addUpstream	powpow/proto/httpreverseproxy.html#addUpstream,ProxyRoute,string,int,int,bool	proc addUpstream(route: ProxyRoute; host: string; port: int; weight: int = 1;\n            tls: bool = false)		1551
+nim	setLB	powpow/proto/httpreverseproxy.html#setLB,ProxyRoute,LbPolicy	proc setLB(route: ProxyRoute; policy: LbPolicy)		1562
+nim	setHealthPolicy	powpow/proto/httpreverseproxy.html#setHealthPolicy,ProxyRoute,int,int64	proc setHealthPolicy(route: ProxyRoute; maxFails: int; cooldownMs: int64)		1565
+nim	setTimeouts	powpow/proto/httpreverseproxy.html#setTimeouts,ProxyRoute,int,int,int	proc setTimeouts(route: ProxyRoute; connectMs, readMs, totalMs: int)		1569
+nim	setRetryPolicy	powpow/proto/httpreverseproxy.html#setRetryPolicy,ProxyRoute,int,set[RetryReason]	proc setRetryPolicy(route: ProxyRoute; attempts: int;\n               retryOn: set[RetryReason] = nginxRetryOn())		1574
+nim	setActiveHealth	powpow/proto/httpreverseproxy.html#setActiveHealth,ProxyRoute,string	proc setActiveHealth(route: ProxyRoute; path: string)		1580
+nim	setWsPassthrough	powpow/proto/httpreverseproxy.html#setWsPassthrough,ProxyRoute,bool	proc setWsPassthrough(route: ProxyRoute; enabled: bool)		1584
+nim	setBefore	powpow/proto/httpreverseproxy.html#setBefore,ProxyRoute,ProxyBeforeHook	proc setBefore(route: ProxyRoute; hook: ProxyBeforeHook)		1587
+nim	setAfter	powpow/proto/httpreverseproxy.html#setAfter,ProxyRoute,ProxyAfterHook	proc setAfter(route: ProxyRoute; hook: ProxyAfterHook)		1590
+nim	headerUpSet	powpow/proto/httpreverseproxy.html#headerUpSet,ProxyRoute,string,string	proc headerUpSet(route: ProxyRoute; name, value: string)		1593
+nim	headerUpAdd	powpow/proto/httpreverseproxy.html#headerUpAdd,ProxyRoute,string,string	proc headerUpAdd(route: ProxyRoute; name, value: string)		1597
+nim	headerUpRemove	powpow/proto/httpreverseproxy.html#headerUpRemove,ProxyRoute,string	proc headerUpRemove(route: ProxyRoute; name: string)		1601
+nim	headerDownSet	powpow/proto/httpreverseproxy.html#headerDownSet,ProxyRoute,string,string	proc headerDownSet(route: ProxyRoute; name, value: string)		1604
+nim	headerDownAdd	powpow/proto/httpreverseproxy.html#headerDownAdd,ProxyRoute,string,string	proc headerDownAdd(route: ProxyRoute; name, value: string)		1608
+nim	headerDownRemove	powpow/proto/httpreverseproxy.html#headerDownRemove,ProxyRoute,string	proc headerDownRemove(route: ProxyRoute; name: string)		1612
+nim	setRewrite	powpow/proto/httpreverseproxy.html#setRewrite,ProxyRoute,string,string,string	proc setRewrite(route: ProxyRoute; stripPrefix = ""; addPrefix = ""; setPath = "")		1616
+nim	setRedirect	powpow/proto/httpreverseproxy.html#setRedirect,ProxyRoute,int,string	proc setRedirect(route: ProxyRoute; code: int; target: string)		1622
+nim	setRetryPolicy	powpow/proto/httpreverseproxy.html#setRetryPolicy,HttpReverseProxy,int,set[RetryReason]	proc setRetryPolicy(px: HttpReverseProxy; attempts: int;\n               retryOn: set[RetryReason] = nginxRetryOn())		1632
+nim	setNginxRetry	powpow/proto/httpreverseproxy.html#setNginxRetry,HttpReverseProxy,int	proc setNginxRetry(px: HttpReverseProxy; attempts: int)		1638
+nim	setWsPassthrough	powpow/proto/httpreverseproxy.html#setWsPassthrough,HttpReverseProxy,bool	proc setWsPassthrough(px: HttpReverseProxy; enabled: bool)		1643
+nim	headerUpSet	powpow/proto/httpreverseproxy.html#headerUpSet,HttpReverseProxy,string,string	proc headerUpSet(px: HttpReverseProxy; name, value: string)		1646
+nim	headerUpAdd	powpow/proto/httpreverseproxy.html#headerUpAdd,HttpReverseProxy,string,string	proc headerUpAdd(px: HttpReverseProxy; name, value: string)		1650
+nim	headerUpRemove	powpow/proto/httpreverseproxy.html#headerUpRemove,HttpReverseProxy,string	proc headerUpRemove(px: HttpReverseProxy; name: string)		1654
+nim	headerDownSet	powpow/proto/httpreverseproxy.html#headerDownSet,HttpReverseProxy,string,string	proc headerDownSet(px: HttpReverseProxy; name, value: string)		1657
+nim	headerDownAdd	powpow/proto/httpreverseproxy.html#headerDownAdd,HttpReverseProxy,string,string	proc headerDownAdd(px: HttpReverseProxy; name, value: string)		1661
+nim	headerDownRemove	powpow/proto/httpreverseproxy.html#headerDownRemove,HttpReverseProxy,string	proc headerDownRemove(px: HttpReverseProxy; name: string)		1665
+nim	setBeforeAll	powpow/proto/httpreverseproxy.html#setBeforeAll,HttpReverseProxy,ProxyBeforeHook	proc setBeforeAll(px: HttpReverseProxy; hook: ProxyBeforeHook)		1669
+nim	setAfterAll	powpow/proto/httpreverseproxy.html#setAfterAll,HttpReverseProxy,ProxyAfterHook	proc setAfterAll(px: HttpReverseProxy; hook: ProxyAfterHook)		1672
+nim	setAccessLog	powpow/proto/httpreverseproxy.html#setAccessLog,HttpReverseProxy,ProxyAccessLog	proc setAccessLog(px: HttpReverseProxy; cb: ProxyAccessLog)		1675
+nim	removeUpstream	powpow/proto/httpreverseproxy.html#removeUpstream,HttpReverseProxy,string,int	proc removeUpstream(px: HttpReverseProxy; host: string; port: int): bool		1687
+nim	pauseUpstream	powpow/proto/httpreverseproxy.html#pauseUpstream,HttpReverseProxy,string,int	proc pauseUpstream(px: HttpReverseProxy; host: string; port: int): bool		1694
+nim	resumeUpstream	powpow/proto/httpreverseproxy.html#resumeUpstream,HttpReverseProxy,string,int	proc resumeUpstream(px: HttpReverseProxy; host: string; port: int): bool		1701
+nim	removeUpstream	powpow/proto/httpreverseproxy.html#removeUpstream,ProxyRoute,string,int	proc removeUpstream(route: ProxyRoute; host: string; port: int): bool		1710
+nim	pauseUpstream	powpow/proto/httpreverseproxy.html#pauseUpstream,ProxyRoute,string,int	proc pauseUpstream(route: ProxyRoute; host: string; port: int): bool		1717
+nim	resumeUpstream	powpow/proto/httpreverseproxy.html#resumeUpstream,ProxyRoute,string,int	proc resumeUpstream(route: ProxyRoute; host: string; port: int): bool		1724
+nim	getLoop	powpow/proto/httpreverseproxy.html#getLoop,HttpReverseProxy	proc getLoop(px: HttpReverseProxy): Loop		1735
+nim	run	powpow/proto/httpreverseproxy.html#run,HttpReverseProxy	proc run(px: HttpReverseProxy)		1739
+nim	listen	powpow/proto/httpreverseproxy.html#listen,HttpReverseProxy,string,int	proc listen(px: HttpReverseProxy; address: string; port: int)		1743
+nim	start	powpow/proto/httpreverseproxy.html#start,HttpReverseProxy,Port	proc start(px: HttpReverseProxy; port: Port)		1748
+nim	start	powpow/proto/httpreverseproxy.html#start,HttpReverseProxy,varargs[Port]	proc start(px: HttpReverseProxy; ports: varargs[Port])		1753
+nim	start	powpow/proto/httpreverseproxy.html#start,HttpReverseProxy,string,varargs[Port]	proc start(px: HttpReverseProxy; address: string; ports: varargs[Port])		1761
+nim	drain	powpow/proto/httpreverseproxy.html#drain,HttpReverseProxy,int,DrainCallback	proc drain(px: HttpReverseProxy; timeoutMs = 30000; onDrained: DrainCallback = nil)		1769
+nim	close	powpow/proto/httpreverseproxy.html#close,HttpReverseProxy	proc close(px: HttpReverseProxy)		1776
+nim	stop	powpow/proto/httpreverseproxy.html#stop,HttpReverseProxy	proc stop(px: HttpReverseProxy)		1791
+nimgrp	sethealthpolicy	powpow/proto/httpreverseproxy.html#setHealthPolicy-procs-all	proc		1452
+nimgrp	headerupset	powpow/proto/httpreverseproxy.html#headerUpSet-procs-all	proc		1593
+nimgrp	headerdownremove	powpow/proto/httpreverseproxy.html#headerDownRemove-procs-all	proc		1612
+nimgrp	setwspassthrough	powpow/proto/httpreverseproxy.html#setWsPassthrough-procs-all	proc		1584
+nimgrp	addupstream	powpow/proto/httpreverseproxy.html#addUpstream-procs-all	proc		1435
+nimgrp	setlb	powpow/proto/httpreverseproxy.html#setLB-procs-all	proc		1448
+nimgrp	headerupremove	powpow/proto/httpreverseproxy.html#headerUpRemove-procs-all	proc		1601
+nimgrp	resumeupstream	powpow/proto/httpreverseproxy.html#resumeUpstream-procs-all	proc		1701
+nimgrp	newreverseproxy	powpow/proto/httpreverseproxy.html#newReverseProxy-procs-all	proc		1366
+nimgrp	setactivehealth	powpow/proto/httpreverseproxy.html#setActiveHealth-procs-all	proc		1483
+nimgrp	settimeouts	powpow/proto/httpreverseproxy.html#setTimeouts-procs-all	proc		1459
+nimgrp	headerupadd	powpow/proto/httpreverseproxy.html#headerUpAdd-procs-all	proc		1597
+nimgrp	headerdownadd	powpow/proto/httpreverseproxy.html#headerDownAdd-procs-all	proc		1608
+nimgrp	pauseupstream	powpow/proto/httpreverseproxy.html#pauseUpstream-procs-all	proc		1694
+nimgrp	removeupstream	powpow/proto/httpreverseproxy.html#removeUpstream-procs-all	proc		1687
+nimgrp	setretrypolicy	powpow/proto/httpreverseproxy.html#setRetryPolicy-procs-all	proc		1574
+nimgrp	start	powpow/proto/httpreverseproxy.html#start-procs-all	proc		1748
+nimgrp	headerdownset	powpow/proto/httpreverseproxy.html#headerDownSet-procs-all	proc		1604

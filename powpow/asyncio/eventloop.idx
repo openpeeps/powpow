@@ -1,0 +1,13 @@
+nimTitle	eventloop	powpow/asyncio/eventloop.html	module powpow/asyncio/eventloop		0
+nim	getDefaultLoop	powpow/asyncio/eventloop.html#getDefaultLoop	proc getDefaultLoop(): Loop		31
+nim	setDefaultLoop	powpow/asyncio/eventloop.html#setDefaultLoop,Loop	proc setDefaultLoop(loop: Loop)		38
+nim	resolveLoop	powpow/asyncio/eventloop.html#resolveLoop,Loop	proc resolveLoop(loop: Loop = nil): Loop		43
+nim	pumpOnce	powpow/asyncio/eventloop.html#pumpOnce,Loop,int	proc pumpOnce(loop: Loop = nil; timeoutMs: int = -1)		47
+nim	runUntilComplete	powpow/asyncio/eventloop.html#runUntilComplete,Future[T],Loop	proc runUntilComplete[T](fut: Future[T]; loop: Loop = nil): T		52
+nim	runMain	powpow/asyncio/eventloop.html#runMain,Future[T],Loop	proc runMain[T](main: Future[T]; loop: Loop = nil): T		79
+nim	completeThreadsafe	powpow/asyncio/eventloop.html#completeThreadsafe,Loop,Future[void]	proc completeThreadsafe(loop: Loop; fut: Future[void])		88
+nim	completeThreadsafe	powpow/asyncio/eventloop.html#completeThreadsafe,Loop,Future[T],T	proc completeThreadsafe[T](loop: Loop; fut: Future[T]; val: T)		154
+nim	failThreadsafe	powpow/asyncio/eventloop.html#failThreadsafe,Loop,Future[T],string	proc failThreadsafe[T](loop: Loop; fut: Future[T]; msg: string)		198
+nim	stopLoop	powpow/asyncio/eventloop.html#stopLoop,Loop	proc stopLoop(loop: Loop = nil)		213
+nim	closeLoop	powpow/asyncio/eventloop.html#closeLoop,Loop	proc closeLoop(loop: Loop = nil)		216
+nimgrp	completethreadsafe	powpow/asyncio/eventloop.html#completeThreadsafe-procs-all	proc		88

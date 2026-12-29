@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -73,12 +73,16 @@
   idleTimeoutMs*: int        ## Reap active sessions idle this long (default 120s).
   mtu*: int                  ## Link MTU hint for record sizing (default 1400).
   cookieExchange*: bool      ## Server: require HelloVerifyRequest cookie (default true).
-  sweepIntervalMs*: int      ## Sweeper period (default 5000ms).">DtlsConfig</a></li>
-<li><a class="reference" href="#DtlsContext" title="DtlsContext = ref object">DtlsContext</a></li>
+  sweepIntervalMs*: int      ## Sweeper period (default 5000ms).
+  retryMinMs*: int           ## Retransmit timer floor (default 1ms).
+  retryMaxMs*: int           ## Retransmit timer ceiling (default 60s).">DtlsConfig</a></li>
+<li><a class="reference" href="#DtlsContext" title="DtlsContext = ref object
+  resumption*: bool          ## Client auto-carry latest session (setDtlsSessionCache).">DtlsContext</a></li>
 <li><a class="reference" href="#DtlsError" title="DtlsError = object of CatchableError">DtlsError</a></li>
 <li><a class="reference" href="#DtlsRole" title="DtlsRole = enum
   DtlsServerRole, DtlsClientRole">DtlsRole</a></li>
 <li><a class="reference" href="#DtlsServer" title="DtlsServer = ref object
+  config*: DtlsConfig
   handshakes*: int
   onDataCb*: proc (sess: DtlsSession; data: openArray[byte]) {.closure.}
   onHandshakeDoneCb*: proc (sess: DtlsSession) {.closure.}
@@ -134,6 +138,10 @@
   <li><a class="reference" href="#defaultDtlsConfig" title="defaultDtlsConfig(cookieExchange = true): DtlsConfig">defaultDtlsConfig(cookieExchange = true): DtlsConfig</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">dtlsSessionReused
+  <li><a class="reference" href="#dtlsSessionReused%2CDtlsSession" title="dtlsSessionReused(sess: DtlsSession): bool">dtlsSessionReused(sess: DtlsSession): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">newClientDtlsContext
   <li><a class="reference" href="#newClientDtlsContext" title="newClientDtlsContext(verifyPeer = false): DtlsContext">newClientDtlsContext(verifyPeer = false): DtlsContext</a></li>
 
@@ -171,6 +179,23 @@
 </ul>
 <ul class="simple nested-toc-section">sessionCount
   <li><a class="reference" href="#sessionCount%2CDtlsServer" title="sessionCount(srv: DtlsServer): int">sessionCount(srv: DtlsServer): int</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setDtlsMtu
+  <li><a class="reference" href="#setDtlsMtu%2CDtlsSession%2Cint" title="setDtlsMtu(sess: DtlsSession; mtu: int)">setDtlsMtu(sess: DtlsSession; mtu: int)</a></li>
+<li><a class="reference" href="#setDtlsMtu%2CDtlsServer%2Cint" title="setDtlsMtu(srv: DtlsServer; mtu: int)">setDtlsMtu(srv: DtlsServer; mtu: int)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setDtlsSessionCache
+  <li><a class="reference" href="#setDtlsSessionCache%2CDtlsContext%2Cbool" title="setDtlsSessionCache(ctx: DtlsContext; on: bool = true)">setDtlsSessionCache(ctx: DtlsContext; on: bool = true)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setDtlsSessionIdContext
+  <li><a class="reference" href="#setDtlsSessionIdContext%2CDtlsContext%2Cstring" title="setDtlsSessionIdContext(ctx: DtlsContext; appId: string)">setDtlsSessionIdContext(ctx: DtlsContext; appId: string)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setDtlsSessionTimeout
+  <li><a class="reference" href="#setDtlsSessionTimeout%2CDtlsContext%2Cint" title="setDtlsSessionTimeout(ctx: DtlsContext; secs: int)">setDtlsSessionTimeout(ctx: DtlsContext; secs: int)</a></li>
 
 </ul>
 
@@ -214,7 +239,9 @@
   <span class="Identifier">idleTimeoutMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>        <span class="Comment">## Reap active sessions idle this long (default 120s).</span>
   <span class="Identifier">mtu</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>                  <span class="Comment">## Link MTU hint for record sizing (default 1400).</span>
   <span class="Identifier">cookieExchange</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>      <span class="Comment">## Server: require HelloVerifyRequest cookie (default true).</span>
-  <span class="Identifier">sweepIntervalMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>      <span class="Comment">## Sweeper period (default 5000ms).</span></pre></dt>
+  <span class="Identifier">sweepIntervalMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>      <span class="Comment">## Sweeper period (default 5000ms).</span>
+  <span class="Identifier">retryMinMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>           <span class="Comment">## Retransmit timer floor (default 1ms).</span>
+  <span class="Identifier">retryMaxMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>           <span class="Comment">## Retransmit timer ceiling (default 60s).</span></pre></dt>
   <dd>
     
     
@@ -222,7 +249,8 @@
   </dd>
 </div>
 <div id="DtlsContext">
-  <dt><pre><a href="#DtlsContext"><span class="Identifier">DtlsContext</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span></pre></dt>
+  <dt><pre><a href="#DtlsContext"><span class="Identifier">DtlsContext</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">resumption</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>          <span class="Comment">## Client auto-carry latest session (setDtlsSessionCache).</span></pre></dt>
   <dd>
     
     
@@ -248,6 +276,7 @@
 </div>
 <div id="DtlsServer">
   <dt><pre><a href="#DtlsServer"><span class="Identifier">DtlsServer</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">config</span><span class="Operator">*</span><span class="Other">:</span> <a href="#DtlsConfig"><span class="Identifier">DtlsConfig</span></a>
   <span class="Identifier">handshakes</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
   <span class="Identifier">onDataCb</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}
   <span class="Identifier">onHandshakeDoneCb</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.}
@@ -340,8 +369,8 @@
   <dl class="item">
     <div id="close-procs-all">
   <div id="close,DtlsSession">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CDtlsSession"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
-                                <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CDtlsSession"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span> <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                                <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Tear the session down: notify, free OpenSSL state, drop from the table.</p>
@@ -369,7 +398,7 @@
                  <span class="Identifier">onClose</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span> <span class="Identifier">onError</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span>
     <span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">;</span> <span class="Identifier">msg</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                  <span class="Identifier">config</span> <span class="Other">=</span> <span class="Identifier">defaultDtlsConfig</span><span class="Other">(</span><span class="Other">)</span><span class="Other">)</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -386,6 +415,18 @@
   <dd>
     
     
+    
+  </dd>
+</div>
+
+</div>
+<div id="dtlsSessionReused-procs-all">
+  <div id="dtlsSessionReused,DtlsSession">
+  <dt><pre><span class="Keyword">proc</span> <a href="#dtlsSessionReused%2CDtlsSession"><span class="Identifier">dtlsSessionReused</span></a><span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    True when this session resumed a cached session.
     
   </dd>
 </div>
@@ -411,7 +452,7 @@
                    <span class="Identifier">onClose</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span> <span class="Identifier">onError</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span>
     <span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">;</span> <span class="Identifier">msg</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.} <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">;</span>
                    <span class="Identifier">config</span> <span class="Other">=</span> <span class="Identifier">defaultDtlsConfig</span><span class="Other">(</span><span class="Other">)</span><span class="Other">)</span><span class="Other">:</span> <a href="#DtlsServer"><span class="Identifier">DtlsServer</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span>
     <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -449,7 +490,7 @@
 <div id="send-procs-all">
   <div id="send,DtlsSession,openArray[byte]">
   <dt><pre><span class="Keyword">proc</span> <a href="#send%2CDtlsSession%2CopenArray%5Bbyte%5D"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">gcsafe</span><span class="Other">,</span>
-    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Encrypt and transmit application data. Returns plaintext bytes accepted, 0 while the write side is congested, or -1 on fatal errors.</p>
@@ -459,8 +500,8 @@
   </dd>
 </div>
 <div id="send,DtlsSession,string">
-  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CDtlsSession%2Cstring"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#send%2CDtlsSession%2Cstring"><span class="Identifier">send</span></a><span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Convenience overload for text payloads.
@@ -472,7 +513,7 @@
 <div id="sendTo-procs-all">
   <div id="sendTo,DtlsServer,string,openArray[byte]">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendTo%2CDtlsServer%2Cstring%2CopenArray%5Bbyte%5D"><span class="Identifier">sendTo</span></a><span class="Other">(</span><span class="Identifier">srv</span><span class="Other">:</span> <a href="#DtlsServer"><span class="Identifier">DtlsServer</span></a><span class="Other">;</span> <span class="Identifier">peerKey</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Send app data by address key (as delivered in <tt class="docutils literal"><span class="pre"><span class="Identifier">onClose</span></span></tt>/sweep contexts).
@@ -493,6 +534,63 @@
 </div>
 
 </div>
+<div id="setDtlsMtu-procs-all">
+  <div id="setDtlsMtu,DtlsSession,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setDtlsMtu%2CDtlsSession%2Cint"><span class="Identifier">setDtlsMtu</span></a><span class="Other">(</span><span class="Identifier">sess</span><span class="Other">:</span> <a href="#DtlsSession"><span class="Identifier">DtlsSession</span></a><span class="Other">;</span> <span class="Identifier">mtu</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Per-session MTU update: sets the server default and the live <tt class="docutils literal"><span class="pre"><span class="Identifier">SSL</span></span></tt> link-MTU for this session.
+    
+  </dd>
+</div>
+<div id="setDtlsMtu,DtlsServer,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setDtlsMtu%2CDtlsServer%2Cint"><span class="Identifier">setDtlsMtu</span></a><span class="Other">(</span><span class="Identifier">srv</span><span class="Other">:</span> <a href="#DtlsServer"><span class="Identifier">DtlsServer</span></a><span class="Other">;</span> <span class="Identifier">mtu</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Update the link-MTU hint live. Future records and <tt class="docutils literal"><span class="pre"><span class="Identifier">send</span></span></tt> chunking use the new value; existing sessions pick it up on their next handshake-driving operation. No PMTU discovery (memory BIOs cannot query an MTU) — this is a cap, not a probe.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setDtlsSessionCache-procs-all">
+  <div id="setDtlsSessionCache,DtlsContext,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setDtlsSessionCache%2CDtlsContext%2Cbool"><span class="Identifier">setDtlsSessionCache</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#DtlsContext"><span class="Identifier">DtlsContext</span></a><span class="Other">;</span> <span class="Identifier">on</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Enable session caching for resumption plus client auto-carry: the latest server session is remembered via <tt class="docutils literal"><span class="pre"><span class="Identifier">new_session_cb</span></span></tt> and the next client <tt class="docutils literal"><span class="pre"><span class="Identifier">connectDtls</span></span></tt> offers it (<tt class="docutils literal"><span class="pre"><span class="Identifier">SSL_set_session</span></span></tt>), so a second handshake reports <tt class="docutils literal"><span class="pre"><span class="Identifier">dtlsSessionReused</span><span class="Punctuation">(</span><span class="Punctuation">)</span></span></tt>. Loop-affine: use a resuming client ctx from one loop thread.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setDtlsSessionIdContext-procs-all">
+  <div id="setDtlsSessionIdContext,DtlsContext,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setDtlsSessionIdContext%2CDtlsContext%2Cstring"><span class="Identifier">setDtlsSessionIdContext</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#DtlsContext"><span class="Identifier">DtlsContext</span></a><span class="Other">;</span> <span class="Identifier">appId</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Application session-id context for server-side session-ID resumption. Call once on a server ctx before accepting when using session cache.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setDtlsSessionTimeout-procs-all">
+  <div id="setDtlsSessionTimeout,DtlsContext,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setDtlsSessionTimeout%2CDtlsContext%2Cint"><span class="Identifier">setDtlsSessionTimeout</span></a><span class="Other">(</span><span class="Identifier">ctx</span><span class="Other">:</span> <a href="#DtlsContext"><span class="Identifier">DtlsContext</span></a><span class="Other">;</span> <span class="Identifier">secs</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">DtlsError</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    How long cached sessions stay resumable. Raises on negative values.
+    
+  </dd>
+</div>
+
+</div>
 
   </dl>
 </div>
@@ -503,7 +601,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:04:59 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-29 14:55:00 UTC</small>
       </div>
     </div>
   </div>

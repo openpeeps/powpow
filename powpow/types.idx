@@ -1,18 +1,20 @@
 nimTitle	types	powpow/types.html	module powpow/types		0
 nim	iouEnabled	powpow/types.html#iouEnabled	const iouEnabled		13
-nim	HttpMethod	powpow/types.html#HttpMethod	enum HttpMethod		24
-nim	Read	powpow/types.html#Read	EventType.Read		39
-nim	Write	powpow/types.html#Write	EventType.Write		39
-nim	Error	powpow/types.html#Error	EventType.Error		39
-nim	Hup	powpow/types.html#Hup	EventType.Hup		39
-nim	EventType	powpow/types.html#EventType	enum EventType		39
-nim	TlsOff	powpow/types.html#TlsOff	TlsState.TlsOff		45
-nim	TlsHandshaking	powpow/types.html#TlsHandshaking	TlsState.TlsHandshaking		45
-nim	TlsActive	powpow/types.html#TlsActive	TlsState.TlsActive		45
-nim	TlsState	powpow/types.html#TlsState	enum TlsState		45
-nim	Callback	powpow/types.html#Callback	type Callback		50
-nim	FdCallback	powpow/types.html#FdCallback	type FdCallback		51
-nim	TimerCallback	powpow/types.html#TimerCallback	type TimerCallback		52
-nim	ObserverCallback	powpow/types.html#ObserverCallback	type ObserverCallback		53
-nim	TimerId	powpow/types.html#TimerId	type TimerId		54
-nim	`==`	powpow/types.html#==,TimerId,TimerId	proc `==`(a, b: TimerId): bool		56
+nim	ntlsEnabled	powpow/types.html#ntlsEnabled	const ntlsEnabled		23
+nim	HttpMethod	powpow/types.html#HttpMethod	enum HttpMethod		32
+nim	Read	powpow/types.html#Read	EventType.Read		47
+nim	Write	powpow/types.html#Write	EventType.Write		47
+nim	Error	powpow/types.html#Error	EventType.Error		47
+nim	Hup	powpow/types.html#Hup	EventType.Hup		47
+nim	EventType	powpow/types.html#EventType	enum EventType		47
+nim	TlsOff	powpow/types.html#TlsOff	TlsState.TlsOff		53
+nim	TlsHandshaking	powpow/types.html#TlsHandshaking	TlsState.TlsHandshaking		53
+nim	TlsActive	powpow/types.html#TlsActive	TlsState.TlsActive		53
+nim	TlsState	powpow/types.html#TlsState	enum TlsState		53
+nim	Callback	powpow/types.html#Callback	type Callback		58
+nim	FdCallback	powpow/types.html#FdCallback	type FdCallback		59
+nim	TimerCallback	powpow/types.html#TimerCallback	type TimerCallback		60
+nim	ObserverCallback	powpow/types.html#ObserverCallback	type ObserverCallback		61
+nim	TimerId	powpow/types.html#TimerId	type TimerId		62
+nim	RawCallback	powpow/types.html#RawCallback	type RawCallback		63
+nim	`==`	powpow/types.html#==,TimerId,TimerId	proc `==`(a, b: TimerId): bool		70

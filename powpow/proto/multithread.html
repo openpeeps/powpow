@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -115,6 +115,21 @@
 <li><a class="reference" href="#start%2CMultiThreadHttpServer%2COnRequestCallback%2Cstring%2Cvarargs%5BPort%5D" title="start(srv: MultiThreadHttpServer; cb: OnRequestCallback; address: string;
       ports: varargs[Port])">start(srv: MultiThreadHttpServer; cb: OnRequestCallback; address: string;
       ports: varargs[Port])</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">startAsync
+  <li><a class="reference" href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2Cint" title="startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; port: int)">startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; port: int)</a></li>
+<li><a class="reference" href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2CPort" title="startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; port: Port)">startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; port: Port)</a></li>
+<li><a class="reference" href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2Cvarargs%5Bint%5D" title="startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; ports: varargs[int])">startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; ports: varargs[int])</a></li>
+<li><a class="reference" href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2Cvarargs%5BPort%5D" title="startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; ports: varargs[Port])">startAsync(srv: MultiThreadHttpServer; cb: OnAsyncRequestCallback;
+           address: string; ports: varargs[Port])</a></li>
 
 </ul>
 
@@ -312,6 +327,53 @@
 </div>
 
 </div>
+<div id="startAsync-procs-all">
+  <div id="startAsync,MultiThreadHttpServer,OnAsyncRequestCallback,string,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2Cint"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">srv</span><span class="Other">:</span> <a href="#MultiThreadHttpServer"><span class="Identifier">MultiThreadHttpServer</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="httpserver.html#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
+                <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Async variant of <tt class="docutils literal"><span class="pre"><span class="Identifier">start</span></span></tt>: every worker runs its <tt class="docutils literal"><span class="pre"><span class="Identifier">HttpServer</span></span></tt> with <tt class="docutils literal"><span class="pre"><span class="Identifier">asyncHandler</span></span></tt> + the cooperative pump (<tt class="docutils literal"><span class="pre"><span class="Identifier">runAsync</span></span></tt> on asyncdispatch, shared-loop <tt class="docutils literal"><span class="pre"><span class="Identifier">waitFor</span></span></tt> under <tt class="docutils literal"><span class="pre"><span class="Operator">--</span><span class="Identifier">features</span><span class="Punctuation">:</span><span class="Identifier">asyncio</span></span></tt>). Blocks until <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> (like <tt class="docutils literal"><span class="pre"><span class="Identifier">start</span></span></tt>). The callback must be thread-safe (capture-nothing closures are ideal).
+    
+  </dd>
+</div>
+<div id="startAsync,MultiThreadHttpServer,OnAsyncRequestCallback,string,Port">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2CPort"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">srv</span><span class="Other">:</span> <a href="#MultiThreadHttpServer"><span class="Identifier">MultiThreadHttpServer</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="httpserver.html#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
+                <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">Port</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Port variant so the same call works for both <tt class="docutils literal"><span class="pre"><span class="Identifier">HttpServer</span></span></tt> and <tt class="docutils literal"><span class="pre"><span class="Identifier">MultiThreadHttpServer</span></span></tt>.
+    
+  </dd>
+</div>
+<div id="startAsync,MultiThreadHttpServer,OnAsyncRequestCallback,string,varargs[int]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2Cvarargs%5Bint%5D"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">srv</span><span class="Other">:</span> <a href="#MultiThreadHttpServer"><span class="Identifier">MultiThreadHttpServer</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="httpserver.html#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
+                <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">int</span><span class="Other">]</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Multi-port async variant.
+    
+  </dd>
+</div>
+<div id="startAsync,MultiThreadHttpServer,OnAsyncRequestCallback,string,varargs[Port]">
+  <dt><pre><span class="Keyword">proc</span> <a href="#startAsync%2CMultiThreadHttpServer%2COnAsyncRequestCallback%2Cstring%2Cvarargs%5BPort%5D"><span class="Identifier">startAsync</span></a><span class="Other">(</span><span class="Identifier">srv</span><span class="Other">:</span> <a href="#MultiThreadHttpServer"><span class="Identifier">MultiThreadHttpServer</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="httpserver.html#OnAsyncRequestCallback"><span class="Identifier">OnAsyncRequestCallback</span></a><span class="Other">;</span>
+                <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">ports</span><span class="Other">:</span> <span class="Identifier">varargs</span><span class="Other">[</span><span class="Identifier">Port</span><span class="Other">]</span><span class="Other">)</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">ValueError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">ResourceExhaustedError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Multi-port Port async variant.
+    
+  </dd>
+</div>
+
+</div>
 
   </dl>
 </div>
@@ -322,7 +384,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:05:00 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-29 14:55:01 UTC</small>
       </div>
     </div>
   </div>

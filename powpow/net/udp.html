@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -72,7 +72,21 @@
   fd*: SocketHandle
   loop*: Loop
   ownsLoop*: bool
+  sendCache*: Table[string, Sockaddr_storage] ## Resolved address cache for string sendTo
+  cacheHits*: int
+  cacheMisses*: int
   when false:">UdpSocket</a></li>
+
+    </ul>
+  </details>
+</li>
+<li>
+  <details open>
+    <summary><a class="reference reference-toplevel" href="#10" id="60">Consts</a></summary>
+    <ul class="simple simple-toc-section">
+      <li><a class="reference" href="#IpProtoIp" title="IpProtoIp = 0'i32">IpProtoIp</a></li>
+<li><a class="reference" href="#IpProtoIpv6" title="IpProtoIpv6 = 41'i32">IpProtoIpv6</a></li>
+<li><a class="reference" href="#UdpSendCacheCap" title="UdpSendCacheCap = 256">UdpSendCacheCap</a></li>
 
     </ul>
   </details>
@@ -84,6 +98,10 @@
       <ul class="simple nested-toc-section">bindUdp
   <li><a class="reference" href="#bindUdp%2Cstring%2Cint%2COnUdpData" title="bindUdp(address: string; port: int; onData: OnUdpData): UdpSocket">bindUdp(address: string; port: int; onData: OnUdpData): UdpSocket</a></li>
 <li><a class="reference" href="#bindUdp%2CLoop%2Cstring%2Cint%2COnUdpData" title="bindUdp(loop: Loop; address: string; port: int; onData: OnUdpData): UdpSocket">bindUdp(loop: Loop; address: string; port: int; onData: OnUdpData): UdpSocket</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">clearSendCache
+  <li><a class="reference" href="#clearSendCache%2CUdpSocket" title="clearSendCache(sock: UdpSocket)">clearSendCache(sock: UdpSocket)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">close
@@ -99,6 +117,14 @@
   <li><a class="reference" href="#getLoop%2CUdpSocket" title="getLoop(sock: UdpSocket): Loop">getLoop(sock: UdpSocket): Loop</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">joinMulticast
+  <li><a class="reference" href="#joinMulticast%2CUdpSocket%2Cstring%2Cstring" title="joinMulticast(sock: UdpSocket; group: string; iface = &quot;&quot;): bool">joinMulticast(sock: UdpSocket; group: string; iface = &quot;&quot;): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">leaveMulticast
+  <li><a class="reference" href="#leaveMulticast%2CUdpSocket%2Cstring%2Cstring" title="leaveMulticast(sock: UdpSocket; group: string; iface = &quot;&quot;): bool">leaveMulticast(sock: UdpSocket; group: string; iface = &quot;&quot;): bool</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">run
   <li><a class="reference" href="#run%2CUdpSocket" title="run(sock: UdpSocket)">run(sock: UdpSocket)</a></li>
 
@@ -108,11 +134,27 @@
 <li><a class="reference" href="#send%2CUdpSocket%2Cstring" title="send(sock: UdpSocket; data: string): int">send(sock: UdpSocket; data: string): int</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">sendCacheLen
+  <li><a class="reference" href="#sendCacheLen%2CUdpSocket" title="sendCacheLen(sock: UdpSocket): int">sendCacheLen(sock: UdpSocket): int</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">sendTo
   <li><a class="reference" href="#sendTo%2CUdpSocket%2CopenArray%5Bbyte%5D%2CSockaddr_storage" title="sendTo(sock: UdpSocket; data: openArray[byte]; addrBuf: Sockaddr_storage): int">sendTo(sock: UdpSocket; data: openArray[byte]; addrBuf: Sockaddr_storage): int</a></li>
 <li><a class="reference" href="#sendTo%2CUdpSocket%2CopenArray%5Bbyte%5D%2Cstring%2Cint" title="sendTo(sock: UdpSocket; data: openArray[byte]; address: string; port: int): int">sendTo(sock: UdpSocket; data: openArray[byte]; address: string; port: int): int</a></li>
 <li><a class="reference" href="#sendTo%2CUdpSocket%2Cstring%2CSockaddr_storage" title="sendTo(sock: UdpSocket; data: string; addrBuf: Sockaddr_storage): int">sendTo(sock: UdpSocket; data: string; addrBuf: Sockaddr_storage): int</a></li>
 <li><a class="reference" href="#sendTo%2CUdpSocket%2Cstring%2Cstring%2Cint" title="sendTo(sock: UdpSocket; data: string; address: string; port: int): int">sendTo(sock: UdpSocket; data: string; address: string; port: int): int</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setMulticastIf
+  <li><a class="reference" href="#setMulticastIf%2CUdpSocket%2Cstring" title="setMulticastIf(sock: UdpSocket; iface: string): bool">setMulticastIf(sock: UdpSocket; iface: string): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setMulticastLoop
+  <li><a class="reference" href="#setMulticastLoop%2CUdpSocket%2Cbool" title="setMulticastLoop(sock: UdpSocket; on: bool = true): bool">setMulticastLoop(sock: UdpSocket; on: bool = true): bool</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setMulticastTtl
+  <li><a class="reference" href="#setMulticastTtl%2CUdpSocket%2Cint" title="setMulticastTtl(sock: UdpSocket; ttl: int): bool">setMulticastTtl(sock: UdpSocket; ttl: int): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">stop
@@ -159,10 +201,43 @@
   <span class="Identifier">fd</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">SocketHandle</span>
   <span class="Identifier">loop</span><span class="Operator">*</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a>
   <span class="Identifier">ownsLoop</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">sendCache</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">Table</span><span class="Other">[</span><span class="Identifier">string</span><span class="Other">,</span> <span class="Identifier">Sockaddr_storage</span><span class="Other">]</span> <span class="Comment">## Resolved address cache for string sendTo</span>
+  <span class="Identifier">cacheHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">cacheMisses</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
   <span class="Keyword">when</span> <span class="Identifier">false</span><span class="Other">:</span></pre></dt>
   <dd>
     
     
+    
+  </dd>
+</div>
+
+  </dl>
+</div>
+<div class="section" id="10">
+  <h1><a class="toc-backref" href="#10">Consts</a></h1>
+  <dl class="item">
+    <div id="IpProtoIp">
+  <dt><pre><a href="#IpProtoIp"><span class="Identifier">IpProtoIp</span></a> <span class="Other">=</span> <span class="DecNumber">0'i32</span></pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="IpProtoIpv6">
+  <dt><pre><a href="#IpProtoIpv6"><span class="Identifier">IpProtoIpv6</span></a> <span class="Other">=</span> <span class="DecNumber">41'i32</span></pre></dt>
+  <dd>
+    
+    
+    
+  </dd>
+</div>
+<div id="UdpSendCacheCap">
+  <dt><pre><a href="#UdpSendCacheCap"><span class="Identifier">UdpSendCacheCap</span></a> <span class="Other">=</span> <span class="DecNumber">256</span></pre></dt>
+  <dd>
+    
+    Max cached address strings per socket. Cleared wholesale on overflow.
     
   </dd>
 </div>
@@ -185,7 +260,7 @@
 </div>
 <div id="bindUdp,Loop,string,int,OnUdpData">
   <dt><pre><span class="Keyword">proc</span> <a href="#bindUdp%2CLoop%2Cstring%2Cint%2COnUdpData"><span class="Identifier">bindUdp</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">onData</span><span class="Other">:</span> <a href="#OnUdpData"><span class="Identifier">OnUdpData</span></a><span class="Other">)</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -194,9 +269,20 @@
 </div>
 
 </div>
+<div id="clearSendCache-procs-all">
+  <div id="clearSendCache,UdpSocket">
+  <dt><pre><span class="Keyword">proc</span> <a href="#clearSendCache%2CUdpSocket"><span class="Identifier">clearSendCache</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Drop all cached resolutions. Call after DNS changes.
+    
+  </dd>
+</div>
+
+</div>
 <div id="close-procs-all">
   <div id="close,UdpSocket">
-  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CUdpSocket"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+  <dt><pre><span class="Keyword">proc</span> <a href="#close%2CUdpSocket"><span class="Identifier">close</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
                               <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
@@ -219,7 +305,7 @@
 </div>
 <div id="connectUdp,Loop,string,int,OnUdpData">
   <dt><pre><span class="Keyword">proc</span> <a href="#connectUdp%2CLoop%2Cstring%2Cint%2COnUdpData"><span class="Identifier">connectUdp</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="../loop.html#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">onData</span><span class="Other">:</span> <a href="#OnUdpData"><span class="Identifier">OnUdpData</span></a> <span class="Other">=</span> <span class="Keyword">nil</span><span class="Other">)</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">,</span> <span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -239,10 +325,34 @@
 </div>
 
 </div>
+<div id="joinMulticast-procs-all">
+  <div id="joinMulticast,UdpSocket,string,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#joinMulticast%2CUdpSocket%2Cstring%2Cstring"><span class="Identifier">joinMulticast</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">group</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">iface</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Join a multicast group. <tt class="docutils literal"><span class="pre"><span class="Identifier">group</span></span></tt> is a numeric multicast literal (<tt class="docutils literal"><span class="pre"><span class="FloatNumber">224.0</span><span class="Operator">.</span><span class="FloatNumber">0.0</span><span class="Operator">/</span><span class="DecNumber">4</span></span></tt> or <tt class="docutils literal"><span class="pre"><span class="Identifier">ff00</span><span class="Punctuation">:</span><span class="Punctuation">:</span><span class="Operator">/</span><span class="DecNumber">8</span></span></tt>). <tt class="docutils literal"><span class="pre"><span class="Identifier">iface</span></span></tt> selects the local interface: IPv4 address (default <tt class="docutils literal"><span class="pre"><span class="FloatNumber">0.0</span><span class="Operator">.</span><span class="FloatNumber">0.0</span></span></tt> = ANY), IPv6 index/name/<tt class="docutils literal"><span class="pre"><span class="Operator">%</span><span class="Identifier">scope</span></span></tt> (default 0). Returns false on any failure, never raises for setsockopt errors. Returns false for invalid literals.
+    
+  </dd>
+</div>
+
+</div>
+<div id="leaveMulticast-procs-all">
+  <div id="leaveMulticast,UdpSocket,string,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#leaveMulticast%2CUdpSocket%2Cstring%2Cstring"><span class="Identifier">leaveMulticast</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">group</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">iface</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Leave a multicast group previously joined with <tt class="docutils literal"><span class="pre"><span class="Identifier">joinMulticast</span></span></tt>. Same <tt class="docutils literal"><span class="pre"><span class="Identifier">group</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">iface</span></span></tt> convention. Returns false on failure.
+    
+  </dd>
+</div>
+
+</div>
 <div id="run-procs-all">
   <div id="run,UdpSocket">
-  <dt><pre><span class="Keyword">proc</span> <a href="#run%2CUdpSocket"><span class="Identifier">run</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
-                            <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#run%2CUdpSocket"><span class="Identifier">run</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                            <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Block driving the socket's event loop until <tt class="docutils literal"><span class="pre"><span class="Identifier">stop</span></span></tt>/<tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt>. When the socket owns its loop, the loop is freed on exit.
@@ -272,6 +382,18 @@
 </div>
 
 </div>
+<div id="sendCacheLen-procs-all">
+  <div id="sendCacheLen,UdpSocket">
+  <dt><pre><span class="Keyword">proc</span> <a href="#sendCacheLen%2CUdpSocket"><span class="Identifier">sendCacheLen</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Number of cached address strings.
+    
+  </dd>
+</div>
+
+</div>
 <div id="sendTo-procs-all">
   <div id="sendTo,UdpSocket,openArray[byte],Sockaddr_storage">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendTo%2CUdpSocket%2CopenArray%5Bbyte%5D%2CSockaddr_storage"><span class="Identifier">sendTo</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">addrBuf</span><span class="Other">:</span> <span class="Identifier">Sockaddr_storage</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.
@@ -284,7 +406,7 @@
 </div>
 <div id="sendTo,UdpSocket,openArray[byte],string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendTo%2CUdpSocket%2CopenArray%5Bbyte%5D%2Cstring%2Cint"><span class="Identifier">sendTo</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">openArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.
-    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -302,7 +424,7 @@
 </div>
 <div id="sendTo,UdpSocket,string,string,int">
   <dt><pre><span class="Keyword">proc</span> <a href="#sendTo%2CUdpSocket%2Cstring%2Cstring%2Cint"><span class="Identifier">sendTo</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">address</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">port</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">int</span> {.
-    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">NetError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">NetError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -311,10 +433,46 @@
 </div>
 
 </div>
+<div id="setMulticastIf-procs-all">
+  <div id="setMulticastIf,UdpSocket,string">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setMulticastIf%2CUdpSocket%2Cstring"><span class="Identifier">setMulticastIf</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">iface</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Pin the outgoing multicast interface to the IPv4 <tt class="docutils literal"><span class="pre"><span class="Identifier">iface</span></span></tt> (e.g. <tt class="docutils literal"><span class="pre"><span class="StringLit">&quot;127.0.0.1&quot;</span></span></tt> for hermetic loopback tests). Returns false on failure or invalid literals, never raises for setsockopt errors.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setMulticastLoop-procs-all">
+  <div id="setMulticastLoop,UdpSocket,bool">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setMulticastLoop%2CUdpSocket%2Cbool"><span class="Identifier">setMulticastLoop</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">on</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Other">=</span> <span class="Identifier">true</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Toggle multicast loopback. Loopback on (default) lets multicast datagrams sent by this host reach its own joined sockets — required for loopback tests. Applies to both v4 and v6; true if either succeeds.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setMulticastTtl-procs-all">
+  <div id="setMulticastTtl,UdpSocket,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setMulticastTtl%2CUdpSocket%2Cint"><span class="Identifier">setMulticastTtl</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">;</span> <span class="Identifier">ttl</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Set multicast TTL (v4) / hops (v6). <tt class="docutils literal"><span class="pre"><span class="Identifier">ttl</span><span class="Operator">=</span><span class="DecNumber">1</span></span></tt> restricts to the local subnet. Returns true if either family accepts it.
+    
+  </dd>
+</div>
+
+</div>
 <div id="stop-procs-all">
   <div id="stop,UdpSocket">
-  <dt><pre><span class="Keyword">proc</span> <a href="#stop%2CUdpSocket"><span class="Identifier">stop</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
-                             <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#stop%2CUdpSocket"><span class="Identifier">stop</span></a><span class="Other">(</span><span class="Identifier">sock</span><span class="Other">:</span> <a href="#UdpSocket"><span class="Identifier">UdpSocket</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                             <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Stop the socket (use from a callback). Frees an owned loop via <tt class="docutils literal"><span class="pre"><span class="Identifier">close</span></span></tt> semantics once <tt class="docutils literal"><span class="pre"><span class="Identifier">run</span></span></tt> returns.
@@ -333,7 +491,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:04:59 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-29 14:55:00 UTC</small>
       </div>
     </div>
   </div>

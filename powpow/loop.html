@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -67,7 +67,11 @@
   <details open>
     <summary><a class="reference reference-toplevel" href="#7" id="57">Types</a></summary>
     <ul class="simple simple-toc-section">
-      <li><a class="reference" href="#FdWatcher" title="FdWatcher = ref object
+      <li><a class="reference" href="#AsyncHandle" title="AsyncHandle = ref object
+  loop*: Loop
+  cancelled*: bool
+  fired*: bool">AsyncHandle</a></li>
+<li><a class="reference" href="#FdWatcher" title="FdWatcher = ref object
   fd*: int
   events*: set[EventType]
   callback*: FdCallback
@@ -82,11 +86,36 @@
     when defined(powpowBufferSelect):
   else:
     platform*: Platform
+  maxMicrotasksPerTurn*: int
+  maxDeferredPerTurn*: int
+  maxPostedPerTurn*: int
+  slowThresholdMs*: int64
+  slowCb*: proc (name: string; elapsedMs: int64) {.closure.}
+  lagThresholdMs*: int64
+  lagCb*: proc (lagMs: int64) {.closure.}
   bufPool*: seq[ptr UncheckedArray[byte]]
   dns*: ref RootObj
   sigSource*: ref RootObj
   closed*: bool
-  stats*: LoopStats">Loop</a></li>
+  stats*: LoopStats
+  postedCount*: int">Loop</a></li>
+<li><a class="reference" href="#LoopInfo" title="LoopInfo = object
+  timers*: int
+  paused*: int
+  fdsAlive*: int
+  fdsSlots*: int
+  deferred*: int
+  microtasks*: int
+  posted*: int
+  observers*: int
+  idle*: int
+  turnEnd*: int
+  nextDeadlineMs*: int64
+  lagMs*: int64
+  maxLagMs*: int64
+  running*: bool
+  stopped*: bool
+  closed*: bool">LoopInfo</a></li>
 <li><a class="reference" href="#LoopStats" title="LoopStats = object
   polls*: uint64
   eventsTotal*: uint64
@@ -103,7 +132,17 @@
   watcherPoolHits*: uint64
   watcherPoolAllocs*: uint64
   bufPoolHits*: uint64
-  bufPoolAllocs*: uint64">LoopStats</a></li>
+  bufPoolAllocs*: uint64
+  parserPoolHits*: uint64
+  parserPoolAllocs*: uint64
+  reqPoolHits*: uint64
+  reqPoolAllocs*: uint64
+  resPoolHits*: uint64
+  resPoolAllocs*: uint64
+  sessPoolHits*: uint64
+  sessPoolAllocs*: uint64
+  tcpConnPoolHits*: uint64
+  tcpConnPoolAllocs*: uint64">LoopStats</a></li>
 <li><a class="reference" href="#Observer" title="Observer = ref object
   varPtr*: ptr uint64
   cb*: ObserverCallback">Observer</a></li>
@@ -153,6 +192,14 @@
   <li><a class="reference" href="#beginRun%2CLoop" title="beginRun(loop: Loop)">beginRun(loop: Loop)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">callSoonThreadsafe
+  <li><a class="reference" href="#callSoonThreadsafe%2CLoop%2CCallback" title="callSoonThreadsafe(loop: Loop; cb: Callback): AsyncHandle">callSoonThreadsafe(loop: Loop; cb: Callback): AsyncHandle</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">cancel
+  <li><a class="reference" href="#cancel%2CAsyncHandle" title="cancel(h: AsyncHandle)">cancel(h: AsyncHandle)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">cancelObserver
   <li><a class="reference" href="#cancelObserver%2CObserver" title="cancelObserver(obs: Observer)">cancelObserver(obs: Observer)</a></li>
 
@@ -169,8 +216,20 @@
   <li><a class="reference" href="#deferCall%2CLoop%2CCallback" title="deferCall(loop: Loop; cb: Callback)">deferCall(loop: Loop; cb: Callback)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">dump
+  <li><a class="reference" href="#dump%2CLoop" title="dump(loop: Loop): string">dump(loop: Loop): string</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">endRun
   <li><a class="reference" href="#endRun%2CLoop" title="endRun(loop: Loop)">endRun(loop: Loop)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">info
+  <li><a class="reference" href="#info%2CLoop" title="info(loop: Loop): LoopInfo">info(loop: Loop): LoopInfo</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">isLoopThread
+  <li><a class="reference" href="#isLoopThread%2CLoop" title="isLoopThread(loop: Loop): bool">isLoopThread(loop: Loop): bool</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">isRunning
@@ -189,6 +248,10 @@
   <li><a class="reference" href="#newLoop%2Cint" title="newLoop(entries = 4096): Loop">newLoop(entries = 4096): Loop</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">nextTick
+  <li><a class="reference" href="#nextTick%2CLoop%2CCallback" title="nextTick(loop: Loop; cb: Callback)">nextTick(loop: Loop; cb: Callback)</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">observe
   <li><a class="reference" href="#observe%2CLoop%2Cptr.uint64%2CObserverCallback" title="observe(loop: Loop; varPtr: ptr uint64; cb: ObserverCallback): Observer">observe(loop: Loop; varPtr: ptr uint64; cb: ObserverCallback): Observer</a></li>
 
@@ -199,6 +262,10 @@
 </ul>
 <ul class="simple nested-toc-section">poll
   <li><a class="reference" href="#poll%2CLoop%2Cint" title="poll(loop: Loop; timeoutMs: int = -1)">poll(loop: Loop; timeoutMs: int = -1)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">postRaw
+  <li><a class="reference" href="#postRaw%2CLoop%2CRawCallback%2Cpointer" title="postRaw(loop: Loop; cb: RawCallback; data: pointer)">postRaw(loop: Loop; cb: RawCallback; data: pointer)</a></li>
 
 </ul>
 <ul class="simple nested-toc-section">postToLoop
@@ -231,6 +298,16 @@
   <li><a class="reference" href="#runOnce%2CLoop" title="runOnce(loop: Loop)">runOnce(loop: Loop)</a></li>
 
 </ul>
+<ul class="simple nested-toc-section">setLagHook
+  <li><a class="reference" href="#setLagHook%2CLoop%2Cint64%2Cproc%28int64%29" title="setLagHook(loop: Loop; thresholdMs: int64; cb: proc (lagMs: int64) {.closure.})">setLagHook(loop: Loop; thresholdMs: int64; cb: proc (lagMs: int64) {.closure.})</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">setSlowHook
+  <li><a class="reference" href="#setSlowHook%2CLoop%2Cint64%2Cproc%28string%2Cint64%29" title="setSlowHook(loop: Loop; thresholdMs: int64;
+            cb: proc (name: string; elapsedMs: int64) {.closure.})">setSlowHook(loop: Loop; thresholdMs: int64;
+            cb: proc (name: string; elapsedMs: int64) {.closure.})</a></li>
+
+</ul>
 <ul class="simple nested-toc-section">stats
   <li><a class="reference" href="#stats%2CLoop" title="stats(loop: Loop): LoopStats">stats(loop: Loop): LoopStats</a></li>
 
@@ -253,6 +330,10 @@
 </ul>
 <ul class="simple nested-toc-section">unregisterFd
   <li><a class="reference" href="#unregisterFd%2CLoop%2Cint" title="unregisterFd(loop: Loop; fd: int)">unregisterFd(loop: Loop; fd: int)</a></li>
+
+</ul>
+<ul class="simple nested-toc-section">warmFdWatcherPool
+  <li><a class="reference" href="#warmFdWatcherPool%2CLoop%2Cint" title="warmFdWatcherPool(loop: Loop; n: int)">warmFdWatcherPool(loop: Loop; n: int)</a></li>
 
 </ul>
 
@@ -299,7 +380,18 @@
 <div class="section" id="7">
   <h1><a class="toc-backref" href="#7">Types</a></h1>
   <dl class="item">
-    <div id="FdWatcher">
+    <div id="AsyncHandle">
+  <dt><pre><a href="#AsyncHandle"><span class="Identifier">AsyncHandle</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+  <span class="Identifier">loop</span><span class="Operator">*</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a>
+  <span class="Identifier">cancelled</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">fired</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
+  <dd>
+    
+    Cancellable handle for a cross-thread <tt class="docutils literal"><span class="pre"><span class="Identifier">callSoonThreadsafe</span></span></tt> post. <tt class="docutils literal"><span class="pre"><span class="Identifier">cancel</span></span></tt> is best-effort: if the callback already ran it has no effect.
+    
+  </dd>
+</div>
+<div id="FdWatcher">
   <dt><pre><a href="#FdWatcher"><span class="Identifier">FdWatcher</span></a> <span class="Other">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
   <span class="Identifier">fd</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
   <span class="Identifier">events</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">set</span><span class="Other">[</span><a href="types.html#EventType"><span class="Identifier">EventType</span></a><span class="Other">]</span>
@@ -322,14 +414,46 @@
     <span class="Keyword">when</span> <span class="Identifier">defined</span><span class="Other">(</span><span class="Identifier">powpowBufferSelect</span><span class="Other">)</span><span class="Other">:</span>
   <span class="Keyword">else</span><span class="Other">:</span>
     <span class="Identifier">platform</span><span class="Operator">*</span><span class="Other">:</span> <a href="platform/epoll.html#Platform"><span class="Identifier">Platform</span></a>
+  <span class="Identifier">maxMicrotasksPerTurn</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">maxDeferredPerTurn</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">maxPostedPerTurn</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">slowThresholdMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span>
+  <span class="Identifier">slowCb</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">name</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">elapsedMs</span><span class="Other">:</span> <span class="Identifier">int64</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}
+  <span class="Identifier">lagThresholdMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span>
+  <span class="Identifier">lagCb</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">lagMs</span><span class="Other">:</span> <span class="Identifier">int64</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}
   <span class="Identifier">bufPool</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">seq</span><span class="Other">[</span><span class="Keyword">ptr</span> <span class="Identifier">UncheckedArray</span><span class="Other">[</span><span class="Identifier">byte</span><span class="Other">]</span><span class="Other">]</span>
   <span class="Identifier">dns</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">ref</span> <span class="Identifier">RootObj</span>
   <span class="Identifier">sigSource</span><span class="Operator">*</span><span class="Other">:</span> <span class="Keyword">ref</span> <span class="Identifier">RootObj</span>
   <span class="Identifier">closed</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
-  <span class="Identifier">stats</span><span class="Operator">*</span><span class="Other">:</span> <a href="#LoopStats"><span class="Identifier">LoopStats</span></a></pre></dt>
+  <span class="Identifier">stats</span><span class="Operator">*</span><span class="Other">:</span> <a href="#LoopStats"><span class="Identifier">LoopStats</span></a>
+  <span class="Identifier">postedCount</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span></pre></dt>
   <dd>
     
     
+    
+  </dd>
+</div>
+<div id="LoopInfo">
+  <dt><pre><a href="#LoopInfo"><span class="Identifier">LoopInfo</span></a> <span class="Other">=</span> <span class="Keyword">object</span>
+  <span class="Identifier">timers</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">paused</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">fdsAlive</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">fdsSlots</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">deferred</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">microtasks</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">posted</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">observers</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">idle</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">turnEnd</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">nextDeadlineMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span>
+  <span class="Identifier">lagMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span>
+  <span class="Identifier">maxLagMs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">int64</span>
+  <span class="Identifier">running</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">stopped</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span>
+  <span class="Identifier">closed</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span></pre></dt>
+  <dd>
+    
+    Point-in-time inspector snapshot. Cheap counts only, safe to call from the loop thread at any time.
     
   </dd>
 </div>
@@ -350,7 +474,17 @@
   <span class="Identifier">watcherPoolHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
   <span class="Identifier">watcherPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
   <span class="Identifier">bufPoolHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
-  <span class="Identifier">bufPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span></pre></dt>
+  <span class="Identifier">bufPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">parserPoolHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">parserPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">reqPoolHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">reqPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">resPoolHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">resPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">sessPoolHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">sessPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">tcpConnPoolHits</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span>
+  <span class="Identifier">tcpConnPoolAllocs</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">uint64</span></pre></dt>
   <dd>
     
     Value-copy snapshot of loop activity. Counters only move when compiled with <tt class="docutils literal"><span class="pre"><span class="Operator">-</span><span class="Identifier">d</span><span class="Punctuation">:</span><span class="Identifier">powpowEnableMetrics</span></span></tt>; otherwise they stay zero and every increment compiles out (zero hot-path overhead).
@@ -477,6 +611,29 @@
 </div>
 
 </div>
+<div id="callSoonThreadsafe-procs-all">
+  <div id="callSoonThreadsafe,Loop,Callback">
+  <dt><pre><span class="Keyword">proc</span> <a href="#callSoonThreadsafe%2CLoop%2CCallback"><span class="Identifier">callSoonThreadsafe</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="types.html#Callback"><span class="Identifier">Callback</span></a><span class="Other">)</span><span class="Other">:</span> <a href="#AsyncHandle"><span class="Identifier">AsyncHandle</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Fire-once post with a best-effort <tt class="docutils literal"><span class="pre"><span class="Identifier">cancel</span></span></tt> handle. The wrapper closure is built on the calling thread, so <tt class="docutils literal"><span class="pre"><span class="Identifier">cb</span></span></tt> (and the call itself) must originate on the loop thread for managed captures — only <tt class="docutils literal"><span class="pre"><span class="Identifier">cancel</span></span></tt> is meant to run off-thread. Delivery is <tt class="docutils literal"><span class="pre"><span class="Identifier">postToLoop</span></span></tt> with coalesced wake.
+    
+  </dd>
+</div>
+
+</div>
+<div id="cancel-procs-all">
+  <div id="cancel,AsyncHandle">
+  <dt><pre><span class="Keyword">proc</span> <a href="#cancel%2CAsyncHandle"><span class="Identifier">cancel</span></a><span class="Other">(</span><span class="Identifier">h</span><span class="Other">:</span> <a href="#AsyncHandle"><span class="Identifier">AsyncHandle</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Best-effort cancel. Safe from any thread.
+    
+  </dd>
+</div>
+
+</div>
 <div id="cancelObserver-procs-all">
   <div id="cancelObserver,Observer">
   <dt><pre><span class="Keyword">proc</span> <a href="#cancelObserver%2CObserver"><span class="Identifier">cancelObserver</span></a><span class="Other">(</span><span class="Identifier">obs</span><span class="Other">:</span> <a href="#Observer"><span class="Identifier">Observer</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
@@ -522,12 +679,45 @@
 </div>
 
 </div>
+<div id="dump-procs-all">
+  <div id="dump,Loop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#dump%2CLoop"><span class="Identifier">dump</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">string</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Human-readable one-line inspector summary for logs / REPL.
+    
+  </dd>
+</div>
+
+</div>
 <div id="endRun-procs-all">
   <div id="endRun,Loop">
   <dt><pre><span class="Keyword">proc</span> <a href="#endRun%2CLoop"><span class="Identifier">endRun</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     Clear the running flag after an external driver exits.
+    
+  </dd>
+</div>
+
+</div>
+<div id="info-procs-all">
+  <div id="info,Loop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#info%2CLoop"><span class="Identifier">info</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span><span class="Other">:</span> <a href="#LoopInfo"><span class="Identifier">LoopInfo</span></a> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Cheap inspector snapshot. <tt class="docutils literal"><span class="pre"><span class="Identifier">posted</span></span></tt> is read under the posted lock and may be one turn stale under concurrent posters; all other counts are exact on the loop thread. <tt class="docutils literal"><span class="pre"><span class="Identifier">fdsAlive</span></span></tt> reads the maintained <tt class="docutils literal"><span class="pre"><span class="Identifier">liveWatchers</span></span></tt> counter (inc/dec on every alive transition in register/unregister/ unregisterFd) instead of scanning fdWatchers.
+    
+  </dd>
+</div>
+
+</div>
+<div id="isLoopThread-procs-all">
+  <div id="isLoopThread,Loop">
+  <dt><pre><span class="Keyword">proc</span> <a href="#isLoopThread%2CLoop"><span class="Identifier">isLoopThread</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span><span class="Other">:</span> <span class="Identifier">bool</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    True when called on the thread that created the loop. Cross-thread callers must use <tt class="docutils literal"><span class="pre"><span class="Identifier">postToLoop</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">callSoonThreadsafe</span></span></tt> instead of <tt class="docutils literal"><span class="pre"><span class="Identifier">deferCall</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">nextTick</span></span></tt>.
     
   </dd>
 </div>
@@ -547,7 +737,7 @@
 <div id="modify-procs-all">
   <div id="modify,Loop,int,set[EventType]">
   <dt><pre><span class="Keyword">proc</span> <a href="#modify%2CLoop%2Cint%2Cset%5BEventType%5D"><span class="Identifier">modify</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">events</span><span class="Other">:</span> <span class="Identifier">set</span><span class="Other">[</span><a href="types.html#EventType"><span class="Identifier">EventType</span></a><span class="Other">]</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -579,6 +769,18 @@
 </div>
 
 </div>
+<div id="nextTick-procs-all">
+  <div id="nextTick,Loop,Callback">
+  <dt><pre><span class="Keyword">proc</span> <a href="#nextTick%2CLoop%2CCallback"><span class="Identifier">nextTick</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="types.html#Callback"><span class="Identifier">Callback</span></a><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Queue <tt class="docutils literal"><span class="pre"><span class="Identifier">cb</span></span></tt> on the microtask queue, drained before timers and I/O. Loop-thread only for managed captures; off-thread callers are rerouted to <tt class="docutils literal"><span class="pre"><span class="Identifier">postToLoop</span></span></tt> (same capture constraint: no managed state — use <tt class="docutils literal"><span class="pre"><span class="Identifier">postRaw</span></span></tt> for payloads) so no wake is lost.
+    
+  </dd>
+</div>
+
+</div>
 <div id="observe-procs-all">
   <div id="observe,Loop,ptr.uint64,ObserverCallback">
   <dt><pre><span class="Keyword">proc</span> <a href="#observe%2CLoop%2Cptr.uint64%2CObserverCallback"><span class="Identifier">observe</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">varPtr</span><span class="Other">:</span> <span class="Keyword">ptr</span> <span class="Identifier">uint64</span><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="types.html#ObserverCallback"><span class="Identifier">ObserverCallback</span></a><span class="Other">)</span><span class="Other">:</span> <a href="#Observer"><span class="Identifier">Observer</span></a> {.
@@ -604,11 +806,23 @@
 </div>
 <div id="poll-procs-all">
   <div id="poll,Loop,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#poll%2CLoop%2Cint"><span class="Identifier">poll</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span>
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#poll%2CLoop%2Cint"><span class="Identifier">poll</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">timeoutMs</span><span class="Other">:</span> <span class="Identifier">int</span> <span class="Other">=</span> <span class="DecNumber">-1</span><span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
+    
+  </dd>
+</div>
+
+</div>
+<div id="postRaw-procs-all">
+  <div id="postRaw,Loop,RawCallback,pointer">
+  <dt><pre><span class="Keyword">proc</span> <a href="#postRaw%2CLoop%2CRawCallback%2Cpointer"><span class="Identifier">postRaw</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="types.html#RawCallback"><span class="Identifier">RawCallback</span></a><span class="Other">;</span> <span class="Identifier">data</span><span class="Other">:</span> <span class="Identifier">pointer</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Sound cross-thread post: queues a static function pointer plus an unmanaged <tt class="docutils literal"><span class="pre"><span class="Identifier">data</span></span></tt> pointer, run as <tt class="docutils literal"><span class="pre"><span class="Identifier">cb</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">)</span></span></tt> on the loop thread at the next poll iteration. Safe from any thread — no closure environment and no Nim-heap allocation happen on the poster: the queue node lives in shared-heap memory. <tt class="docutils literal"><span class="pre"><span class="Identifier">data</span></span></tt> is caller-owned: it must stay valid until <tt class="docutils literal"><span class="pre"><span class="Identifier">cb</span></span></tt> runs (typically an <tt class="docutils literal"><span class="pre"><span class="Identifier">allocShared</span></span></tt> slot the callback frees). Drained before <tt class="docutils literal"><span class="pre"><span class="Identifier">postedCbs</span></span></tt> (cross-thread signals first). Same coalesced-wake discipline as <tt class="docutils literal"><span class="pre"><span class="Identifier">postToLoop</span></span></tt>.
     
   </dd>
 </div>
@@ -619,7 +833,7 @@
   <dt><pre><span class="Keyword">proc</span> <a href="#postToLoop%2CLoop%2CCallback"><span class="Identifier">postToLoop</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">cb</span><span class="Other">:</span> <a href="types.html#Callback"><span class="Identifier">Callback</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
-    Thread-safe: run <tt class="docutils literal"><span class="pre"><span class="Identifier">cb</span></span></tt> on the loop's thread at the next poll iteration. Used to hand work from other threads (e.g. the Windows Ctrl+C handler) to the loop thread. Requires <tt class="docutils literal"><span class="pre"><span class="Operator">--</span><span class="Identifier">threads</span><span class="Punctuation">:</span><span class="Identifier">on</span></span></tt> for real cross-thread safety.
+    Thread-safe: run <tt class="docutils literal"><span class="pre"><span class="Identifier">cb</span></span></tt> on the loop's thread at the next poll iteration. Loop-thread callers (the common case: <tt class="docutils literal"><span class="pre"><span class="Identifier">runUntilComplete</span></span></tt>'s wake, deferred work) may capture anything. Calls from other threads must NOT capture managed (GC-tracked) state created off the loop thread — worker-created closures capturing strings, seqs, refs or futures corrupt ORC's per-thread cycle registry (verified crash) — and even captureless worker closures risk a cross-heap seq realloc of this queue. Workers must use <tt class="docutils literal"><span class="pre"><span class="Identifier">postRaw</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">completeThreadsafe</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Identifier">failThreadsafe</span></span></tt> for payloads. The wake is coalesced: only an empty-to-non-empty transition arms it. This is safe because the wake fd is level-triggered (a written byte persists until <tt class="docutils literal"><span class="pre"><span class="Identifier">poll</span></span></tt> drains it) and every <tt class="docutils literal"><span class="pre"><span class="Identifier">poll</span></span></tt> drains the queue before blocking — so a skipped wake always means the loop is awake and about to drain our item anyway. Per-completion wakes otherwise cost a lock + write + drain-read + a whole extra poll iteration each, which fragments batching under future-heavy workloads (e.g. an asyncio handler completing 2-3 futures per request).
     
   </dd>
 </div>
@@ -629,7 +843,7 @@
   <div id="register,Loop,int,set[EventType],FdCallback">
   <dt><pre><span class="Keyword">proc</span> <a href="#register%2CLoop%2Cint%2Cset%5BEventType%5D%2CFdCallback"><span class="Identifier">register</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">;</span> <span class="Identifier">events</span><span class="Other">:</span> <span class="Identifier">set</span><span class="Other">[</span><a href="types.html#EventType"><span class="Identifier">EventType</span></a><span class="Other">]</span><span class="Other">;</span> <span class="Identifier">callback</span><span class="Other">:</span> <a href="types.html#FdCallback"><span class="Identifier">FdCallback</span></a><span class="Other">;</span>
               <span class="Identifier">edgeTriggered</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">;</span> <span class="Identifier">freshFd</span> <span class="Other">=</span> <span class="Identifier">false</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">CatchableError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -675,8 +889,8 @@
 </div>
 <div id="run-procs-all">
   <div id="run,Loop">
-  <dt><pre><span class="Keyword">proc</span> <a href="#run%2CLoop"><span class="Identifier">run</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
-                       <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#run%2CLoop"><span class="Identifier">run</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                       <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -687,11 +901,37 @@
 </div>
 <div id="runOnce-procs-all">
   <div id="runOnce,Loop">
-  <dt><pre><span class="Keyword">proc</span> <a href="#runOnce%2CLoop"><span class="Identifier">runOnce</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span>
-                           <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#runOnce%2CLoop"><span class="Identifier">runOnce</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">Exception</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">TimeEffect</span><span class="Other">,</span> <span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
+                           <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
+    
+  </dd>
+</div>
+
+</div>
+<div id="setLagHook-procs-all">
+  <div id="setLagHook,Loop,int64,proc(int64)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setLagHook%2CLoop%2Cint64%2Cproc%28int64%29"><span class="Identifier">setLagHook</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">thresholdMs</span><span class="Other">:</span> <span class="Identifier">int64</span><span class="Other">;</span>
+                <span class="Identifier">cb</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">lagMs</span><span class="Other">:</span> <span class="Identifier">int64</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.<span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
+    <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Report finite blocking waits that returned &gt;= <tt class="docutils literal"><span class="pre"><span class="Identifier">thresholdMs</span></span></tt> past their expected wake deadline (0 disables reporting; lag counters in <tt class="docutils literal"><span class="pre"><span class="Identifier">LoopInfo</span></span></tt> always update on finite waits). Hook runs on the loop thread right after the wait returns, before dispatch.
+    
+  </dd>
+</div>
+
+</div>
+<div id="setSlowHook-procs-all">
+  <div id="setSlowHook,Loop,int64,proc(string,int64)">
+  <dt><pre><span class="Keyword">proc</span> <a href="#setSlowHook%2CLoop%2Cint64%2Cproc%28string%2Cint64%29"><span class="Identifier">setSlowHook</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">thresholdMs</span><span class="Other">:</span> <span class="Identifier">int64</span><span class="Other">;</span>
+                 <span class="Identifier">cb</span><span class="Other">:</span> <span class="Keyword">proc</span> <span class="Other">(</span><span class="Identifier">name</span><span class="Other">:</span> <span class="Identifier">string</span><span class="Other">;</span> <span class="Identifier">elapsedMs</span><span class="Other">:</span> <span class="Identifier">int64</span><span class="Other">)</span> {.<span class="Identifier">closure</span>.}<span class="Other">)</span> {.
+    <span class="Identifier">inline</span><span class="Other">,</span> <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Report any single callback taking &gt;= <tt class="docutils literal"><span class="pre"><span class="Identifier">thresholdMs</span></span></tt> (0 disables). Hook runs on the loop thread right after the slow callback.
     
   </dd>
 </div>
@@ -743,7 +983,7 @@
 </div>
 <div id="unregister-procs-all">
   <div id="unregister,Loop,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#unregister%2CLoop%2Cint"><span class="Identifier">unregister</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#unregister%2CLoop%2Cint"><span class="Identifier">unregister</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     
@@ -754,13 +994,23 @@
 </div>
 <div id="unregisterFd-procs-all">
   <div id="unregisterFd,Loop,int">
-  <dt><pre><span class="Keyword">proc</span> <a href="#unregisterFd%2CLoop%2Cint"><span class="Identifier">unregisterFd</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">KeyError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dt><pre><span class="Keyword">proc</span> <a href="#unregisterFd%2CLoop%2Cint"><span class="Identifier">unregisterFd</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">fd</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Remove fd watcher. On POSIX the fd is already closed by the caller and the OS removes it from epoll/kqueue automatically, so only in-memory state is cleaned. On Windows/IOCP the per-fd state must be explicitly removed — deferred-free handles late completions from closesocket.</p>
 <p>Safe to call on an fd whose watcher was already torn down via <tt class="docutils literal"><span class="pre"><span class="Identifier">unregister</span></span></tt> (e.g. the TCP connect fallback path: the event handler unregisters, then close() calls this). Only the first teardown pools the watcher — pooling twice would hand the SAME watcher object to two live registrations, aliasing their fd/callback fields and silently swallowing one registration's events.</p>
 
+    
+  </dd>
+</div>
+
+</div>
+<div id="warmFdWatcherPool-procs-all">
+  <div id="warmFdWatcherPool,Loop,int">
+  <dt><pre><span class="Keyword">proc</span> <a href="#warmFdWatcherPool%2CLoop%2Cint"><span class="Identifier">warmFdWatcherPool</span></a><span class="Other">(</span><span class="Identifier">loop</span><span class="Other">:</span> <a href="#Loop"><span class="Identifier">Loop</span></a><span class="Other">;</span> <span class="Identifier">n</span><span class="Other">:</span> <span class="Identifier">int</span><span class="Other">)</span> {.<span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+  <dd>
+    
+    Pre-allocate blank watcher shells so the first registrations don't allocate. <tt class="docutils literal"><span class="pre"><span class="Identifier">register</span></span></tt> overwrites every field (plus token/queued after), so a blank object is safe to park here.
     
   </dd>
 </div>
@@ -789,7 +1039,7 @@
 <div class="section" id="19">
   <h1><a class="toc-backref" href="#19">Exports</a></h1>
   <dl class="item">
-    <a href="types.html#==,TimerId,TimerId"><span class="Identifier">==</span></a>, <a href="types.html#Callback"><span class="Identifier">Callback</span></a>, <a href="types.html#EventType"><span class="Identifier">EventType</span></a>, <a href="types.html#FdCallback"><span class="Identifier">FdCallback</span></a>, <a href="types.html#HttpConnect"><span class="Identifier">HttpConnect</span></a>, <a href="types.html#HttpDelete"><span class="Identifier">HttpDelete</span></a>, <a href="types.html#HttpGet"><span class="Identifier">HttpGet</span></a>, <a href="types.html#HttpHead"><span class="Identifier">HttpHead</span></a>, <a href="types.html#HttpMethod"><span class="Identifier">HttpMethod</span></a>, <a href="types.html#HttpOptions"><span class="Identifier">HttpOptions</span></a>, <a href="types.html#HttpPatch"><span class="Identifier">HttpPatch</span></a>, <a href="types.html#HttpPost"><span class="Identifier">HttpPost</span></a>, <a href="types.html#HttpPut"><span class="Identifier">HttpPut</span></a>, <a href="types.html#HttpTrace"><span class="Identifier">HttpTrace</span></a>, <a href="types.html#ObserverCallback"><span class="Identifier">ObserverCallback</span></a>, <a href="types.html#TimerCallback"><span class="Identifier">TimerCallback</span></a>, <a href="types.html#TimerId"><span class="Identifier">TimerId</span></a>, <a href="types.html#TlsState"><span class="Identifier">TlsState</span></a>, <a href="types.html#iouEnabled"><span class="Identifier">iouEnabled</span></a>, <a href="types.html#==,TimerId,TimerId_2"><span class="Identifier">==</span></a>, <a href="types.html#Callback_2"><span class="Identifier">Callback</span></a>, <a href="types.html#EventType_2"><span class="Identifier">EventType</span></a>, <a href="types.html#FdCallback_2"><span class="Identifier">FdCallback</span></a>, <a href="types.html#HttpConnect_2"><span class="Identifier">HttpConnect</span></a>, <a href="types.html#HttpDelete_2"><span class="Identifier">HttpDelete</span></a>, <a href="types.html#HttpGet_2"><span class="Identifier">HttpGet</span></a>, <a href="types.html#HttpHead_2"><span class="Identifier">HttpHead</span></a>, <a href="types.html#HttpMethod_2"><span class="Identifier">HttpMethod</span></a>, <a href="types.html#HttpOptions_2"><span class="Identifier">HttpOptions</span></a>, <a href="types.html#HttpPatch_2"><span class="Identifier">HttpPatch</span></a>, <a href="types.html#HttpPost_2"><span class="Identifier">HttpPost</span></a>, <a href="types.html#HttpPut_2"><span class="Identifier">HttpPut</span></a>, <a href="types.html#HttpTrace_2"><span class="Identifier">HttpTrace</span></a>, <a href="types.html#ObserverCallback_2"><span class="Identifier">ObserverCallback</span></a>, <a href="platform/epoll.html#Platform"><span class="Identifier">Platform</span></a>, <a href="platform/epoll.html#PlatformEvent"><span class="Identifier">PlatformEvent</span></a>, <a href="types.html#TimerCallback_2"><span class="Identifier">TimerCallback</span></a>, <a href="types.html#TimerId_2"><span class="Identifier">TimerId</span></a>, <a href="types.html#TlsState_2"><span class="Identifier">TlsState</span></a>, <a href="platform/epoll.html#add,Platform,int,set[EventType],pointer"><span class="Identifier">add</span></a>, <a href="platform/epoll.html#close,Platform"><span class="Identifier">close</span></a>, <a href="platform/epoll.html#ensureCapacity,Platform,int"><span class="Identifier">ensureCapacity</span></a>, <a href="platform/epoll.html#init,typedesc[Platform]"><span class="Identifier">init</span></a>, <a href="types.html#iouEnabled_2"><span class="Identifier">iouEnabled</span></a>, <a href="platform/epoll.html#modify,Platform,int,set[EventType],pointer"><span class="Identifier">modify</span></a>, <a href="platform/epoll.html#poll,Platform,int"><span class="Identifier">poll</span></a>, <a href="platform/epoll.html#remove,Platform,int"><span class="Identifier">remove</span></a>, <a href="platform/epoll.html#wake,Platform"><span class="Identifier">wake</span></a>
+    <a href="types.html#==,TimerId,TimerId"><span class="Identifier">==</span></a>, <a href="types.html#Callback"><span class="Identifier">Callback</span></a>, <a href="types.html#EventType"><span class="Identifier">EventType</span></a>, <a href="types.html#FdCallback"><span class="Identifier">FdCallback</span></a>, <a href="types.html#HttpConnect"><span class="Identifier">HttpConnect</span></a>, <a href="types.html#HttpDelete"><span class="Identifier">HttpDelete</span></a>, <a href="types.html#HttpGet"><span class="Identifier">HttpGet</span></a>, <a href="types.html#HttpHead"><span class="Identifier">HttpHead</span></a>, <a href="types.html#HttpMethod"><span class="Identifier">HttpMethod</span></a>, <a href="types.html#HttpOptions"><span class="Identifier">HttpOptions</span></a>, <a href="types.html#HttpPatch"><span class="Identifier">HttpPatch</span></a>, <a href="types.html#HttpPost"><span class="Identifier">HttpPost</span></a>, <a href="types.html#HttpPut"><span class="Identifier">HttpPut</span></a>, <a href="types.html#HttpTrace"><span class="Identifier">HttpTrace</span></a>, <a href="types.html#ObserverCallback"><span class="Identifier">ObserverCallback</span></a>, <a href="types.html#RawCallback"><span class="Identifier">RawCallback</span></a>, <a href="types.html#TimerCallback"><span class="Identifier">TimerCallback</span></a>, <a href="types.html#TimerId"><span class="Identifier">TimerId</span></a>, <a href="types.html#TlsState"><span class="Identifier">TlsState</span></a>, <a href="types.html#iouEnabled"><span class="Identifier">iouEnabled</span></a>, <a href="types.html#ntlsEnabled"><span class="Identifier">ntlsEnabled</span></a>, <a href="types.html#==,TimerId,TimerId_2"><span class="Identifier">==</span></a>, <a href="types.html#Callback_2"><span class="Identifier">Callback</span></a>, <a href="types.html#EventType_2"><span class="Identifier">EventType</span></a>, <a href="types.html#FdCallback_2"><span class="Identifier">FdCallback</span></a>, <a href="types.html#HttpConnect_2"><span class="Identifier">HttpConnect</span></a>, <a href="types.html#HttpDelete_2"><span class="Identifier">HttpDelete</span></a>, <a href="types.html#HttpGet_2"><span class="Identifier">HttpGet</span></a>, <a href="types.html#HttpHead_2"><span class="Identifier">HttpHead</span></a>, <a href="types.html#HttpMethod_2"><span class="Identifier">HttpMethod</span></a>, <a href="types.html#HttpOptions_2"><span class="Identifier">HttpOptions</span></a>, <a href="types.html#HttpPatch_2"><span class="Identifier">HttpPatch</span></a>, <a href="types.html#HttpPost_2"><span class="Identifier">HttpPost</span></a>, <a href="types.html#HttpPut_2"><span class="Identifier">HttpPut</span></a>, <a href="types.html#HttpTrace_2"><span class="Identifier">HttpTrace</span></a>, <a href="types.html#ObserverCallback_2"><span class="Identifier">ObserverCallback</span></a>, <a href="platform/epoll.html#Platform"><span class="Identifier">Platform</span></a>, <a href="platform/epoll.html#PlatformEvent"><span class="Identifier">PlatformEvent</span></a>, <a href="types.html#RawCallback_2"><span class="Identifier">RawCallback</span></a>, <a href="types.html#TimerCallback_2"><span class="Identifier">TimerCallback</span></a>, <a href="types.html#TimerId_2"><span class="Identifier">TimerId</span></a>, <a href="types.html#TlsState_2"><span class="Identifier">TlsState</span></a>, <a href="platform/epoll.html#add,Platform,int,set[EventType],pointer"><span class="Identifier">add</span></a>, <a href="platform/epoll.html#close,Platform"><span class="Identifier">close</span></a>, <a href="platform/epoll.html#ensureCapacity,Platform,int"><span class="Identifier">ensureCapacity</span></a>, <a href="platform/epoll.html#init,typedesc[Platform]"><span class="Identifier">init</span></a>, <a href="types.html#iouEnabled_2"><span class="Identifier">iouEnabled</span></a>, <a href="platform/epoll.html#modify,Platform,int,set[EventType],pointer"><span class="Identifier">modify</span></a>, <a href="types.html#ntlsEnabled_2"><span class="Identifier">ntlsEnabled</span></a>, <a href="platform/epoll.html#poll,Platform,int"><span class="Identifier">poll</span></a>, <a href="platform/epoll.html#remove,Platform,int"><span class="Identifier">remove</span></a>, <a href="platform/epoll.html#wake,Platform"><span class="Identifier">wake</span></a>
   </dl>
 </div>
 
@@ -799,7 +1049,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:04:59 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-29 14:54:59 UTC</small>
       </div>
     </div>
   </div>

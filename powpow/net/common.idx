@@ -1,51 +1,53 @@
 nimTitle	common	powpow/net/common.html	module powpow/net/common		0
-nim	UNIX_PATH_MAX	powpow/net/common.html#UNIX_PATH_MAX	const UNIX_PATH_MAX		218
-nim	initNet	powpow/net/common.html#initNet	proc initNet()		222
-nim	NetError	powpow/net/common.html#NetError	object NetError		236
-nim	lastSocketError	powpow/net/common.html#lastSocketError	proc lastSocketError(): cint		238
-nim	setNonBlocking	powpow/net/common.html#setNonBlocking,SocketHandle	proc setNonBlocking(fd: SocketHandle)		247
-nim	setReuseAddr	powpow/net/common.html#setReuseAddr,SocketHandle	proc setReuseAddr(fd: SocketHandle)		258
-nim	setReusePort	powpow/net/common.html#setReusePort,SocketHandle	proc setReusePort(fd: SocketHandle)		265
-nim	setTcpNoDelay	powpow/net/common.html#setTcpNoDelay,SocketHandle,bool	proc setTcpNoDelay(fd: SocketHandle; on: bool = true)		281
-nim	setTcpCork	powpow/net/common.html#setTcpCork,SocketHandle,bool	proc setTcpCork(fd: SocketHandle; enable: bool)		289
-nim	setSendBufferSize	powpow/net/common.html#setSendBufferSize,SocketHandle,int	proc setSendBufferSize(fd: SocketHandle; bytes: int)		303
-nim	setRecvBufferSize	powpow/net/common.html#setRecvBufferSize,SocketHandle,int	proc setRecvBufferSize(fd: SocketHandle; bytes: int)		311
-nim	setKeepAlive	powpow/net/common.html#setKeepAlive,SocketHandle,bool,int,int,int	proc setKeepAlive(fd: SocketHandle; on: bool = true; idleSec: int = 7200;\n             intervalSec: int = 75; count: int = 9)		317
-nim	setTcpFastOpen	powpow/net/common.html#setTcpFastOpen,SocketHandle,int	proc setTcpFastOpen(fd: SocketHandle; queueLen: int = 5)		360
-nim	TcpInfo	powpow/net/common.html#TcpInfo	object TcpInfo		376
-nim	getTcpInfo	powpow/net/common.html#getTcpInfo,SocketHandle	proc getTcpInfo(fd: SocketHandle): TcpInfo		386
-nim	setIpv6Only	powpow/net/common.html#setIpv6Only,SocketHandle	proc setIpv6Only(fd: SocketHandle)		413
-nim	KtlsOff	powpow/net/common.html#KtlsOff	KtlsMode.KtlsOff		460
-nim	KtlsAuto	powpow/net/common.html#KtlsAuto	KtlsMode.KtlsAuto		460
-nim	KtlsRequired	powpow/net/common.html#KtlsRequired	KtlsMode.KtlsRequired		460
-nim	KtlsMode	powpow/net/common.html#KtlsMode	enum KtlsMode		460
-nim	ktlsTxInstalled	powpow/net/common.html#ktlsTxInstalled,SocketHandle	proc ktlsTxInstalled(fd: SocketHandle): bool		534
-nim	ktlsRxInstalled	powpow/net/common.html#ktlsRxInstalled,SocketHandle	proc ktlsRxInstalled(fd: SocketHandle): bool		539
-nim	ktlsUlpAttach	powpow/net/common.html#ktlsUlpAttach,SocketHandle	proc ktlsUlpAttach(fd: SocketHandle): bool		543
-nim	resolveAddrAll	powpow/net/common.html#resolveAddrAll,string,int,int	proc resolveAddrAll(address: string; port: int; sockType = SOCK_STREAM; protocol = 0): seq[\n    Sockaddr_storage]		564
-nim	resolveAddr	powpow/net/common.html#resolveAddr,string,int,int	proc resolveAddr(address: string; port: int; sockType = SOCK_STREAM; protocol = 0): Sockaddr_storage		587
-nim	isIpAddress	powpow/net/common.html#isIpAddress,string	proc isIpAddress(address: string): bool		594
-nim	sockaddrFromIp	powpow/net/common.html#sockaddrFromIp,string,int	proc sockaddrFromIp(ip: string; port: int): Sockaddr_storage		600
-nim	getSockLen	powpow/net/common.html#getSockLen,ptr.Sockaddr_storage	proc getSockLen(addrBuf: ptr Sockaddr_storage): SockLen		628
-nim	sockWouldBlock	powpow/net/common.html#sockWouldBlock	proc sockWouldBlock(): bool		640
-nim	sockInterrupted	powpow/net/common.html#sockInterrupted	proc sockInterrupted(): bool		646
-nim	sockInProgress	powpow/net/common.html#sockInProgress	proc sockInProgress(): bool		652
-nim	sockRecv	powpow/net/common.html#sockRecv,SocketHandle,pointer,int	proc sockRecv(fd: SocketHandle; buf: pointer; bufLen: int): int		660
-nim	sockSend	powpow/net/common.html#sockSend,SocketHandle,pointer,int	proc sockSend(fd: SocketHandle; buf: pointer; len: int): int		664
-nim	sockClose	powpow/net/common.html#sockClose,SocketHandle	proc sockClose(fd: SocketHandle)		668
-nim	sockShutdown	powpow/net/common.html#sockShutdown,SocketHandle,cint	proc sockShutdown(fd: SocketHandle; how: cint)		675
-nim	sockWritev	powpow/net/common.html#sockWritev,SocketHandle,ptr.IOVec,int	proc sockWritev(fd: SocketHandle; iov: ptr IOVec; iovcnt: int): int		683
-nim	SendFileChunkSize	powpow/net/common.html#SendFileChunkSize	const SendFileChunkSize		715
-nim	DefaultSendFileChunk	powpow/net/common.html#DefaultSendFileChunk	const DefaultSendFileChunk		716
-nim	O_RDONLY	powpow/net/common.html#O_RDONLY	const O_RDONLY		724
-nim	SEEK_SET	powpow/net/common.html#SEEK_SET	const SEEK_SET		725
-nim	SEEK_CUR	powpow/net/common.html#SEEK_CUR	const SEEK_CUR		726
-nim	SEEK_END	powpow/net/common.html#SEEK_END	const SEEK_END		727
-nim	O_BINARY	powpow/net/common.html#O_BINARY	const O_BINARY		740
-nim	openFileRead	powpow/net/common.html#openFileRead,string	proc openFileRead(path: string): int		750
-nim	getFileSize	powpow/net/common.html#getFileSize,int	proc getFileSize(fd: int): int64		756
-nim	closeFile	powpow/net/common.html#closeFile,int	proc closeFile(fd: int)		765
-nim	readFile	powpow/net/common.html#readFile,int,ptr.UncheckedArray[byte],int	proc readFile(fd: int; buf: ptr UncheckedArray[byte]; len: int): int64		769
-nim	seekFile	powpow/net/common.html#seekFile,int,int64	proc seekFile(fd: int; offset: int64): int64		773
-nim	sendFileChunk	powpow/net/common.html#sendFileChunk,SocketHandle,int,int64,int64	proc sendFileChunk(sockFd: SocketHandle; fileFd: int; fileOff: var int64;\n              remaining: var int64): int64		777
-nim	DefaultBufSize	powpow/net/common.html#DefaultBufSize	const DefaultBufSize		850
+nim	UNIX_PATH_MAX	powpow/net/common.html#UNIX_PATH_MAX	const UNIX_PATH_MAX		243
+nim	setUseTransmitFile	powpow/net/common.html#setUseTransmitFile,bool	proc setUseTransmitFile(on: bool)		248
+nim	txDrop	powpow/net/common.html#txDrop,SocketHandle	proc txDrop(fd: SocketHandle)		251
+nim	initNet	powpow/net/common.html#initNet	proc initNet()		255
+nim	NetError	powpow/net/common.html#NetError	object NetError		269
+nim	lastSocketError	powpow/net/common.html#lastSocketError	proc lastSocketError(): cint		271
+nim	setNonBlocking	powpow/net/common.html#setNonBlocking,SocketHandle	proc setNonBlocking(fd: SocketHandle)		280
+nim	setReuseAddr	powpow/net/common.html#setReuseAddr,SocketHandle	proc setReuseAddr(fd: SocketHandle)		291
+nim	setReusePort	powpow/net/common.html#setReusePort,SocketHandle	proc setReusePort(fd: SocketHandle)		298
+nim	setTcpNoDelay	powpow/net/common.html#setTcpNoDelay,SocketHandle,bool	proc setTcpNoDelay(fd: SocketHandle; on: bool = true)		314
+nim	setTcpCork	powpow/net/common.html#setTcpCork,SocketHandle,bool	proc setTcpCork(fd: SocketHandle; enable: bool)		322
+nim	setSendBufferSize	powpow/net/common.html#setSendBufferSize,SocketHandle,int	proc setSendBufferSize(fd: SocketHandle; bytes: int)		336
+nim	setRecvBufferSize	powpow/net/common.html#setRecvBufferSize,SocketHandle,int	proc setRecvBufferSize(fd: SocketHandle; bytes: int)		344
+nim	setKeepAlive	powpow/net/common.html#setKeepAlive,SocketHandle,bool,int,int,int	proc setKeepAlive(fd: SocketHandle; on: bool = true; idleSec: int = 7200;\n             intervalSec: int = 75; count: int = 9)		350
+nim	setTcpFastOpen	powpow/net/common.html#setTcpFastOpen,SocketHandle,int	proc setTcpFastOpen(fd: SocketHandle; queueLen: int = 5)		393
+nim	TcpInfo	powpow/net/common.html#TcpInfo	object TcpInfo		409
+nim	getTcpInfo	powpow/net/common.html#getTcpInfo,SocketHandle	proc getTcpInfo(fd: SocketHandle): TcpInfo		419
+nim	setIpv6Only	powpow/net/common.html#setIpv6Only,SocketHandle	proc setIpv6Only(fd: SocketHandle)		446
+nim	KtlsOff	powpow/net/common.html#KtlsOff	KtlsMode.KtlsOff		493
+nim	KtlsAuto	powpow/net/common.html#KtlsAuto	KtlsMode.KtlsAuto		493
+nim	KtlsRequired	powpow/net/common.html#KtlsRequired	KtlsMode.KtlsRequired		493
+nim	KtlsMode	powpow/net/common.html#KtlsMode	enum KtlsMode		493
+nim	ktlsTxInstalled	powpow/net/common.html#ktlsTxInstalled,SocketHandle	proc ktlsTxInstalled(fd: SocketHandle): bool		567
+nim	ktlsRxInstalled	powpow/net/common.html#ktlsRxInstalled,SocketHandle	proc ktlsRxInstalled(fd: SocketHandle): bool		572
+nim	ktlsUlpAttach	powpow/net/common.html#ktlsUlpAttach,SocketHandle	proc ktlsUlpAttach(fd: SocketHandle): bool		576
+nim	resolveAddrAll	powpow/net/common.html#resolveAddrAll,string,int,int	proc resolveAddrAll(address: string; port: int; sockType = SOCK_STREAM; protocol = 0): seq[\n    Sockaddr_storage]		597
+nim	resolveAddr	powpow/net/common.html#resolveAddr,string,int,int	proc resolveAddr(address: string; port: int; sockType = SOCK_STREAM; protocol = 0): Sockaddr_storage		620
+nim	isIpAddress	powpow/net/common.html#isIpAddress,string	proc isIpAddress(address: string): bool		627
+nim	sockaddrFromIp	powpow/net/common.html#sockaddrFromIp,string,int	proc sockaddrFromIp(ip: string; port: int): Sockaddr_storage		633
+nim	getSockLen	powpow/net/common.html#getSockLen,ptr.Sockaddr_storage	proc getSockLen(addrBuf: ptr Sockaddr_storage): SockLen		661
+nim	sockWouldBlock	powpow/net/common.html#sockWouldBlock	proc sockWouldBlock(): bool		673
+nim	sockInterrupted	powpow/net/common.html#sockInterrupted	proc sockInterrupted(): bool		679
+nim	sockInProgress	powpow/net/common.html#sockInProgress	proc sockInProgress(): bool		685
+nim	sockRecv	powpow/net/common.html#sockRecv,SocketHandle,pointer,int	proc sockRecv(fd: SocketHandle; buf: pointer; bufLen: int): int		693
+nim	sockSend	powpow/net/common.html#sockSend,SocketHandle,pointer,int	proc sockSend(fd: SocketHandle; buf: pointer; len: int): int		697
+nim	sockClose	powpow/net/common.html#sockClose,SocketHandle	proc sockClose(fd: SocketHandle)		701
+nim	sockShutdown	powpow/net/common.html#sockShutdown,SocketHandle,cint	proc sockShutdown(fd: SocketHandle; how: cint)		708
+nim	sockWritev	powpow/net/common.html#sockWritev,SocketHandle,ptr.IOVec,int	proc sockWritev(fd: SocketHandle; iov: ptr IOVec; iovcnt: int): int		716
+nim	SendFileChunkSize	powpow/net/common.html#SendFileChunkSize	const SendFileChunkSize		748
+nim	DefaultSendFileChunk	powpow/net/common.html#DefaultSendFileChunk	const DefaultSendFileChunk		749
+nim	O_RDONLY	powpow/net/common.html#O_RDONLY	const O_RDONLY		861
+nim	SEEK_SET	powpow/net/common.html#SEEK_SET	const SEEK_SET		862
+nim	SEEK_CUR	powpow/net/common.html#SEEK_CUR	const SEEK_CUR		863
+nim	SEEK_END	powpow/net/common.html#SEEK_END	const SEEK_END		864
+nim	O_BINARY	powpow/net/common.html#O_BINARY	const O_BINARY		877
+nim	openFileRead	powpow/net/common.html#openFileRead,string	proc openFileRead(path: string): int		887
+nim	getFileSize	powpow/net/common.html#getFileSize,int	proc getFileSize(fd: int): int64		893
+nim	closeFile	powpow/net/common.html#closeFile,int	proc closeFile(fd: int)		902
+nim	readFile	powpow/net/common.html#readFile,int,ptr.UncheckedArray[byte],int	proc readFile(fd: int; buf: ptr UncheckedArray[byte]; len: int): int64		906
+nim	seekFile	powpow/net/common.html#seekFile,int,int64	proc seekFile(fd: int; offset: int64): int64		910
+nim	sendFileChunk	powpow/net/common.html#sendFileChunk,SocketHandle,int,int64,int64	proc sendFileChunk(sockFd: SocketHandle; fileFd: int; fileOff: var int64;\n              remaining: var int64): int64		914
+nim	DefaultBufSize	powpow/net/common.html#DefaultBufSize	const DefaultBufSize		997

@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="../../nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="../../dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="../../dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -72,12 +72,15 @@
   ktlsMode*: KtlsMode ## Requested kernel-TLS policy. Set with `configureKtls`; applied to
                       ## every `SSL*` that `wrapTls` creates on a socket-BIO backend, and
                       ## ignored on memory-BIO backends (io_uring) where OpenSSL never sees
-                      ## the fd and so cannot offload.
+                      ## the fd and so cannot offload. Under the ntls backend offload is
+                      ## impossible: `KtlsRequired` raises at `wrapTls`, others are inert.
   ktlsZerocopySendfile*: bool ## Additionally set `SSL_OP_ENABLE_KTLS_TX_ZEROCOPY_SENDFILE`. Only
                               ## meaningful alongside a `KtlsMode` other than `KtlsOff`.
   resumption*: bool ## Auto-carry the latest session onto the next client connection
                     ## (`setSessionCache`). Loop-affine: use a client ctx from one loop
-                    ## thread when resumption is on.">SslContext</a></li>
+                    ## thread when resumption is on. Always false under ntls (no PSK).
+  when false:
+  else:">SslContext</a></li>
 <li><a class="reference" href="#SslError" title="SslError = object of CatchableError">SslError</a></li>
 <li><a class="reference" href="#TlsRole" title="TlsRole = enum
   TlsServer, TlsClient">TlsRole</a></li>
@@ -203,9 +206,12 @@
     
     <div id="tocRoot"></div>
     
-    <p class="module-desc"><p>powpow/net/tls.nim — Non-blocking TLS over powpow Connections (OpenSSL).</p>
+    <p class="module-desc"><p>powpow/net/tls.nim: Non-blocking TLS over powpow Connections.</p>
 <p>This module lets you wrap a <tt class="docutils literal"><span class="pre"><span class="Identifier">Connection</span></span></tt> in TLS, both as a server (implicit TLS on accept, or an in-place STARTTLS-style upgrade) and as a client (immediately after connect). The handshake is driven by the event loop's read/write notifications; once <tt class="docutils literal"><span class="pre"><span class="Identifier">TlsActive</span></span></tt>, all reads/writes on the connection are transparently encrypted.</p>
-<p>TLS is currently only compiled on POSIX platforms (macOS, BSD, Linux). On Windows the API is present but every call raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt>.</p>
+<p>Two backends, selected at compile time by the <tt class="docutils literal"><span class="pre"><span class="Identifier">ntls</span></span></tt> feature (<tt class="docutils literal"><span class="pre"><span class="Keyword">when</span> <span class="Identifier">ntlsEnabled</span></span></tt>, see powpow/types):</p>
+<ul class="simple"><li>Default: OpenSSL (POSIX only; on Windows the API is present but every call raises <tt class="docutils literal"><span class="pre"><span class="Identifier">SslError</span></span></tt>). TLS 1.2/1.3, resumption, client certificates, and kTLS offload are supported.</li>
+<li><tt class="docutils literal"><span class="pre"><span class="Identifier">ntls</span></span></tt> (<tt class="docutils literal"><span class="pre"><span class="Operator">-</span><span class="Identifier">d</span><span class="Punctuation">:</span><span class="Identifier">powpowNtls</span></span></tt> / <tt class="docutils literal"><span class="pre"><span class="Operator">--</span><span class="Identifier">features</span><span class="Punctuation">:</span><span class="Identifier">ntls</span></span></tt>): pure Nim TLS 1.3 via nimcypher, no libssl/libcrypto link, works on Windows. TLS 1.3 only, with stateless-ticket resumption and client authentication; no early data (0-RTT) or kTLS offload (<tt class="docutils literal"><span class="pre"><span class="Identifier">KtlsRequired</span></span></tt> raises). DTLS stays OpenSSL-only and leaves the umbrella import under ntls (import powpow/net/dtls directly to opt back in).</li>
+</ul>
 <p><pre class="listing"><span class="Keyword">import</span> <span class="Identifier">powpow</span>
 
 <span class="Keyword">let</span> <span class="Identifier">loop</span> <span class="Operator">=</span> <span class="Identifier">newLoop</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
@@ -235,12 +241,15 @@
   <span class="Identifier">ktlsMode</span><span class="Operator">*</span><span class="Other">:</span> <a href="common.html#KtlsMode"><span class="Identifier">KtlsMode</span></a> <span class="Comment">## Requested kernel-TLS policy. Set with `configureKtls`; applied to</span>
                       <span class="Comment">## every `SSL*` that `wrapTls` creates on a socket-BIO backend, and</span>
                       <span class="Comment">## ignored on memory-BIO backends (io_uring) where OpenSSL never sees</span>
-                      <span class="Comment">## the fd and so cannot offload.</span>
+                      <span class="Comment">## the fd and so cannot offload. Under the ntls backend offload is</span>
+                      <span class="Comment">## impossible: `KtlsRequired` raises at `wrapTls`, others are inert.</span>
   <span class="Identifier">ktlsZerocopySendfile</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Comment">## Additionally set `SSL_OP_ENABLE_KTLS_TX_ZEROCOPY_SENDFILE`. Only</span>
                               <span class="Comment">## meaningful alongside a `KtlsMode` other than `KtlsOff`.</span>
   <span class="Identifier">resumption</span><span class="Operator">*</span><span class="Other">:</span> <span class="Identifier">bool</span> <span class="Comment">## Auto-carry the latest session onto the next client connection</span>
                     <span class="Comment">## (`setSessionCache`). Loop-affine: use a client ctx from one loop</span>
-                    <span class="Comment">## thread when resumption is on.</span></pre></dt>
+                    <span class="Comment">## thread when resumption is on. Always false under ntls (no PSK).</span>
+  <span class="Keyword">when</span> <span class="Identifier">false</span><span class="Other">:</span>
+  <span class="Keyword">else</span><span class="Other">:</span></pre></dt>
   <dd>
     
     
@@ -565,8 +574,7 @@
 <div id="wrapTls-procs-all">
   <div id="wrapTls,Connection,SslContext,string">
   <dt><pre><span class="Keyword">proc</span> <a href="#wrapTls%2CConnection%2CSslContext%2Cstring"><span class="Identifier">wrapTls</span></a><span class="Other">(</span><span class="Identifier">conn</span><span class="Other">:</span> <a href="tcp.html#Connection"><span class="Identifier">Connection</span></a><span class="Other">;</span> <span class="Identifier">ctx</span><span class="Other">:</span> <a href="#SslContext"><span class="Identifier">SslContext</span></a><span class="Other">;</span> <span class="Identifier">serverName</span> <span class="Other">=</span> <span class="StringLit">&quot;&quot;</span><span class="Other">)</span> {.
-    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">KeyError</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span>
-    <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
+    <span><span class="Other pragmadots">...</span></span><span class="pragmawrap"><span class="Identifier">raises</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">SslError</span><span class="Other">,</span> <span class="Identifier">Exception</span><span class="Other">,</span> <span class="Identifier">OSError</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">tags</span><span class="Other">:</span> <span class="Other">[</span><span class="Identifier">RootEffect</span><span class="Other">]</span><span class="Other">,</span> <span class="Identifier">forbids</span><span class="Other">:</span> <span class="Other">[</span><span class="Other">]</span></span>.}</pre></dt>
   <dd>
     
     <p>Wrap an existing connected <tt class="docutils literal"><span class="pre"><span class="Identifier">Connection</span></span></tt> in TLS and begin a non-blocking handshake. For a server this is used for implicit TLS (e.g. SMTP 465) or an in-place STARTTLS upgrade; for a client it must be called from the connect callback.</p>
@@ -588,7 +596,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 16:04:59 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-29 14:55:00 UTC</small>
       </div>
     </div>
   </div>

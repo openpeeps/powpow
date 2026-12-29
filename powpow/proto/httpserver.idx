@@ -1,88 +1,101 @@
 nimTitle	httpserver	powpow/proto/httpserver.html	module powpow/proto/httpserver		0
-nim	HttpResponse	powpow/proto/httpserver.html#HttpResponse	type HttpResponse		46
-nim	OnRequestCallback	powpow/proto/httpserver.html#OnRequestCallback	type OnRequestCallback		60
-nim	OnAsyncRequestCallback	powpow/proto/httpserver.html#OnAsyncRequestCallback	type OnAsyncRequestCallback		64
-nim	AccessLogEntry	powpow/proto/httpserver.html#AccessLogEntry	object AccessLogEntry		79
-nim	OnAccessLog	powpow/proto/httpserver.html#OnAccessLog	type OnAccessLog		90
-nim	DrainCallback	powpow/proto/httpserver.html#DrainCallback	type DrainCallback		95
-nim	ConnHttp	powpow/proto/httpserver.html#ConnHttp	type ConnHttp		99
-nim	HttpServer	powpow/proto/httpserver.html#HttpServer	type HttpServer		125
-nim	DefaultKeepAliveMs	powpow/proto/httpserver.html#DefaultKeepAliveMs	const DefaultKeepAliveMs		208
-nim	DefaultReadTimeoutMs	powpow/proto/httpserver.html#DefaultReadTimeoutMs	const DefaultReadTimeoutMs		209
-nim	DefaultTimeoutSweepMs	powpow/proto/httpserver.html#DefaultTimeoutSweepMs	const DefaultTimeoutSweepMs		211
-nim	MaxWsPoolSize	powpow/proto/httpserver.html#MaxWsPoolSize	const MaxWsPoolSize		225
-nim	getFileExt	powpow/proto/httpserver.html#getFileExt,string	proc getFileExt(path: string): string		256
-nim	isBytesUnit	powpow/proto/httpserver.html#isBytesUnit,string	proc isBytesUnit(s: string): bool		284
-nim	parseRange	powpow/proto/httpserver.html#parseRange,string,int64	proc parseRange(rangeHeader: string; fileSize: int64): tuple[ok: bool,\n    start, length: int64]		295
-nim	status	powpow/proto/httpserver.html#status,HttpResponse,HttpCode	proc status(res: HttpResponse; code: HttpCode): HttpResponse		362
-nim	header	powpow/proto/httpserver.html#header,HttpResponse,string,string	proc header(res: HttpResponse; key, value: string): HttpResponse		366
-nim	close	powpow/proto/httpserver.html#close,HttpResponse	proc close(res: HttpResponse): HttpResponse		370
-nim	ktlsTxActive	powpow/proto/httpserver.html#ktlsTxActive,HttpResponse	proc ktlsTxActive(res: HttpResponse): bool		374
-nim	ktlsActive	powpow/proto/httpserver.html#ktlsActive,HttpResponse	proc ktlsActive(res: HttpResponse): bool		380
-nim	send	powpow/proto/httpserver.html#send,HttpResponse,string	proc send(res: HttpResponse; body: string = "")		718
-nim	send	powpow/proto/httpserver.html#send,HttpResponse,seq[byte]	proc send(res: HttpResponse; body: seq[byte])		725
-nim	compress	powpow/proto/httpserver.html#compress,HttpResponse,string	proc compress(res: HttpResponse; body: string = "")		732
-nim	compress	powpow/proto/httpserver.html#compress,HttpResponse,seq[byte]	proc compress(res: HttpResponse; body: seq[byte])		741
-nim	writeDisposition	powpow/proto/httpserver.html#writeDisposition,ptr.UncheckedArray[byte],string,int	proc writeDisposition(buf: ptr UncheckedArray[byte]; name: string; p: var int)		748
-nim	sendFile	powpow/proto/httpserver.html#sendFile,HttpResponse,string,HttpRequest	proc sendFile(res: HttpResponse; path: string;\n         req: HttpRequest = default(HttpRequest); closeConn = true;\n         contentDisposition = true; skipRange = false)		782
-nim	DefaultChunkSize	powpow/proto/httpserver.html#DefaultChunkSize	const DefaultChunkSize		1072
-nim	listen	powpow/proto/httpserver.html#listen,HttpServer,string,int	proc listen(server: HttpServer; address: string; port: int)		1077
-nim	close	powpow/proto/httpserver.html#close,HttpServer	proc close(server: HttpServer)		1078
-nim	streamFile	powpow/proto/httpserver.html#streamFile,HttpResponse,string,HttpRequest	proc streamFile(res: HttpResponse; path: string; req: HttpRequest;\n           chunkSize = DefaultChunkSize)		1080
-nim	sendError	powpow/proto/httpserver.html#sendError,HttpResponse,HttpCode,string	proc sendError(res: HttpResponse; code: HttpCode; msg: string = "")		1213
-nim	getConn	powpow/proto/httpserver.html#getConn,HttpResponse	proc getConn(res: HttpResponse): Connection		1221
-nim	getClientIp	powpow/proto/httpserver.html#getClientIp,HttpResponse	proc getClientIp(res: HttpResponse): string		1226
-nim	markSent	powpow/proto/httpserver.html#markSent,HttpResponse	proc markSent(res: HttpResponse)		1229
-nim	removeSession	powpow/proto/httpserver.html#removeSession,HttpServer,Connection	proc removeSession(server: HttpServer; conn: Connection)		1236
-nim	SseStream	powpow/proto/httpserver.html#SseStream	type SseStream		1247
-nim	startChunked	powpow/proto/httpserver.html#startChunked,HttpResponse,string	proc startChunked(res: HttpResponse; contentType: string): SseStream		1290
-nim	startSse	powpow/proto/httpserver.html#startSse,HttpResponse	proc startSse(res: HttpResponse): SseStream		1347
-nim	isClosed	powpow/proto/httpserver.html#isClosed,SseStream	proc isClosed(s: SseStream): bool		1354
-nim	writeChunk	powpow/proto/httpserver.html#writeChunk,SseStream,openArray[byte]	proc writeChunk(s: SseStream; data: openArray[byte])		1358
-nim	writeChunk	powpow/proto/httpserver.html#writeChunk,SseStream,string	proc writeChunk(s: SseStream; data: string)		1383
-nim	sendEvent	powpow/proto/httpserver.html#sendEvent,SseStream,openArray[byte],openArray[char],openArray[char],int	proc sendEvent(s: SseStream; data: openArray[byte]; event: openArray[char] = [];\n          id: openArray[char] = []; retry = 0)		1388
-nim	sendEvent	powpow/proto/httpserver.html#sendEvent,SseStream,string,string,string,int	proc sendEvent(s: SseStream; data: string; event = ""; id = ""; retry = 0)		1519
-nim	sendComment	powpow/proto/httpserver.html#sendComment,SseStream,openArray[char]	proc sendComment(s: SseStream; comment: openArray[char] = [])		1532
-nim	close	powpow/proto/httpserver.html#close,SseStream,openArray[]	proc close(s: SseStream; trailers: openArray[(string, string)] = [])		1597
-nim	HttpServerOptions	powpow/proto/httpserver.html#HttpServerOptions	object HttpServerOptions		1682
-nim	defaultHttpServerOptions	powpow/proto/httpserver.html#defaultHttpServerOptions	proc defaultHttpServerOptions(): HttpServerOptions		1695
-nim	populatePools	powpow/proto/httpserver.html#populatePools,HttpServer,int	proc populatePools(server: HttpServer; poolSize = 256)		1703
-nim	newHttpServer	powpow/proto/httpserver.html#newHttpServer,Loop,bool	proc newHttpServer(loop: Loop; populate: bool = true): HttpServer		1705
-nim	newHttpServer	powpow/proto/httpserver.html#newHttpServer,bool	proc newHttpServer(populate: bool = true): HttpServer		1743
-nim	newAsyncHttpServer	powpow/proto/httpserver.html#newAsyncHttpServer,Loop,bool	proc newAsyncHttpServer(loop: Loop; populate: bool = true): HttpServer		1755
-nim	newAsyncHttpServer	powpow/proto/httpserver.html#newAsyncHttpServer,bool	proc newAsyncHttpServer(populate: bool = true): HttpServer		1763
-nim	start	powpow/proto/httpserver.html#start,HttpServer,OnRequestCallback,Port	proc start(server: HttpServer; handler: OnRequestCallback; port: Port)		1768
-nim	start	powpow/proto/httpserver.html#start,HttpServer,OnRequestCallback,varargs[Port]	proc start(server: HttpServer; handler: OnRequestCallback; ports: varargs[Port])		1774
-nim	start	powpow/proto/httpserver.html#start,HttpServer,OnRequestCallback,string,varargs[Port]	proc start(server: HttpServer; handler: OnRequestCallback; address: string;\n      ports: varargs[Port])		1786
-nim	stop	powpow/proto/httpserver.html#stop,HttpServer	proc stop(server: HttpServer)		1796
-nim	drain	powpow/proto/httpserver.html#drain,HttpServer,int,DrainCallback	proc drain(server: HttpServer; timeoutMs = 30000; onDrained: DrainCallback = nil)		1806
-nim	wsPoolPop	powpow/proto/httpserver.html#wsPoolPop,HttpServer	proc wsPoolPop(server: HttpServer): ref RootObj		1881
-nim	wsPoolAdd	powpow/proto/httpserver.html#wsPoolAdd,HttpServer,ref.RootObj	proc wsPoolAdd(server: HttpServer; ws: ref RootObj)		1886
-nim	setKeepAliveTimeout	powpow/proto/httpserver.html#setKeepAliveTimeout,HttpServer,int	proc setKeepAliveTimeout(server: HttpServer; ms: int)		1891
-nim	applyOptions	powpow/proto/httpserver.html#applyOptions,HttpServer,HttpServerOptions	proc applyOptions(server: HttpServer; opts: HttpServerOptions)		1895
-nim	adoptListenFd	powpow/proto/httpserver.html#adoptListenFd,HttpServer,SocketHandle	proc adoptListenFd(server: HttpServer; fd: SocketHandle)		2609
-nim	listenUnix	powpow/proto/httpserver.html#listenUnix,HttpServer,string,int	proc listenUnix(server: HttpServer; path: string; mode: int = 0o000000000660)		2639
-nim	run	powpow/proto/httpserver.html#run,HttpServer	proc run(server: HttpServer)		2683
-nim	runAsync	powpow/proto/httpserver.html#runAsync,HttpServer	proc runAsync(server: HttpServer): Future[void]		2697
-nim	startAsync	powpow/proto/httpserver.html#startAsync,HttpServer,OnAsyncRequestCallback,Port	proc startAsync(server: HttpServer; handler: OnAsyncRequestCallback; port: Port): Future[\n    void]		2755
-nim	startAsync	powpow/proto/httpserver.html#startAsync,HttpServer,OnAsyncRequestCallback,varargs[Port]	proc startAsync(server: HttpServer; handler: OnAsyncRequestCallback;\n           ports: varargs[Port]): Future[void]		2764
-nim	startAsync	powpow/proto/httpserver.html#startAsync,HttpServer,OnAsyncRequestCallback,string,varargs[Port]	proc startAsync(server: HttpServer; handler: OnAsyncRequestCallback; address: string;\n           ports: varargs[Port]): Future[void]		2775
-nim	ensureTcpServer	powpow/proto/httpserver.html#ensureTcpServer,HttpServer	proc ensureTcpServer(server: HttpServer)		2786
-nim	tcpServer	powpow/proto/httpserver.html#tcpServer,HttpServer	proc tcpServer(server: HttpServer): TcpServer		2791
-nim	tcpServer=	powpow/proto/httpserver.html#tcpServer=,HttpServer,TcpServer	proc tcpServer=(server: HttpServer; ts: TcpServer)		2796
-nim	addConnection	powpow/proto/httpserver.html#addConnection,HttpServer,SocketHandle	proc addConnection(server: HttpServer; fd: SocketHandle)		2835
-nim	getLoop	powpow/proto/httpserver.html#getLoop,HttpServer	proc getLoop(server: HttpServer): Loop		2840
-nim	resolveReal	powpow/proto/httpserver.html#resolveReal,string	proc resolveReal(path: string): string		2848
-nim	withinRoot	powpow/proto/httpserver.html#withinRoot,string,string	proc withinRoot(root, path: string): bool		2863
-nim	serveStatic	powpow/proto/httpserver.html#serveStatic,HttpResponse,HttpRequest,string,string,openArray[string]	proc serveStatic(res: HttpResponse; req: HttpRequest; urlPrefix: string;\n            fsRoot: string;\n            indexFiles: openArray[string] = ["index.html", "index.htm"]): bool		2867
-nim	serveFile	powpow/proto/httpserver.html#serveFile,HttpResponse,HttpRequest,string,string,string,bool,string,string,int64	proc serveFile(res: HttpResponse; req: HttpRequest; path: string;\n          fsRoot: string = ""; contentType: string = ""; attach: bool = false;\n          etag: string = ""; lastModified: string = ""; chunkSize: int64 = 0): bool		2925
-nimgrp	close	powpow/proto/httpserver.html#close-procs-all	proc		370
-nimgrp	sendevent	powpow/proto/httpserver.html#sendEvent-procs-all	proc		1388
-nimgrp	newasynchttpserver	powpow/proto/httpserver.html#newAsyncHttpServer-procs-all	proc		1755
-nimgrp	newhttpserver	powpow/proto/httpserver.html#newHttpServer-procs-all	proc		1705
-nimgrp	send	powpow/proto/httpserver.html#send-procs-all	proc		718
-nimgrp	startasync	powpow/proto/httpserver.html#startAsync-procs-all	proc		2755
-nimgrp	writechunk	powpow/proto/httpserver.html#writeChunk-procs-all	proc		1358
-nimgrp	start	powpow/proto/httpserver.html#start-procs-all	proc		1768
-nimgrp	compress	powpow/proto/httpserver.html#compress-procs-all	proc		732
+nim	HttpResponse	powpow/proto/httpserver.html#HttpResponse	type HttpResponse		54
+nim	OnRequestCallback	powpow/proto/httpserver.html#OnRequestCallback	type OnRequestCallback		68
+nim	OnAsyncRequestCallback	powpow/proto/httpserver.html#OnAsyncRequestCallback	type OnAsyncRequestCallback		72
+nim	AccessLogEntry	powpow/proto/httpserver.html#AccessLogEntry	object AccessLogEntry		87
+nim	OnAccessLog	powpow/proto/httpserver.html#OnAccessLog	type OnAccessLog		98
+nim	DrainCallback	powpow/proto/httpserver.html#DrainCallback	type DrainCallback		103
+nim	ConnHttp	powpow/proto/httpserver.html#ConnHttp	type ConnHttp		125
+nim	HttpServer	powpow/proto/httpserver.html#HttpServer	type HttpServer		155
+nim	DefaultKeepAliveMs	powpow/proto/httpserver.html#DefaultKeepAliveMs	const DefaultKeepAliveMs		243
+nim	DefaultReadTimeoutMs	powpow/proto/httpserver.html#DefaultReadTimeoutMs	const DefaultReadTimeoutMs		244
+nim	DefaultTimeoutSweepMs	powpow/proto/httpserver.html#DefaultTimeoutSweepMs	const DefaultTimeoutSweepMs		246
+nim	MaxWsPoolSize	powpow/proto/httpserver.html#MaxWsPoolSize	const MaxWsPoolSize		260
+nim	getFileExt	powpow/proto/httpserver.html#getFileExt,string	proc getFileExt(path: string): string		291
+nim	isBytesUnit	powpow/proto/httpserver.html#isBytesUnit,string	proc isBytesUnit(s: string): bool		319
+nim	parseRange	powpow/proto/httpserver.html#parseRange,string,int64	proc parseRange(rangeHeader: string; fileSize: int64): tuple[ok: bool,\n    start, length: int64]		330
+nim	status	powpow/proto/httpserver.html#status,HttpResponse,HttpCode	proc status(res: HttpResponse; code: HttpCode): HttpResponse		397
+nim	header	powpow/proto/httpserver.html#header,HttpResponse,string,string	proc header(res: HttpResponse; key, value: string): HttpResponse		401
+nim	close	powpow/proto/httpserver.html#close,HttpResponse	proc close(res: HttpResponse): HttpResponse		405
+nim	ktlsTxActive	powpow/proto/httpserver.html#ktlsTxActive,HttpResponse	proc ktlsTxActive(res: HttpResponse): bool		409
+nim	ktlsActive	powpow/proto/httpserver.html#ktlsActive,HttpResponse	proc ktlsActive(res: HttpResponse): bool		415
+nim	send	powpow/proto/httpserver.html#send,HttpResponse,string	proc send(res: HttpResponse; body: string = "")		900
+nim	send	powpow/proto/httpserver.html#send,HttpResponse,seq[byte]	proc send(res: HttpResponse; body: seq[byte])		907
+nim	compress	powpow/proto/httpserver.html#compress,HttpResponse,string	proc compress(res: HttpResponse; body: string = "")		914
+nim	compress	powpow/proto/httpserver.html#compress,HttpResponse,seq[byte]	proc compress(res: HttpResponse; body: seq[byte])		923
+nim	writeDisposition	powpow/proto/httpserver.html#writeDisposition,ptr.UncheckedArray[byte],string,int	proc writeDisposition(buf: ptr UncheckedArray[byte]; name: string; p: var int)		930
+nim	sendFile	powpow/proto/httpserver.html#sendFile,HttpResponse,string,HttpRequest,string,string	proc sendFile(res: HttpResponse; path: string;\n         req: HttpRequest = default(HttpRequest); closeConn = true;\n         contentDisposition = true; skipRange = false; contentEncoding = "";\n         mimeOverride = "")		964
+nim	DefaultChunkSize	powpow/proto/httpserver.html#DefaultChunkSize	const DefaultChunkSize		1262
+nim	listen	powpow/proto/httpserver.html#listen,HttpServer,string,int	proc listen(server: HttpServer; address: string; port: int)		1267
+nim	close	powpow/proto/httpserver.html#close,HttpServer	proc close(server: HttpServer)		1268
+nim	streamFile	powpow/proto/httpserver.html#streamFile,HttpResponse,string,HttpRequest	proc streamFile(res: HttpResponse; path: string; req: HttpRequest;\n           chunkSize = DefaultChunkSize)		1270
+nim	sendError	powpow/proto/httpserver.html#sendError,HttpResponse,HttpCode,string	proc sendError(res: HttpResponse; code: HttpCode; msg: string = "")		1414
+nim	markSent	powpow/proto/httpserver.html#markSent,HttpResponse	proc markSent(res: HttpResponse)		1422
+nim	earlyHints	powpow/proto/httpserver.html#earlyHints,HttpResponse,string	proc earlyHints(res: HttpResponse; link: string)		1427
+nim	earlyHints	powpow/proto/httpserver.html#earlyHints,HttpResponse,openArray[]	proc earlyHints(res: HttpResponse; headers: openArray[(string, string)])		1441
+nim	removeSession	powpow/proto/httpserver.html#removeSession,HttpServer,Connection	proc removeSession(server: HttpServer; conn: Connection)		1455
+nim	ConnectTunnel	powpow/proto/httpserver.html#ConnectTunnel	type ConnectTunnel		1467
+nim	MaxTunnelPending	powpow/proto/httpserver.html#MaxTunnelPending	const MaxTunnelPending		1478
+nim	closeTunnel	powpow/proto/httpserver.html#closeTunnel,ConnectTunnel	proc closeTunnel(t: ConnectTunnel)		1481
+nim	parseConnectAuthority	powpow/proto/httpserver.html#parseConnectAuthority,string	proc parseConnectAuthority(target: string): tuple[host: string, port: int, ok: bool]		1490
+nim	startConnectTunnel	powpow/proto/httpserver.html#startConnectTunnel,HttpResponse,string,int	proc startConnectTunnel(res: HttpResponse; targetHost: string; targetPort: int): bool		1518
+nim	getConn	powpow/proto/httpserver.html#getConn,HttpResponse	proc getConn(res: HttpResponse): Connection		1635
+nim	getClientIp	powpow/proto/httpserver.html#getClientIp,HttpResponse	proc getClientIp(res: HttpResponse): string		1640
+nim	SseStream	powpow/proto/httpserver.html#SseStream	type SseStream		1651
+nim	startChunked	powpow/proto/httpserver.html#startChunked,HttpResponse,string	proc startChunked(res: HttpResponse; contentType: string): SseStream		1694
+nim	startSse	powpow/proto/httpserver.html#startSse,HttpResponse	proc startSse(res: HttpResponse): SseStream		1751
+nim	isClosed	powpow/proto/httpserver.html#isClosed,SseStream	proc isClosed(s: SseStream): bool		1758
+nim	writeChunk	powpow/proto/httpserver.html#writeChunk,SseStream,openArray[byte]	proc writeChunk(s: SseStream; data: openArray[byte])		1762
+nim	writeChunk	powpow/proto/httpserver.html#writeChunk,SseStream,string	proc writeChunk(s: SseStream; data: string)		1787
+nim	sendEvent	powpow/proto/httpserver.html#sendEvent,SseStream,openArray[byte],openArray[char],openArray[char],int	proc sendEvent(s: SseStream; data: openArray[byte]; event: openArray[char] = [];\n          id: openArray[char] = []; retry = 0)		1792
+nim	sendEvent	powpow/proto/httpserver.html#sendEvent,SseStream,string,string,string,int	proc sendEvent(s: SseStream; data: string; event = ""; id = ""; retry = 0)		1923
+nim	sendComment	powpow/proto/httpserver.html#sendComment,SseStream,openArray[char]	proc sendComment(s: SseStream; comment: openArray[char] = [])		1936
+nim	close	powpow/proto/httpserver.html#close,SseStream,openArray[]	proc close(s: SseStream; trailers: openArray[(string, string)] = [])		2001
+nim	HttpServerOptions	powpow/proto/httpserver.html#HttpServerOptions	object HttpServerOptions		2091
+nim	HttpSettings	powpow/proto/httpserver.html#HttpSettings	type HttpSettings		2104
+nim	defaultHttpServerOptions	powpow/proto/httpserver.html#defaultHttpServerOptions	proc defaultHttpServerOptions(): HttpServerOptions		2129
+nim	defaultHttpSettings	powpow/proto/httpserver.html#defaultHttpSettings	proc defaultHttpSettings(): HttpSettings		2137
+nim	populatePools	powpow/proto/httpserver.html#populatePools,HttpServer,int	proc populatePools(server: HttpServer; poolSize = 256)		2149
+nim	applySettings	powpow/proto/httpserver.html#applySettings,HttpServer,HttpSettings	proc applySettings(server: HttpServer; settings: HttpSettings)		2151
+nim	newHttpServer	powpow/proto/httpserver.html#newHttpServer,Loop,bool,HttpSettings	proc newHttpServer(loop: Loop; populate: bool = true; settings: HttpSettings = nil): HttpServer		2155
+nim	newHttpServer	powpow/proto/httpserver.html#newHttpServer,bool,HttpSettings	proc newHttpServer(populate: bool = true; settings: HttpSettings = nil): HttpServer		2197
+nim	newAsyncHttpServer	powpow/proto/httpserver.html#newAsyncHttpServer,Loop,bool,HttpSettings	proc newAsyncHttpServer(loop: Loop; populate: bool = true;\n                   settings: HttpSettings = nil): HttpServer		2210
+nim	newAsyncHttpServer	powpow/proto/httpserver.html#newAsyncHttpServer,bool,HttpSettings	proc newAsyncHttpServer(populate: bool = true; settings: HttpSettings = nil): HttpServer		2219
+nim	start	powpow/proto/httpserver.html#start,HttpServer,OnRequestCallback,Port	proc start(server: HttpServer; handler: OnRequestCallback; port: Port)		2231
+nim	start	powpow/proto/httpserver.html#start,HttpServer,OnRequestCallback,varargs[Port]	proc start(server: HttpServer; handler: OnRequestCallback; ports: varargs[Port])		2237
+nim	start	powpow/proto/httpserver.html#start,HttpServer,OnRequestCallback,string,varargs[Port]	proc start(server: HttpServer; handler: OnRequestCallback; address: string;\n      ports: varargs[Port])		2249
+nim	stop	powpow/proto/httpserver.html#stop,HttpServer	proc stop(server: HttpServer)		2259
+nim	drain	powpow/proto/httpserver.html#drain,HttpServer,int,DrainCallback	proc drain(server: HttpServer; timeoutMs = 30000; onDrained: DrainCallback = nil)		2274
+nim	wsPoolPop	powpow/proto/httpserver.html#wsPoolPop,HttpServer	proc wsPoolPop(server: HttpServer): ref RootObj		2351
+nim	wsPoolAdd	powpow/proto/httpserver.html#wsPoolAdd,HttpServer,ref.RootObj	proc wsPoolAdd(server: HttpServer; ws: ref RootObj)		2356
+nim	setKeepAliveTimeout	powpow/proto/httpserver.html#setKeepAliveTimeout,HttpServer,int	proc setKeepAliveTimeout(server: HttpServer; ms: int)		2361
+nim	applyOptions	powpow/proto/httpserver.html#applyOptions,HttpServer,HttpServerOptions	proc applyOptions(server: HttpServer; opts: HttpServerOptions)		2365
+nim	adoptListenFd	powpow/proto/httpserver.html#adoptListenFd,HttpServer,SocketHandle	proc adoptListenFd(server: HttpServer; fd: SocketHandle)		3134
+nim	listenUnix	powpow/proto/httpserver.html#listenUnix,HttpServer,string,int	proc listenUnix(server: HttpServer; path: string; mode: int = 0o000000000660)		3164
+nim	run	powpow/proto/httpserver.html#run,HttpServer	proc run(server: HttpServer)		3211
+nim	runAsync	powpow/proto/httpserver.html#runAsync,HttpServer	proc runAsync(server: HttpServer): Future[void]		3251
+nim	startAsync	powpow/proto/httpserver.html#startAsync,HttpServer,OnAsyncRequestCallback,Port	proc startAsync(server: HttpServer; handler: OnAsyncRequestCallback; port: Port): Future[\n    void]		3309
+nim	startAsync	powpow/proto/httpserver.html#startAsync,HttpServer,OnAsyncRequestCallback,varargs[Port]	proc startAsync(server: HttpServer; handler: OnAsyncRequestCallback;\n           ports: varargs[Port]): Future[void]		3318
+nim	startAsync	powpow/proto/httpserver.html#startAsync,HttpServer,OnAsyncRequestCallback,string,varargs[Port]	proc startAsync(server: HttpServer; handler: OnAsyncRequestCallback; address: string;\n           ports: varargs[Port]): Future[void]		3329
+nim	ensureTcpServer	powpow/proto/httpserver.html#ensureTcpServer,HttpServer	proc ensureTcpServer(server: HttpServer)		3340
+nim	tcpServer	powpow/proto/httpserver.html#tcpServer,HttpServer	proc tcpServer(server: HttpServer): TcpServer		3345
+nim	tcpServer=	powpow/proto/httpserver.html#tcpServer=,HttpServer,TcpServer	proc tcpServer=(server: HttpServer; ts: TcpServer)		3350
+nim	addConnection	powpow/proto/httpserver.html#addConnection,HttpServer,SocketHandle	proc addConnection(server: HttpServer; fd: SocketHandle)		3411
+nim	getLoop	powpow/proto/httpserver.html#getLoop,HttpServer	proc getLoop(server: HttpServer): Loop		3416
+nim	resolveReal	powpow/proto/httpserver.html#resolveReal,string	proc resolveReal(path: string): string		3424
+nim	withinRoot	powpow/proto/httpserver.html#withinRoot,string,string	proc withinRoot(root, path: string): bool		3439
+nim	tryServePrecompressed	powpow/proto/httpserver.html#tryServePrecompressed,HttpResponse,HttpRequest,string	proc tryServePrecompressed(res: HttpResponse; req: HttpRequest; filePath: string;\n                      closeConn = false; contentDisposition = false): bool		3443
+nim	serveStatic	powpow/proto/httpserver.html#serveStatic,HttpResponse,HttpRequest,string,string,openArray[string],bool	proc serveStatic(res: HttpResponse; req: HttpRequest; urlPrefix: string;\n            fsRoot: string;\n            indexFiles: openArray[string] = ["index.html", "index.htm"];\n            precompressed: bool = false): bool		3449
+nim	acceptsEncodingToken	powpow/proto/httpserver.html#acceptsEncodingToken,string,string	proc acceptsEncodingToken(v, token: string): bool		3518
+nim	serveFile	powpow/proto/httpserver.html#serveFile,HttpResponse,HttpRequest,string,string,string,bool,string,string,int64,bool	proc serveFile(res: HttpResponse; req: HttpRequest; path: string;\n          fsRoot: string = ""; contentType: string = ""; attach: bool = false;\n          etag: string = ""; lastModified: string = ""; chunkSize: int64 = 0;\n          precompressed: bool = false): bool		3621
+nimgrp	close	powpow/proto/httpserver.html#close-procs-all	proc		405
+nimgrp	earlyhints	powpow/proto/httpserver.html#earlyHints-procs-all	proc		1427
+nimgrp	sendevent	powpow/proto/httpserver.html#sendEvent-procs-all	proc		1792
+nimgrp	newasynchttpserver	powpow/proto/httpserver.html#newAsyncHttpServer-procs-all	proc		2210
+nimgrp	newhttpserver	powpow/proto/httpserver.html#newHttpServer-procs-all	proc		2155
+nimgrp	send	powpow/proto/httpserver.html#send-procs-all	proc		900
+nimgrp	startasync	powpow/proto/httpserver.html#startAsync-procs-all	proc		3309
+nimgrp	writechunk	powpow/proto/httpserver.html#writeChunk-procs-all	proc		1762
+nimgrp	start	powpow/proto/httpserver.html#start-procs-all	proc		2231
+nimgrp	compress	powpow/proto/httpserver.html#compress-procs-all	proc		914
 heading	Usage:	powpow/proto/httpserver.html#usagecolon	   Usage:		0
