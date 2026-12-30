@@ -20,7 +20,7 @@
 - Support for low-level **UDP, TCP sockets**
 - Built-in HTTP/1.1 & HTTP/2 server implementation
 - Built-in **WebSocket** client and server: standalone + HTTP-upgrade modes, plus RFC 8441 WebSocket over HTTP/2 (`acceptWsH2` / `connectWsH2`)
-- **TLS/SSL** support (implicit + STARTTLS-style upgrades)
+- **TLS/SSL** support (implicit + STARTTLS-style upgrades; OpenSSL by default, opt-in pure-Nim `ntls` backend via `--features:ntls` — TLS 1.3 only, no libssl link, works on Windows)
 - **DTLS 1.2** over UDP, one socket, per-peer sessions, stateless cookie exchange
 - **Threadpool**: a self-managed worker pool. Submit CPU-bound or blocking work off a live event loop without blocking any single thread
 - **Signal/Relay** system for in-process event dispatch
@@ -34,11 +34,11 @@
 - Built on top of `epoll` (Linux), and `kqueue` (BSD, macOS), `IOCP` (Windows)
 - Opt-in Linux **IOUring** backend (submission-based, `--features:io_uring`) with
   zero-copy `send_zc` sends, `SPLICE` file transfers, registered buffers and a
-  full `IOUring` API binding, [documentation](docs/contents/io_uring.md)
+  full `IOUring` API binding, [documentation](https://powpow.openpeeps.dev/io_uring)
 - Support for edge-triggered and level-triggered event notification
 - Support for multiple event loops and multi-threaded applications
 - Support for MIME type detection based on file extensions
-- FileSystem Monitoring via `inotify` (Linux) and `kqueue` (BSD, macOS) (Windows - not yet implemented)
+- FileSystem Monitoring via `inotify` (Linux), `kqueue` (BSD, macOS) and `ReadDirectoryChangesW` (Windows, with debounce; `recursive` honored on Windows)
 
 > [!NOTE]
 > 💥 PowPow is now available in [Supranim](https://github.com/supranim/supranim) as a backend.
@@ -50,7 +50,7 @@
 > on a single-connection benchmark, it's a way to reach parity with headroom
 > as concurrency scales and for zero-copy file serving. See the
 > [performance docs](https://powpow.openpeeps.dev/performance) for details. Experimental
-> HTTP/2 multiplexing (see `docs/contents/http/http2.md`) is where that
+> HTTP/2 multiplexing (see the [HTTP/2 guide](https://powpow.openpeeps.dev/http/http2)) is where that
 > parallelism counts; QUIC is still future work.
 
 ## 📚 Documentation
@@ -62,7 +62,7 @@ The full documentation lives at https://powpow.openpeeps.dev:
 - [Event loop](https://powpow.openpeeps.dev/core/event-loop), [TCP](https://powpow.openpeeps.dev/net/tcp),
   [HTTP server](https://powpow.openpeeps.dev/http/server), [WebSocket](https://powpow.openpeeps.dev/websocket) and more, per-feature guides
 - [Threadpool](https://powpow.openpeeps.dev/concurrency#threadpool): offloading CPU-bound work off a live event loop
-- [io_uring](https://powpow.openpeeps.dev/io_uring.md), the opt-in Linux submission-based backend
+- [io_uring](https://powpow.openpeeps.dev/io_uring), the opt-in Linux submission-based backend
 - [Examples index](https://powpow.openpeeps.dev/examples), every runnable example, its port and commands
 - [API reference](https://openpeeps.github.io/powpow) - Generated Nim documentation
 - [Performance](https://powpow.openpeeps.dev/performance), [Security](https://powpow.openpeeps.dev/security), [Testing](https://powpow.openpeeps.dev/testing)
@@ -92,8 +92,11 @@ server.setKeepAliveTimeout(5_000)             # idle keep-alive close
 ```
 
 The same caps apply to the standalone `WsServer` via `maxFrameSize`,
-`handshakeTimeoutMs`, `maxHandshakeSessions`, and (once enabled) a
-post-upgrade `idleTimeoutMs`.
+`handshakeTimeoutMs`, `maxHandshakeSessions`, and the post-upgrade
+`idleTimeoutMs`. All of these knobs (compression and PROXY-protocol
+ingress included) can also be carried in one shareable `HttpSettings`
+object: `defaultHttpSettings()` + `applySettings(server, settings)`
+(`nil` settings = the const defaults).
 
 [Smuggler](https://github.com/openpeeps/smuggler) is a grammar-based
 HTTP/1.x request-smuggling fuzzer built for this library: it generates and
@@ -122,14 +125,17 @@ closeThreadPool(tp)   # drain queued jobs, then tear down
 ```
 
 `shutdownThreadPool(tp)` discards queued-but-unstarted jobs for fast teardown;
-in-flight jobs still finish and deliver. Both are idempotent.
+in-flight jobs still finish and deliver. Both are idempotent. Per-job
+control is also available: `submitJob` returns a handle for
+`tp.cancel(handle)` (queued jobs only) and both submitters accept a
+`priority = JobHigh | JobNormal | JobLow` lane.
 
 Unlike `std/threadpool` (deprecated), `taskpools` or `malebolgia`, powpow's
 threadpool never blocks the calling thread, making it safe inside
 event-driven services. Work-stealing forks like `weave` or `taskpools` still
 win for numeric crunching; powpow's pool optimizes for service workloads
 where results must flow back into an event loop. See the
-[concurrency guide](docs/contents/concurrency.md) for the full comparison.
+[concurrency guide](https://powpow.openpeeps.dev/concurrency) for the full comparison.
 
 ## Examples (the fun part)
 Most web servers out there are all rainbows and flowers, until you upload or stream a file, and it transforms into a nightmare at runtime. PowPow is slowly moving toward a production-ready server. Everything below is runnable and lives in the `examples/` directory.

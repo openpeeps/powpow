@@ -85,11 +85,13 @@ type
     resumption*: bool
       ## Auto-carry the latest session onto the next client connection
       ## (`setSessionCache`). Loop-affine: use a client ctx from one loop
-      ## thread when resumption is on. Always false under ntls (no PSK).
+      ## thread when resumption is on. Under ntls this carries the latest
+      ## harvested PSK ticket instead of an OpenSSL session.
     when ntlsEnabled:
       verifyPeer: bool
         ## Client side: verify chain + hostname (see `skipVerify` in
-        ## nimcypher). Server side: unused in v1 (no client auth).
+        ## nimcypher). Server side: unused; the peer policy lives in
+        ## `serverVerify` below (mTLS via `setVerifyMode`).
       roots: TrustStore
         ## Client trust anchors. System roots unless `loadVerifyCaFile`
         ## replaced them.

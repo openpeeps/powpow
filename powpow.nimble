@@ -34,8 +34,8 @@ feature "asyncio":
 
 feature "ntls":
   ## Pure-Nim TLS 1.3 backend (nimcypher) instead of OpenSSL: no
-  ## libssl/libcrypto link, works on Windows, TLS 1.3 only (no PSK
-  ## resumption or client auth in v1). Opt-in: build with
+  ## libssl/libcrypto link, works on Windows, TLS 1.3 only (with PSK
+  ## resumption and client auth; no 0-RTT or kTLS offload). Opt-in: build with
   ## `clue --features:ntls <cmd>` or depend via `requires "powpow[ntls]"`.
   ## Guarded in code with `when ntlsEnabled` (powpow/types).
   requires "nimcypher >= 0.5.2"
