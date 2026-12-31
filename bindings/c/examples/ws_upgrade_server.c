@@ -147,10 +147,18 @@ static void on_request(powpow_http_request_t *req,
       POWPOW_STRING_LITERAL("text/plain; charset=utf-8"));
     powpow_http_response_send_text(res, s);
   } else if (method == POWPOW_HTTP_METHOD_GET && view_eq(path, "/ws")) {
+    /* Offer subprotocols: the first one the client proposed that appears
+     * here is selected and echoed back in the handshake. */
+    static const char *protocols[] = {"powpow", "chat"};
+    powpow_ws_upgrade_options_t up_opts;
+    powpow_ws_upgrade_options_init(&up_opts);
+    up_opts.protocols = protocols;
+    up_opts.protocol_count = 2;
+
     powpow_ws_connection_t *ws = NULL;
-    powpow_status_t st = powpow_http_server_websocket_upgrade(
+    powpow_status_t st = powpow_http_server_websocket_upgrade_ex(
       req, res, ws_on_open, ws_on_message, ws_on_close, ws_on_error, NULL,
-      0, &ws);
+      &up_opts, &ws);
     if (st != POWPOW_OK) {
       fprintf(stderr, "websocket_upgrade failed: %s\n",
               powpow_last_error());

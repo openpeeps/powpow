@@ -199,6 +199,24 @@ proc powpow_last_error*(): cstring {.exportc, cdecl, dynlib.} =
   else:
     emptyCString
 
+var threadInited {.threadvar.}: bool
+
+proc powpow_thread_init*(): cint {.exportc, cdecl, dynlib.} =
+  ## Initialize the Nim runtime TLS on the calling thread (see core.h).
+  ## Foreign threads (host pthreads, Rust/Zig worker threads) have no
+  ## Nim thread state until this runs once; any libpowpow entry point
+  ## called from such a thread before init can fault inside the
+  ## allocator. Idempotent and safe on the main thread. Re-runs the
+  ## per-thread module init via NimMain directly (not ensureInit's
+  ## global once-guard): NimMain is exactly the per-thread init entry
+  ## in both linkages, whereas NimMainInit only exists in the shared
+  ## build (verified in the generated objects).
+  ensureInit()
+  if not threadInited:
+    cNimMain()
+    threadInited = true
+  powOk
+
 proc powpow_clear_last_error*() {.exportc, cdecl, dynlib.} =
   ## Clear this thread's last-error message.
   ensureInit()

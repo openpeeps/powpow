@@ -32,3 +32,4 @@ import ../src/powpow/capi/threadpool
 import ../src/powpow/capi/signal
 import ../src/powpow/capi/fswatch
 import ../src/powpow/capi/http_server
+import ../src/powpow/capi/asyncio

@@ -2183,24 +2183,29 @@ proc bodyView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte]; len: int
 
 proc getPathView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte];
     len: int] {.inline.} =
-  ## Zero-copy view of the request path bytes (see `peekPathBytes`, whose
-  ## guards this mirrors; the bytes point into the parser buffer).
+  ## View of the request path in `pathCache` storage. Materializes via
+  ## `getPath()` first (like the native accessor): for streamed/spilled
+  ## bodies the parser buffer has been compacted to leftover bytes only,
+  ## so raw path offsets into it are meaningless, while the lazily filled
+  ## cache (read from the retained slab, exactly as `getPath()` does)
+  ## still holds the path. Valid during dispatch.
+  discard req.getPath()
   let p = req.parser
-  if p != nil and p.pathStart >= 0 and p.pathEnd > p.pathStart and
-     p.pathEnd <= p.bufLen and p.bufLen <= p.buf.len and p.buf.len > 0:
-    (cast[ptr UncheckedArray[byte]](addr p.buf[p.pathStart]),
-     p.pathEnd - p.pathStart)
+  if p != nil and p.pathCache.len > 0:
+    (cast[ptr UncheckedArray[byte]](unsafeAddr p.pathCache[0]),
+     p.pathCache.len)
   else:
     (nil, 0)
 
 proc getQueryView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte];
     len: int] {.inline.} =
-  ## Zero-copy view of the raw query bytes in the parser buffer.
+  ## View of the raw query in `queryCache` storage (see `getPathView` for
+  ## why this materializes first instead of slicing the parser buffer).
+  discard req.getQuery()
   let p = req.parser
-  if p != nil and p.queryStart >= 0 and p.queryEnd > p.queryStart and
-     p.queryEnd <= p.bufLen and p.bufLen <= p.buf.len and p.buf.len > 0:
-    (cast[ptr UncheckedArray[byte]](addr p.buf[p.queryStart]),
-     p.queryEnd - p.queryStart)
+  if p != nil and p.queryCache.len > 0:
+    (cast[ptr UncheckedArray[byte]](unsafeAddr p.queryCache[0]),
+     p.queryCache.len)
   else:
     (nil, 0)
 

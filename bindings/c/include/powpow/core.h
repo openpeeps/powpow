@@ -13,6 +13,7 @@
  *   powpow/tcp.h      raw TCP servers and client connections
  *   powpow/udp.h      UDP bound and connected sockets
  *   powpow/http_server.h  HTTP/1.1 server and request/response handling
+ *   powpow/asyncio.h      awaitable futures, sync primitives, async files/DNS
  *
  * Conventions used across the whole API:
  *
@@ -130,6 +131,12 @@ static inline powpow_string_t powpow_string_from_cstr(const char *s)
 #define POWPOW_STRING_LITERAL(lit) \
   ((powpow_string_t){ .data = (lit), .len = sizeof(lit) - 1 })
 
+/* One HTTP header/trailer line as borrowed string views. */
+typedef struct powpow_http_header_pair {
+  powpow_string_t name;
+  powpow_string_t value;
+} powpow_http_header_pair_t;
+
 /*
  * An owned byte buffer allocated by libpowpow (malloc copy).
  *
@@ -163,6 +170,21 @@ POWPOW_API const char *powpow_last_error(void);
 
 /* Clear the thread local last error set by powpow_last_error(). */
 POWPOW_API void powpow_clear_last_error(void);
+
+/*
+ * Initialize libpowpow's runtime thread-local state on the calling
+ * thread. Call this once at the top of every thread the host creates
+ * (pthread, std::thread, a Rust/Zig worker, ...) that will call any
+ * libpowpow entry point - in particular the
+ * powpow_future_*_threadsafe() completions from powpow/asyncio.h and
+ * any off-main-thread use of powpow_loop_post(). Threads created by
+ * libpowpow itself (the thread pool) are already initialized and must
+ * not call this. The runtime's own main thread is initialized by the
+ * first libpowpow call automatically; calling this there is harmless.
+ * Idempotent per thread; there is no matching exit call, so call it
+ * once per long-lived thread.
+ */
+POWPOW_API powpow_status_t powpow_thread_init(void);
 
 /*
  * Copy `len` bytes starting at `data` into a newly allocated owned buffer.

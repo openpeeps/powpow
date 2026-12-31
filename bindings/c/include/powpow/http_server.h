@@ -61,12 +61,8 @@ typedef struct powpow_http_server powpow_http_server_t;
 typedef struct powpow_http_request powpow_http_request_t;
 typedef struct powpow_http_response powpow_http_response_t;
 typedef struct powpow_http_stream powpow_http_stream_t;
-
-/* One HTTP header/trailer line as borrowed string views. */
-typedef struct powpow_http_header_pair {
-  powpow_string_t name;
-  powpow_string_t value;
-} powpow_http_header_pair_t;
+typedef struct powpow_http_body_stream powpow_http_body_stream_t;
+typedef struct powpow_http_multipart powpow_http_multipart_t;
 
 /*
  * HTTP methods, mirroring the wire tokens of RFC 9110 (and the extra verbs
@@ -341,11 +337,129 @@ POWPOW_API powpow_status_t powpow_http_request_visit_headers(
  * Complete (buffered) request body bytes, as a zero-copy view into the
  * parser buffer. For very large uploads the body may have been streamed to
  * a temporary file by powpow before dispatch; in that case this returns an
- * empty view. Streaming uploads are not exposed in v1 of the C ABI.
+ * empty view (use powpow_http_request_body_stream_read() for buffered chunk
+ * reads, or powpow_http_request_stream_path() /
+ * powpow_http_request_stream_to_file() for spilled bodies).
  */
 POWPOW_API powpow_status_t powpow_http_request_body(
   const powpow_http_request_t *req,
   powpow_string_t *out);
+
+/* ── Request body streaming and multipart uploads ───────────────────────────
+ * All handles in this section are valid only during the request handler
+ * call that created them (the underlying parser/request objects are pooled
+ * and recycled at dispatch return): destroy them before returning.
+ */
+
+/*
+ * Open a pull-based read stream over the buffered request body. Reads copy
+ * into the caller's buffer (chunked reads, no whole-body materialization
+ * beyond the parser buffer powpow already holds). For bodies powpow
+ * spilled to a temp file before dispatch, reads return only the buffered
+ * prefix (possibly empty); use the stream_path/stream_to_file accessors
+ * for the full spilled body instead.
+ */
+POWPOW_API powpow_status_t powpow_http_request_body_stream(
+  const powpow_http_request_t *req,
+  powpow_http_body_stream_t **out_stream);
+
+/*
+ * Copy up to `buf_len` bytes from the body stream into `buf`.
+ * *out_read (may be NULL) receives the byte count (0 = end of buffered body).
+ */
+POWPOW_API powpow_status_t powpow_http_request_body_stream_read(
+  powpow_http_body_stream_t *stream,
+  uint8_t *buf,
+  size_t buf_len,
+  int64_t *out_read);
+
+/* Bytes remaining in the buffered body stream. */
+POWPOW_API powpow_status_t powpow_http_request_body_stream_remaining(
+  powpow_http_body_stream_t *stream,
+  int64_t *out_remaining);
+
+/* Free a body stream handle. NULL is accepted. */
+POWPOW_API powpow_status_t powpow_http_request_body_stream_destroy(
+  powpow_http_body_stream_t *stream);
+
+/*
+ * Temp file path when powpow spilled this (large) body to disk before
+ * dispatch, else an empty view. Borrowed from request storage.
+ */
+POWPOW_API powpow_status_t powpow_http_request_stream_path(
+  const powpow_http_request_t *req,
+  powpow_string_t *out);
+
+/*
+ * Stream the full body to a private temp file (in `tmp_dir`, NULL = system
+ * temp directory) and return its path as a borrowed view into request
+ * storage. If the body already spilled, this returns the existing path.
+ * An empty body yields an empty view. The caller owns the file and should
+ * delete it when done processing.
+ */
+POWPOW_API powpow_status_t powpow_http_request_stream_to_file(
+  const powpow_http_request_t *req,
+  const char *tmp_dir,
+  powpow_string_t *out);
+
+/*
+ * One parsed multipart part. For files, file_* view fields and file_size
+ * are set (file_path is a temp file owned by the multipart parser; delete
+ * it via powpow_http_multipart_cleanup after processing). For text fields,
+ * value holds the field text. All views borrow parser storage and are
+ * valid during the handler call.
+ */
+typedef struct powpow_http_multipart_boundary {
+  int32_t is_file;
+  powpow_string_t field_name;
+  powpow_string_t file_name;
+  powpow_string_t file_type;
+  powpow_string_t file_path;
+  int64_t file_size;
+  powpow_string_t value;
+} powpow_http_multipart_boundary_t;
+
+/*
+ * Lazily parse a multipart/form-data body. `tmp_dir` NULL means the system
+ * temp directory. Returns POWPOW_OK with *out_multipart set to NULL when
+ * the request is not multipart (or the body is malformed / over a size
+ * limit), mirroring the Nim nil return.
+ */
+POWPOW_API powpow_status_t powpow_http_request_multipart(
+  const powpow_http_request_t *req,
+  const char *tmp_dir,
+  powpow_http_multipart_t **out_multipart);
+
+/* 1 when parsing completed (all boundaries delivered), else 0. */
+POWPOW_API int32_t powpow_http_multipart_is_complete(
+  powpow_http_multipart_t *multipart);
+
+/* Number of parsed parts. */
+POWPOW_API powpow_status_t powpow_http_multipart_count(
+  powpow_http_multipart_t *multipart,
+  int64_t *out_count);
+
+/*
+ * Fill `out` with part `index` (0-based). Out-of-range indexes return
+ * POWPOW_ERR_NOT_FOUND.
+ */
+POWPOW_API powpow_status_t powpow_http_multipart_boundary_at(
+  powpow_http_multipart_t *multipart,
+  int64_t index,
+  powpow_http_multipart_boundary_t *out);
+
+/*
+ * Delete the temp files of all file parts (the Nim cleanup()). Call after
+ * processing, before responding or right after; the handle stays valid
+ * for destroy afterwards.
+ */
+POWPOW_API powpow_status_t powpow_http_multipart_cleanup(
+  powpow_http_multipart_t *multipart);
+
+/* Free a multipart handle. NULL is accepted. Does not delete temp files;
+ * call powpow_http_multipart_cleanup first if they are unwanted. */
+POWPOW_API powpow_status_t powpow_http_multipart_destroy(
+  powpow_http_multipart_t *multipart);
 
 /* Peer IP address as a numeric literal, e.g. "127.0.0.1" or "::1". */
 POWPOW_API powpow_status_t powpow_http_request_client_ip(
@@ -436,6 +550,18 @@ POWPOW_API powpow_status_t powpow_http_server_websocket_upgrade(
   powpow_ws_error_callback on_error,
   void *userdata,
   int64_t max_frame_size,
+  powpow_ws_connection_t **out_connection);
+
+/* websocket_upgrade with extended options (NULL = defaults). */
+POWPOW_API powpow_status_t powpow_http_server_websocket_upgrade_ex(
+  powpow_http_request_t *req,
+  powpow_http_response_t *res,
+  powpow_ws_open_callback on_open,
+  powpow_ws_message_callback on_message,
+  powpow_ws_close_callback on_close,
+  powpow_ws_error_callback on_error,
+  void *userdata,
+  const powpow_ws_upgrade_options_t *options,
   powpow_ws_connection_t **out_connection);
 
 /* ── Streaming responses (chunked transfer encoding / SSE) ──────────────────

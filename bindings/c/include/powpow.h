@@ -33,5 +33,6 @@
 #include "powpow/signal.h"
 #include "powpow/fswatch.h"
 #include "powpow/http_server.h"
+#include "powpow/asyncio.h"
 
 #endif /* POWPOW_H */

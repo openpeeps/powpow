@@ -12,7 +12,7 @@ export futures
 
 var defaultLoop {.threadvar.}: Loop
 
-proc ensureCallSoonHook(loop: Loop) =
+proc ensureCallSoonHook*(loop: Loop) =
   ## Wire future continuations into this loop. Loop-thread continuations use
   ## `nextTick` (no wake: `poll` drains microtasks before blocking); off-thread
   ## completions fall back to `postToLoop` with wake. `runUntilComplete` keeps

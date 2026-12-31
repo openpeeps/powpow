@@ -162,6 +162,21 @@ proc cancel*(g: TaskGroup) =
   for c in g.cancels:
     c()
 
+type RaceBarrier = ref object
+  winner: int
+  done: Future[void]
+
+proc watchRace[T](f: Future[T]; idx: int; bar: RaceBarrier) {.inline.} =
+  ## Per-call helper: `idx` arrives as a parameter, so each callback
+  ## captures its own copy. A loop-body `let idx = i` is shared
+  ## across iterations by Nim closures - every callback then
+  ## reported the last index, race returned a still-pending loser's
+  ## `read()` (the default value) and never cancelled the rest.
+  f.addCallback(proc() {.closure, gcsafe.} =
+    if not bar.done.finished:
+      bar.winner = idx
+      bar.done.complete())
+
 proc race*[T](futs: seq[Future[T]]): Future[T] {.async.} =
   ## Complete with the first settled future (value or error).
   if futs.len == 0:
@@ -169,18 +184,9 @@ proc race*[T](futs: seq[Future[T]]): Future[T] {.async.} =
   # Same lifetime rule as withTimeout: loser callbacks fire after we return
   # (cancelled losers settle via callSoon) and must not touch a pooled future
   # that a later race/withTimeout has reused. Dedicated heap barrier instead.
-  type Barrier = ref object
-    winner: int
-    done: Future[void]
-  let bar = Barrier(winner: -1, done: newFuture[void]("race"))
+  let bar = RaceBarrier(winner: -1, done: newFuture[void]("race"))
   for i, f in futs:
-    let idx = i
-    let ff = f
-    let b = bar
-    ff.addCallback(proc() {.closure, gcsafe.} =
-      if not b.done.finished:
-        b.winner = idx
-        b.done.complete())
+    watchRace(f, i, bar)
   for f in futs:
     if f.finished and not bar.done.finished:
       bar.winner = 0

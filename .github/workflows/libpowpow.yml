@@ -47,7 +47,7 @@ jobs:
           echo "auditing $lib"
           count=$(nm -g "$lib" 2>/dev/null | grep -c 'powpow_' || true)
           echo "powpow_* symbols: $count"
-          test "$count" -ge 111
+          test "$count" -ge 202
 
       - name: Compile and run smoke test
         if: runner.os != 'Windows'
@@ -187,12 +187,14 @@ jobs:
           build_example bindings/c/examples/ws_server.c ws_server
           build_example bindings/c/examples/ws_upgrade_server.c ws_upgrade_server
           build_example bindings/c/examples/ws_client.c ws_client
+          build_example bindings/c/examples/ws_facade_client.c ws_facade_client
 
           ./ws_server > ws_server.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
           sleep 1
           timeout 15 ./ws_client | grep -q 'WS_CLIENT_OK'
+          timeout 15 ./ws_facade_client | grep -q 'WS_FACADE_OK'
           kill -TERM $srv; wait $srv; trap - EXIT
 
           ./ws_upgrade_server > ws_upgrade.log 2>&1 &
@@ -234,6 +236,58 @@ jobs:
           grep -q 'OS_SIGNAL_OK' os_signal.log
           build_example bindings/c/examples/fswatch.c fswatch_ex
           timeout 20 ./fswatch_ex /tmp/powpow-ci-fswatch.txt | grep -q 'FSWATCH_OK'
+
+      - name: Upload example (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          build_example() {
+            if [ "${{ matrix.kind }}" = "dynamic" ]; then
+              cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+                "$1" -L dist/lib -lpowpow -Wl,-rpath,"$PWD/dist/lib" -o "$2"
+            else
+              cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+                "$1" dist/lib/libpowpow.a -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o "$2"
+            fi
+          }
+          build_example bindings/c/examples/upload_server.c upload_server
+          python3 -c "open('/tmp/bigfile.bin','wb').write(b'x' * 200000)"
+          printf 'hello raw' > /tmp/small.txt
+          ./upload_server > upload.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 1
+          curl -s -X POST --data-binary @/tmp/small.txt http://127.0.0.1:19020/upload/raw | grep -q '"fileSize": 9'
+          curl -s -X POST --data-binary @/tmp/bigfile.bin http://127.0.0.1:19020/upload/raw | grep -q '"fileSize": 200000'
+          curl -s -X POST --data-binary @/tmp/bigfile.bin http://127.0.0.1:19020/upload/chunks | grep -q '"bodySize": 200000'
+          curl -s -X POST --data-binary @/tmp/small.txt http://127.0.0.1:19020/upload/chunks | grep -q '"bodySize": 9'
+          curl -s -X POST -F "file=@/tmp/small.txt" -F "note=hi there" http://127.0.0.1:19020/upload/stream > multipart.out
+          grep -q '"fieldName": "file"' multipart.out
+          grep -q '"value": "hi there"' multipart.out
+          kill -TERM $srv; wait $srv; trap - EXIT
+          cat upload.log
+
+      - name: Asyncio examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          build_example() {
+            if [ "${{ matrix.kind }}" = "dynamic" ]; then
+              cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+                "$1" -L dist/lib -lpowpow -Wl,-rpath,"$PWD/dist/lib" -lpthread -o "$2"
+            else
+              cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+                "$1" dist/lib/libpowpow.a -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o "$2"
+            fi
+          }
+          build_example bindings/c/examples/asyncio_sleep.c asyncio_sleep
+          timeout 15 ./asyncio_sleep | grep -q 'ASYNCIO_SLEEP_OK'
+          build_example bindings/c/examples/asyncio_sync.c asyncio_sync
+          timeout 15 ./asyncio_sync | grep -q 'ASYNCIO_SYNC_OK'
+          build_example bindings/c/examples/asyncio_files.c asyncio_files
+          timeout 15 ./asyncio_files | grep -q 'ASYNCIO_FILES_OK'
 
       - name: List artifacts (Windows build check)
         if: runner.os == 'Windows'

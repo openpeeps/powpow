@@ -257,6 +257,16 @@ path):
 For `wss://` targets, pass a client TLS context from
 `powpow_tls_client_context_create` to `powpow_ws_connect`.
 
+Subprotocols, extra client handshake headers, permessage-deflate offers,
+and ping/idle tuning are available through `powpow_ws_connect_options_t`
+and `powpow_ws_upgrade_options_t` (the `_ex` entry points); the negotiated
+subprotocol is readable via `powpow_ws_connection_subprotocol`.
+
+`c/examples/ws_facade_client.c` uses the reconnecting facade client
+(`powpow_ws_client_*`, the Nim `powpow/ws` facade behind a C API): it owns
+a private loop driven by `powpow_ws_client_run`, retries failed attempts
+per policy, and signals give-up when retries are exhausted.
+
 ### Utility examples
 
 - `c/examples/threadpool.c`: CPU-bound jobs on worker threads with
@@ -270,6 +280,63 @@ For `wss://` targets, pass a client TLS context from
   modification event (it appends to the file itself from a timer).
 
 All four build with the same commands as above (swap the source path).
+
+### Upload example
+
+`c/examples/upload_server.c` covers the request-body surface: raw upload
+to a temp file (`powpow_http_request_stream_to_file`, counterpart of the
+Nim `streamToFile`), chunked pull reads over the buffered body
+(`powpow_http_request_body_stream_read`, with a spilled-file fallback via
+`powpow_http_request_stream_path`), and multipart parsing
+(`powpow_http_request_multipart` plus boundary records and cleanup).
+Listener caps for uploads are set through the usual server options.
+
+```sh
+curl -X POST --data-binary @bigfile.bin http://127.0.0.1:19020/upload/raw
+curl -X POST --data-binary @bigfile.bin http://127.0.0.1:19020/upload/chunks
+curl -X POST -F "file=@bigfile.bin" -F "note=hi" http://127.0.0.1:19020/upload/stream
+```
+
+Large or multipart bodies are streamed by powpow before dispatch, so
+handler accessors for those requests read the temp file / streamer, not
+the parser buffer (see the per-function docs in `powpow/http_server.h`).
+
+### Asyncio examples
+
+`powpow/asyncio.h` exposes powpow's awaitable operations as C futures:
+one opaque `powpow_future_t` handle with a kind tag (`VOID`, `INT64`,
+`BUFFER`, `HOSTS`), shared state/error/cancel/callback/wait functions,
+and single `with_timeout`/`race`/`gather` combinators. Producers in v1
+are sleep, the async lock/event/semaphore/byte-queue primitives,
+threadpool-backed async file read/write (whole and ranged), and async
+DNS resolution. The Nim `{.async.}`/`await` macro itself cannot cross a
+C ABI; host languages compose with callbacks and the
+`*_complete_threadsafe()` bridges instead.
+
+Every loop argument accepts NULL for the calling thread's default loop
+(`powpow_asyncio_default_loop()`; do not destroy that handle, use
+`powpow_asyncio_close_default_loop()`). `powpow_future_wait()` drives
+the loop itself, so never call it from inside a loop callback.
+`*_threadsafe` completions settle on the future's loop thread from any
+thread, but a host-created thread must call `powpow_thread_init()`
+once before its first libpowpow call (see `powpow/core.h`).
+
+```sh
+cc -std=c11 -Wall -Wextra -I bindings/c/include \
+  bindings/c/examples/asyncio_sleep.c -L dist/lib -lpowpow \
+  -Wl,-rpath,$PWD/dist/lib -lpthread -o /tmp/powpow_asyncio_sleep
+/tmp/powpow_asyncio_sleep    # prints: ASYNCIO_SLEEP_OK
+
+cc -std=c11 -Wall -Wextra -I bindings/c/include \
+  bindings/c/examples/asyncio_sync.c -L dist/lib -lpowpow \
+  -Wl,-rpath,$PWD/dist/lib -o /tmp/powpow_asyncio_sync
+/tmp/powpow_asyncio_sync     # prints: ASYNCIO_SYNC_OK
+
+cc -std=c11 -Wall -Wextra -I bindings/c/include \
+  bindings/c/examples/asyncio_files.c -L dist/lib -lpowpow \
+  -Wl,-rpath,$PWD/dist/lib -o /tmp/powpow_asyncio_files
+/tmp/powpow_asyncio_files    # prints: ASYNCIO_FILES_OK
+```
 
 ### Loop smoke test
 
@@ -301,11 +368,12 @@ symbols.
 ## Out of scope so far
 
 Additive future headers are planned for the rest of the Nim surface:
-HTTP/2 and multipart/streaming request bodies. WebSocket subprotocol
-negotiation, extra handshake headers, and the self-managed reconnecting
-client facade are not exposed yet, and the threadpool's private loop is
+HTTP/2 (explicitly deferred for now). The threadpool's private loop is
 not exposed either (submit/cancel/close only). TLS is exposed as
 contexts (server certificates from PEM files, client verification policy)
 for the HTTP server and raw TCP connections; ALPN, client certificates,
-and kTLS policy are not exposed yet. The asyncio/`Future` API cannot cross
-a C ABI and will stay Nim-only.
+and kTLS policy are not exposed yet. The Nim `{.async.}`/`await` macro
+stays Nim-only (the future machinery is exposed as C futures, see the
+asyncio examples above); async TCP streams and async UDP sockets as
+futures are deferred, the callback forms in `powpow/tcp.h` and
+`powpow/udp.h` cover those transports today.

@@ -25,7 +25,7 @@ when not defined(powpowNoThreads):
 
 when not defined(powpowNoThreads):
   type
-    PowpowThreadpoolHandle = ref object
+    PowpowThreadpoolHandle* = ref object
       ## Opaque pool handle owned by the host, rooted in core's registry.
       pool: poolmod.ThreadPool
 
@@ -49,7 +49,7 @@ when not defined(powpowNoThreads):
     setLastError(msg)
     powErrInvalidArg
 
-  proc poolFromHandle(h: ptr PowpowThreadpoolHandle): poolmod.ThreadPool {.inline.} =
+  proc poolFromHandle*(h: ptr PowpowThreadpoolHandle): poolmod.ThreadPool {.inline.} =
     if h == nil:
       return nil
     var tmp = cast[PowpowThreadpoolHandle](cast[pointer](h))
@@ -196,14 +196,19 @@ else:
   # ThreadPoolError, which ffiGuard would surface identically if we called
   # it; keep the exports present so symbols match the threaded build.
   type
-    PowpowThreadpoolHandle = ref object
+    PowpowThreadpoolHandle* = ref object
       dummy: int
-
     PowpowThreadpoolJobFn* = proc(userdata: pointer): pointer {.cdecl.}
     PowpowThreadpoolDoneCallback* = proc(result: pointer;
                                          userdata: pointer) {.cdecl.}
     PowpowThreadpoolErrorCallback* = proc(message: ptr PowpowString;
                                           userdata: pointer) {.cdecl.}
+
+  from ../threadpool import ThreadPool
+
+  proc poolFromHandle*(h: ptr PowpowThreadpoolHandle): ThreadPool {.inline.} =
+    ## NoThreads stub (see above): always nil.
+    nil
 
   proc noThreads(what: string): cint {.inline.} =
     setLastError(what & ": threadpool requires a threads build " &

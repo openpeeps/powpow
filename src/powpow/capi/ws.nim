@@ -28,6 +28,7 @@ import ./http_server as httpcapi
 import ../proto/ws as wsproto
 import ../net/tcp as tcpm
 import ../net/tls as tlsmod
+import ../ws as wsfacade
 
 type
   PowpowWsConnectionHandle* = ref object
@@ -63,6 +64,51 @@ type
     idleTimeoutMs*: cint
     permessageDeflate*: cint
 
+  PowpowWsConnectOptions* = object
+    ## `powpow_ws_connect_options_t` in C.
+    structSize*: uint32
+    maxFrameSize*: int64
+    handshakeTimeoutMs*: cint
+    pingIntervalMs*: cint
+    idleTimeoutMs*: cint
+    permessageDeflate*: cint
+    protocols*: ptr cstring
+    protocolCount*: csize_t
+    extraHeaders*: ptr httpcapi.PowpowHttpHeaderPair
+    extraHeaderCount*: csize_t
+
+  PowpowWsUpgradeOptions* = object
+    ## `powpow_ws_upgrade_options_t` in C.
+    structSize*: uint32
+    maxFrameSize*: int64
+    pingIntervalMs*: cint
+    permessageDeflate*: cint
+    protocols*: ptr cstring
+    protocolCount*: csize_t
+
+  PowpowWsClientOptions* = object
+    ## `powpow_ws_client_options_t` in C.
+    structSize*: uint32
+    maxRetries*: cint
+    backoffStartMs*: cint
+    backoffMaxMs*: cint
+    jitter*: cdouble
+    maxFrameSize*: int64
+    handshakeTimeoutMs*: cint
+
+  PowpowWsClientHandle = ref object
+    ## Reconnecting facade client (owns its loop, driven by client_run).
+    client: wsfacade.WsClient
+    cbOpen: PowpowWsOpenCallback
+    cbMessage: PowpowWsMessageCallback
+    cbClose: PowpowWsCloseCallback
+    cbError: PowpowWsErrorCallback
+    cbRetry: PowpowWsRetryCallback
+    cbGiveUp: PowpowWsGiveupCallback
+    userdata: pointer
+    curHandle: PowpowWsConnectionHandle
+    closed: bool
+
   PowpowWsOpenCallback* = proc(conn: ptr PowpowWsConnectionHandle;
                                userdata: pointer) {.cdecl.}
   PowpowWsMessageCallback* = proc(conn: ptr PowpowWsConnectionHandle;
@@ -75,13 +121,18 @@ type
   PowpowWsErrorCallback* = proc(conn: ptr PowpowWsConnectionHandle;
                                 message: ptr PowpowString;
                                 userdata: pointer) {.cdecl.}
+  PowpowWsRetryCallback* = proc(attempt: cint; delayMs: cint;
+                                userdata: pointer) {.cdecl.}
+  PowpowWsGiveupCallback* = proc(attempts: cint; userdata: pointer) {.cdecl.}
 
 var
   wsServerRegistry: HandleRegistry[PowpowWsServerHandle]
   wsConnRegistry: HandleRegistry[PowpowWsConnectionHandle]
+  wsClientRegistry: HandleRegistry[PowpowWsClientHandle]
 
 initRegistry(wsServerRegistry)
 initRegistry(wsConnRegistry)
+initRegistry(wsClientRegistry)
 
 proc invalidArg(msg: string): cint {.inline.} =
   setLastError(msg)
@@ -308,16 +359,17 @@ proc powpow_ws_server_destroy*(server: ptr PowpowWsServerHandle): cint {.
 
 # ── Client connect ───────────────────────────────────────────────────────────
 
-proc powpow_ws_connect*(loopH: ptr capiloop.PowpowLoopHandle;
-                        host: cstring; port: uint16; path: cstring;
-                        tlsCtxH: ptr powtls.PowpowTlsContextHandle;
-                        onOpen: PowpowWsOpenCallback;
-                        onMessage: PowpowWsMessageCallback;
-                        onClose: PowpowWsCloseCallback;
-                        onError: PowpowWsErrorCallback;
-                        userdata: pointer;
-                        outConnection: ptr ptr PowpowWsConnectionHandle): cint {.
-  exportc, cdecl, dynlib.} =
+proc connectImpl(loopH: ptr capiloop.PowpowLoopHandle;
+                 host: cstring; port: uint16; path: cstring;
+                 tlsCtxH: ptr powtls.PowpowTlsContextHandle;
+                 options: ptr PowpowWsConnectOptions;
+                 onOpen: PowpowWsOpenCallback;
+                 onMessage: PowpowWsMessageCallback;
+                 onClose: PowpowWsCloseCallback;
+                 onError: PowpowWsErrorCallback;
+                 userdata: pointer;
+                 outConnection: ptr ptr PowpowWsConnectionHandle): cint =
+  ## Shared body of powpow_ws_connect / powpow_ws_connect_ex.
   ## Start a non-blocking WebSocket client connection (see ws.h).
   ffiGuard:
     if loopH == nil:
@@ -344,6 +396,42 @@ proc powpow_ws_connect*(loopH: ptr capiloop.PowpowLoopHandle;
     let handleWrapper = PowpowWsConnectionHandle(ws: nil)
     box.handle = handleWrapper
     registerConnHandle(handleWrapper)
+    var maxFrameSize = wsproto.DefaultMaxFrameSize
+    var handshakeTimeoutMs = 10_000
+    var pingIntervalMs = 0
+    var idleTimeoutMs = 0
+    var permessageDeflate = false
+    var protocols: seq[string]
+    var extraHeaders: seq[(string, string)]
+    if options != nil:
+      if options.structSize != 0 and
+          options.structSize < uint32(sizeof(PowpowWsConnectOptions)):
+        return invalidArg("powpow_ws_connect: options.struct_size too small")
+      if options.maxFrameSize != 0:
+        maxFrameSize = int(options.maxFrameSize)
+      if options.handshakeTimeoutMs != 0:
+        handshakeTimeoutMs = int(options.handshakeTimeoutMs)
+      pingIntervalMs = int(options.pingIntervalMs)
+      idleTimeoutMs = int(options.idleTimeoutMs)
+      permessageDeflate = options.permessageDeflate != 0
+      if options.protocolCount > 0:
+        if options.protocols == nil:
+          return invalidArg("powpow_ws_connect: protocols is NULL but count > 0")
+        let arr = cast[ptr UncheckedArray[cstring]](options.protocols)
+        for i in 0 ..< int(options.protocolCount):
+          if arr[i] == nil:
+            return invalidArg("powpow_ws_connect: protocol entry is NULL")
+          protocols.add($arr[i])
+      if options.extraHeaderCount > 0:
+        if options.extraHeaders == nil:
+          return invalidArg("powpow_ws_connect: extra_headers is NULL but count > 0")
+        let pairs = cast[ptr UncheckedArray[httpcapi.PowpowHttpHeaderPair]](
+          options.extraHeaders)
+        for i in 0 ..< int(options.extraHeaderCount):
+          extraHeaders.add((
+            bytesToString(cast[pointer](pairs[i].name.data), pairs[i].name.len),
+            bytesToString(cast[pointer](pairs[i].value.data),
+                          pairs[i].value.len)))
     let ws = wsproto.connectWs(lp, $host, int(port),
       path = if path == nil or $path == "": "/" else: $path,
       host = $host,
@@ -366,25 +454,61 @@ proc powpow_ws_connect*(loopH: ptr capiloop.PowpowLoopHandle;
         if not established:
           discard registryUnregister(wsConnRegistry, cast[pointer](box.handle))
           box.handle = nil,
-      tlsCtx = tlsCtx)
+      tlsCtx = tlsCtx,
+      maxFrameSize = maxFrameSize,
+      handshakeTimeoutMs = handshakeTimeoutMs,
+      extraHeaders = extraHeaders,
+      protocols = protocols,
+      pingIntervalMs = pingIntervalMs,
+      idleTimeoutMs = idleTimeoutMs,
+      permessageDeflate = permessageDeflate)
     handleWrapper.ws = ws
     outConnection[] = cast[ptr PowpowWsConnectionHandle](handleWrapper)
     return powOk
   return powErrInternal
 
+proc powpow_ws_connect*(loopH: ptr capiloop.PowpowLoopHandle;
+                        host: cstring; port: uint16; path: cstring;
+                        tlsCtxH: ptr powtls.PowpowTlsContextHandle;
+                        onOpen: PowpowWsOpenCallback;
+                        onMessage: PowpowWsMessageCallback;
+                        onClose: PowpowWsCloseCallback;
+                        onError: PowpowWsErrorCallback;
+                        userdata: pointer;
+                        outConnection: ptr ptr PowpowWsConnectionHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Start a non-blocking WebSocket client connection (see ws.h).
+  connectImpl(loopH, host, port, path, tlsCtxH, nil, onOpen, onMessage,
+              onClose, onError, userdata, outConnection)
+
+proc powpow_ws_connect_ex*(loopH: ptr capiloop.PowpowLoopHandle;
+                           host: cstring; port: uint16; path: cstring;
+                           tlsCtxH: ptr powtls.PowpowTlsContextHandle;
+                           options: ptr PowpowWsConnectOptions;
+                           onOpen: PowpowWsOpenCallback;
+                           onMessage: PowpowWsMessageCallback;
+                           onClose: PowpowWsCloseCallback;
+                           onError: PowpowWsErrorCallback;
+                           userdata: pointer;
+                           outConnection: ptr ptr PowpowWsConnectionHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## powpow_ws_connect with extended options (see ws.h).
+  connectImpl(loopH, host, port, path, tlsCtxH, options, onOpen, onMessage,
+              onClose, onError, userdata, outConnection)
+
 # ── HTTP upgrade ─────────────────────────────────────────────────────────────
 
-proc powpow_http_server_websocket_upgrade*(
-    reqH: ptr httpcapi.PowpowHttpRequestHandle;
-    resH: ptr httpcapi.PowpowHttpResponseHandle;
-    onOpen: PowpowWsOpenCallback;
-    onMessage: PowpowWsMessageCallback;
-    onClose: PowpowWsCloseCallback;
-    onError: PowpowWsErrorCallback;
-    userdata: pointer;
-    maxFrameSize: int64;
-    outConnection: ptr ptr PowpowWsConnectionHandle): cint {.
-  exportc, cdecl, dynlib.} =
+proc upgradeImpl(reqH: ptr httpcapi.PowpowHttpRequestHandle;
+                 resH: ptr httpcapi.PowpowHttpResponseHandle;
+                 onOpen: PowpowWsOpenCallback;
+                 onMessage: PowpowWsMessageCallback;
+                 onClose: PowpowWsCloseCallback;
+                 onError: PowpowWsErrorCallback;
+                 userdata: pointer;
+                 maxFrameSize: int64;
+                 options: ptr PowpowWsUpgradeOptions;
+                 outConnection: ptr ptr PowpowWsConnectionHandle): cint =
+  ## Shared body of websocket_upgrade / websocket_upgrade_ex.
   ## Upgrade an HTTP handler connection to WebSocket (see http_server.h).
   ffiGuard:
     if outConnection == nil:
@@ -403,8 +527,30 @@ proc powpow_http_server_websocket_upgrade*(
     let handleWrapper = PowpowWsConnectionHandle(ws: nil)
     box.handle = handleWrapper
     registerConnHandle(handleWrapper)
-    let mfs = if maxFrameSize != 0: int(maxFrameSize)
+    var mfs = if maxFrameSize != 0: int(maxFrameSize)
               else: wsproto.DefaultMaxFrameSize
+    var pingIntervalMs = 0
+    var permessageDeflate = false
+    var protocols: seq[string]
+    if options != nil:
+      if options.structSize != 0 and
+          options.structSize < uint32(sizeof(PowpowWsUpgradeOptions)):
+        return invalidArg(
+          "powpow_http_server_websocket_upgrade: options.struct_size too small")
+      if options.maxFrameSize != 0:
+        mfs = int(options.maxFrameSize)
+      pingIntervalMs = int(options.pingIntervalMs)
+      permessageDeflate = options.permessageDeflate != 0
+      if options.protocolCount > 0:
+        if options.protocols == nil:
+          return invalidArg(
+            "powpow_http_server_websocket_upgrade: protocols is NULL but count > 0")
+        let arr = cast[ptr UncheckedArray[cstring]](options.protocols)
+        for i in 0 ..< int(options.protocolCount):
+          if arr[i] == nil:
+            return invalidArg(
+              "powpow_http_server_websocket_upgrade: protocol entry is NULL")
+          protocols.add($arr[i])
     # on_open fires synchronously inside this call; syncBoxHandle in the
     # trampolines points the placeholder wrapper at the live session first.
     let ws = wsproto.websocketUpgrade(res, req, nil,
@@ -423,7 +569,10 @@ proc powpow_http_server_websocket_upgrade*(
       onError = proc(w: wsproto.WsConnection; err: string) =
         box.syncBoxHandle(w)
         callError(box.cbError, box.handle, err, box.userdata),
-      maxFrameSize = mfs)
+      maxFrameSize = mfs,
+      protocols = protocols,
+      pingIntervalMs = pingIntervalMs,
+      permessageDeflate = permessageDeflate)
     httpcapi.markHttpResponseSent(resH) # upgraded, or the 400 was already sent
     if ws == nil:
       discard registryUnregister(wsConnRegistry, cast[pointer](handleWrapper))
@@ -433,6 +582,36 @@ proc powpow_http_server_websocket_upgrade*(
     outConnection[] = cast[ptr PowpowWsConnectionHandle](handleWrapper)
     return powOk
   return powErrInternal
+
+proc powpow_http_server_websocket_upgrade*(
+    reqH: ptr httpcapi.PowpowHttpRequestHandle;
+    resH: ptr httpcapi.PowpowHttpResponseHandle;
+    onOpen: PowpowWsOpenCallback;
+    onMessage: PowpowWsMessageCallback;
+    onClose: PowpowWsCloseCallback;
+    onError: PowpowWsErrorCallback;
+    userdata: pointer;
+    maxFrameSize: int64;
+    outConnection: ptr ptr PowpowWsConnectionHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Upgrade an HTTP handler connection to WebSocket (see http_server.h).
+  upgradeImpl(reqH, resH, onOpen, onMessage, onClose, onError, userdata,
+              maxFrameSize, nil, outConnection)
+
+proc powpow_http_server_websocket_upgrade_ex*(
+    reqH: ptr httpcapi.PowpowHttpRequestHandle;
+    resH: ptr httpcapi.PowpowHttpResponseHandle;
+    onOpen: PowpowWsOpenCallback;
+    onMessage: PowpowWsMessageCallback;
+    onClose: PowpowWsCloseCallback;
+    onError: PowpowWsErrorCallback;
+    userdata: pointer;
+    options: ptr PowpowWsUpgradeOptions;
+    outConnection: ptr ptr PowpowWsConnectionHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## websocket_upgrade with extended options (see http_server.h).
+  upgradeImpl(reqH, resH, onOpen, onMessage, onClose, onError, userdata,
+              0, options, outConnection)
 
 # ── Connection operations ────────────────────────────────────────────────────
 
@@ -558,3 +737,320 @@ proc powpow_ws_connection_client_ip*(conn: ptr PowpowWsConnectionHandle;
       setStringView(outStr, nil, 0)
     return powOk
   return powErrInternal
+
+proc powpow_ws_connection_subprotocol*(conn: ptr PowpowWsConnectionHandle;
+                                       outStr: ptr PowpowString): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Negotiated subprotocol view (see ws.h).
+  ffiGuard:
+    if outStr == nil:
+      return invalidArg("powpow_ws_connection_subprotocol: out is NULL")
+    let ws = connFromHandle(conn)
+    if ws == nil:
+      return invalidArg("powpow_ws_connection_subprotocol: conn is NULL")
+    let view = ws.getProtocolView()
+    setStringView(outStr, cast[pointer](view.data), view.len)
+    return powOk
+  return powErrInternal
+
+# ── Extended options initializers ────────────────────────────────────────────
+
+proc powpow_ws_connect_options_init*(opts: ptr PowpowWsConnectOptions): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Fill client connect options with defaults (see ws.h).
+  ffiGuard:
+    if opts == nil:
+      return invalidArg("powpow_ws_connect_options_init: opts is NULL")
+    if opts.structSize != 0 and
+        opts.structSize < uint32(sizeof(PowpowWsConnectOptions)):
+      return invalidArg("powpow_ws_connect_options_init: struct_size too small")
+    opts.structSize = uint32(sizeof(PowpowWsConnectOptions))
+    opts.maxFrameSize = 0
+    opts.handshakeTimeoutMs = 0
+    opts.pingIntervalMs = 0
+    opts.idleTimeoutMs = 0
+    opts.permessageDeflate = 0
+    opts.protocols = nil
+    opts.protocolCount = 0
+    opts.extraHeaders = nil
+    opts.extraHeaderCount = 0
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_upgrade_options_init*(opts: ptr PowpowWsUpgradeOptions): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Fill upgrade options with defaults (see ws.h).
+  ffiGuard:
+    if opts == nil:
+      return invalidArg("powpow_ws_upgrade_options_init: opts is NULL")
+    if opts.structSize != 0 and
+        opts.structSize < uint32(sizeof(PowpowWsUpgradeOptions)):
+      return invalidArg("powpow_ws_upgrade_options_init: struct_size too small")
+    opts.structSize = uint32(sizeof(PowpowWsUpgradeOptions))
+    opts.maxFrameSize = 0
+    opts.pingIntervalMs = 0
+    opts.permessageDeflate = 0
+    opts.protocols = nil
+    opts.protocolCount = 0
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_options_init*(opts: ptr PowpowWsClientOptions): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Fill facade client options with defaults (see ws.h).
+  ffiGuard:
+    if opts == nil:
+      return invalidArg("powpow_ws_client_options_init: opts is NULL")
+    if opts.structSize != 0 and
+        opts.structSize < uint32(sizeof(PowpowWsClientOptions)):
+      return invalidArg("powpow_ws_client_options_init: struct_size too small")
+    opts.structSize = uint32(sizeof(PowpowWsClientOptions))
+    opts.maxRetries = -1
+    opts.backoffStartMs = 500
+    opts.backoffMaxMs = 10_000
+    opts.jitter = 0.25
+    opts.maxFrameSize = 0
+    opts.handshakeTimeoutMs = 0
+    return powOk
+  return powErrInternal
+
+# ── Reconnecting facade client ───────────────────────────────────────────────
+
+proc clientFromHandle(h: ptr PowpowWsClientHandle): PowpowWsClientHandle {.inline.} =
+  if h == nil:
+    return nil
+  var tmp = cast[PowpowWsClientHandle](cast[pointer](h))
+  result = tmp
+  wasMoved(tmp)
+
+proc syncClientHandle(w: PowpowWsClientHandle;
+                      ws: wsproto.WsConnection): PowpowWsConnectionHandle {.inline.} =
+  ## Current-session handle for facade callbacks: a fresh wrapper whenever
+  ## the session object changes (reconnect attempts create new sessions).
+  if w.curHandle != nil and cast[pointer](w.curHandle.ws) == cast[pointer](ws):
+    return w.curHandle
+  if w.curHandle != nil:
+    discard registryUnregister(wsConnRegistry,
+                               cast[pointer](w.curHandle))
+  let ch = PowpowWsConnectionHandle(ws: ws)
+  registryRegister(wsConnRegistry, ch)
+  w.curHandle = ch
+  result = ch
+
+proc powpow_ws_client_create*(options: ptr PowpowWsClientOptions;
+                              onOpen: PowpowWsOpenCallback;
+                              onMessage: PowpowWsMessageCallback;
+                              onClose: PowpowWsCloseCallback;
+                              onError: PowpowWsErrorCallback;
+                              onRetry: PowpowWsRetryCallback;
+                              onGiveup: PowpowWsGiveupCallback;
+                              userdata: pointer;
+                              outClient: ptr ptr PowpowWsClientHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Create a reconnecting facade client (see ws.h).
+  ffiGuard:
+    if outClient == nil:
+      return invalidArg("powpow_ws_client_create: out_client is NULL")
+    outClient[] = nil
+    if options != nil and options.structSize != 0 and
+        options.structSize < uint32(sizeof(PowpowWsClientOptions)):
+      return invalidArg("powpow_ws_client_create: struct_size too small")
+    var client: wsfacade.WsClient
+    if options == nil:
+      client = wsfacade.newWsClient()
+    else:
+      let mfs = if options.maxFrameSize != 0: int(options.maxFrameSize)
+                else: wsproto.DefaultMaxFrameSize
+      let hs = if options.handshakeTimeoutMs != 0:
+                 int(options.handshakeTimeoutMs)
+               else: 10_000
+      client = wsfacade.newWsClient(
+        policy = wsfacade.WsReconnectPolicy(
+          maxRetries: int(options.maxRetries),
+          backoffStartMs: int(options.backoffStartMs),
+          backoffMaxMs: int(options.backoffMaxMs),
+          jitter: float(options.jitter)),
+        maxFrameSize = mfs, handshakeTimeoutMs = hs)
+    let wrapper = PowpowWsClientHandle(
+      client: client, cbOpen: onOpen, cbMessage: onMessage,
+      cbClose: onClose, cbError: onError, cbRetry: onRetry,
+      cbGiveUp: onGiveup, userdata: userdata, curHandle: nil, closed: false)
+    wsfacade.onOpen(client, proc(ws: wsproto.WsConnection) =
+      callOpen(wrapper.cbOpen, wrapper.syncClientHandle(ws), wrapper.userdata))
+    wsfacade.onMessage(client, proc(ws: wsproto.WsConnection;
+                                    kind: wsproto.WsFrameKind;
+                                    data: openArray[byte]) =
+      callMessage(wrapper.cbMessage, wrapper.syncClientHandle(ws), kind, data,
+                  wrapper.userdata))
+    wsfacade.onClose(client, proc(ws: wsproto.WsConnection; code: int;
+                                  reason: string) =
+      let ch = wrapper.syncClientHandle(ws)
+      callClose(wrapper.cbClose, ch, code, reason, wrapper.userdata)
+      discard registryUnregister(wsConnRegistry, cast[pointer](ch))
+      wrapper.curHandle = nil)
+    wsfacade.onError(client, proc(ws: wsproto.WsConnection; err: string) =
+      callError(wrapper.cbError, wrapper.syncClientHandle(ws), err,
+                wrapper.userdata))
+    if onRetry != nil:
+      wsfacade.onRetry(client, proc(attempt: int; delayMs: int) =
+        try:
+          wrapper.cbRetry(cint(attempt), cint(delayMs), wrapper.userdata)
+        except CatchableError as e:
+          setLastError(e.msg)
+        except Defect as e:
+          setLastError(e.msg))
+    if onGiveup != nil:
+      wsfacade.onGiveUp(client, proc(attempts: int) =
+        try:
+          wrapper.cbGiveUp(cint(attempts), wrapper.userdata)
+        except CatchableError as e:
+          setLastError(e.msg)
+        except Defect as e:
+          setLastError(e.msg))
+    registryRegister(wsClientRegistry, wrapper)
+    outClient[] = cast[ptr PowpowWsClientHandle](wrapper)
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_set_tls_context*(clientH: ptr PowpowWsClientHandle;
+                                       ctxH: ptr powtls.PowpowTlsContextHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Set the facade client's TLS context (see ws.h).
+  ffiGuard:
+    let wrapper = clientFromHandle(clientH)
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_set_tls_context: client is NULL")
+    if ctxH == nil:
+      return invalidArg("powpow_ws_client_set_tls_context: ctx is NULL")
+    let tlsCtx = powtls.contextFromHandle(cast[pointer](ctxH))
+    if tlsCtx == nil:
+      return invalidArg("powpow_ws_client_set_tls_context: ctx is NULL")
+    wsfacade.setTlsContext(wrapper.client, tlsCtx)
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_connect*(clientH: ptr PowpowWsClientHandle;
+                               url: cstring;
+                               outStarted: ptr cint): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Arm a facade client connect (see ws.h).
+  ffiGuard:
+    let wrapper = clientFromHandle(clientH)
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_connect: client is NULL")
+    if url == nil:
+      return invalidArg("powpow_ws_client_connect: url is NULL")
+    let started = wsfacade.connect(wrapper.client, $url)
+    if outStarted != nil:
+      outStarted[] = cint(started)
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_run*(clientH: ptr PowpowWsClientHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Drive the facade client's private loop (see ws.h).
+  ffiGuard:
+    let wrapper = clientFromHandle(clientH)
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_run: client is NULL")
+    wsfacade.run(wrapper.client)
+    wrapper.closed = true
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_close*(clientH: ptr PowpowWsClientHandle;
+                             code: uint16; reason: PowpowString): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Deliberate facade client shutdown (see ws.h).
+  ffiGuard:
+    let wrapper = clientFromHandle(clientH)
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_close: client is NULL")
+    let reasonStr = bytesToString(cast[pointer](reason.data), reason.len)
+    wsfacade.close(wrapper.client, int(code), reasonStr)
+    wrapper.closed = true
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_send_text*(clientH: ptr PowpowWsClientHandle;
+                                 text: cstring): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Send a text frame on the current session (see ws.h).
+  ffiGuard:
+    let wrapper = clientFromHandle(clientH)
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_send_text: client is NULL")
+    if text == nil:
+      return invalidArg("powpow_ws_client_send_text: text is NULL")
+    wsfacade.sendMessage(wrapper.client,
+                         bytesToString(cast[pointer](text), strLen(text)))
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_send_binary*(clientH: ptr PowpowWsClientHandle;
+                                   data: ptr uint8; len: csize_t): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Send a binary frame on the current session (see ws.h).
+  ffiGuard:
+    let wrapper = clientFromHandle(clientH)
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_send_binary: client is NULL")
+    if len > 0 and data == nil:
+      return invalidArg("powpow_ws_client_send_binary: data is NULL but len > 0")
+    if len > csize_t(int.high):
+      return invalidArg("powpow_ws_client_send_binary: len too large")
+    var buf = newSeq[byte](int(len))
+    if len > 0:
+      copyMem(addr buf[0], cast[pointer](data), int(len))
+    wsfacade.sendMessage(wrapper.client, buf)
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_is_connected*(clientH: ptr PowpowWsClientHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## 1 when the current session is established (see ws.h).
+  ensureInit()
+  if clientH == nil:
+    return cint(0)
+  try:
+    let wrapper = clientFromHandle(clientH)
+    result = cint(wrapper.client.isConnected())
+  except CatchableError:
+    result = cint(0)
+  except Defect:
+    result = cint(0)
+
+proc powpow_ws_client_attempt_count*(clientH: ptr PowpowWsClientHandle;
+                                     outCount: ptr int64): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Total dial attempts (see ws.h).
+  ffiGuard:
+    if outCount == nil:
+      return invalidArg("powpow_ws_client_attempt_count: out_count is NULL")
+    let wrapper = clientFromHandle(clientH)
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_attempt_count: client is NULL")
+    outCount[] = int64(wrapper.client.attemptCount())
+    return powOk
+  return powErrInternal
+
+proc powpow_ws_client_destroy*(clientH: ptr PowpowWsClientHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Destroy a facade client handle. NULL-safe (see ws.h).
+  ensureInit()
+  if clientH == nil:
+    return powOk
+  try:
+    let wrapper = registryUnregister(wsClientRegistry,
+                                     cast[pointer](clientH))
+    if wrapper == nil:
+      return invalidArg("powpow_ws_client_destroy: unknown client handle")
+    if not wrapper.closed:
+      wsfacade.close(wrapper.client, 1000, "")
+    return powOk
+  except CatchableError as e:
+    setLastError(e.msg)
+    return powErrInternal
+  except Defect as e:
+    setLastError(e.msg)
+    return powErrInternal

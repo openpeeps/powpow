@@ -17,12 +17,12 @@
  * valid only during the message callback. All callbacks, sends, and closes
  * happen on the loop thread (connect/listen before the loop starts).
  *
- * v1 scope: standalone server, HTTP upgrade, and client over TCP or TLS
- * (pass a client TLS context from powpow/tls.h for wss://). Subprotocol
- * negotiation, extra handshake headers, permessage-deflate tuning beyond
- * the server accept flag, and the self-managed reconnecting WsClient
- * facade are not exposed yet; they can be added without breaking this ABI.
- * WebSocket over HTTP/2 (RFC 8441) is likewise a later additive header.
+ * v1 scope: standalone server, HTTP upgrade, loop-owned client, and the
+ * self-managed reconnecting facade client, over TCP or TLS (pass a client
+ * TLS context from powpow/tls.h for wss://). Subprotocols, extra client
+ * handshake headers, and permessage-deflate offers are available through
+ * the _ex option structs. WebSocket over HTTP/2 (RFC 8441) is a later
+ * additive header.
  */
 
 #ifndef POWPOW_WS_H
@@ -170,6 +170,43 @@ POWPOW_API powpow_status_t powpow_ws_connect(
   powpow_ws_connection_t **out_connection);
 
 /*
+ * Extended client options for powpow_ws_connect_ex(). Always initialise
+ * with powpow_ws_connect_options_init(). String arrays are borrowed for
+ * the call and copied by the library (NUL terminated entries).
+ */
+typedef struct powpow_ws_connect_options {
+  uint32_t struct_size;     /* set by powpow_ws_connect_options_init() */
+  int64_t max_frame_size;   /* 0 = library default (10 MiB) */
+  int32_t handshake_timeout_ms; /* 0 = library default (10 s) */
+  int32_t ping_interval_ms; /* client keepalive pings (0 = disabled) */
+  int32_t idle_timeout_ms;  /* close after this much silence (0 = off) */
+  int32_t permessage_deflate; /* 1 = offer RFC 7692 permessage-deflate */
+  const char *const *protocols; /* subprotocols offered, in preference order */
+  size_t protocol_count;
+  const powpow_http_header_pair_t *extra_headers; /* handshake headers */
+  size_t extra_header_count;
+} powpow_ws_connect_options_t;
+
+/* Fill `opts` with the defaults described above. */
+POWPOW_API powpow_status_t powpow_ws_connect_options_init(
+  powpow_ws_connect_options_t *opts);
+
+/* powpow_ws_connect with extended options (NULL = defaults). */
+POWPOW_API powpow_status_t powpow_ws_connect_ex(
+  powpow_loop_t *loop,
+  const char *host,
+  uint16_t port,
+  const char *path,
+  powpow_tls_context_t *tls_ctx,
+  const powpow_ws_connect_options_t *options,
+  powpow_ws_open_callback on_open,
+  powpow_ws_message_callback on_message,
+  powpow_ws_close_callback on_close,
+  powpow_ws_error_callback on_error,
+  void *userdata,
+  powpow_ws_connection_t **out_connection);
+
+/*
  * Send a text frame. `text` is NUL terminated and borrowed for the call.
  * No-op (POWPOW_OK) when the connection is not established.
  */
@@ -217,6 +254,152 @@ POWPOW_API int32_t powpow_ws_connection_is_closed(powpow_ws_connection_t *conn);
 POWPOW_API powpow_status_t powpow_ws_connection_client_ip(
   powpow_ws_connection_t *conn,
   powpow_string_t *out);
+
+/*
+ * Negotiated subprotocol (the one the server selected), or an empty view
+ * when none was negotiated. Borrowed, valid until the connection closes.
+ */
+POWPOW_API powpow_status_t powpow_ws_connection_subprotocol(
+  powpow_ws_connection_t *conn,
+  powpow_string_t *out);
+
+/*
+ * Extended options for powpow_http_server_websocket_upgrade_ex()
+ * (declared in powpow/http_server.h). Always initialise with
+ * powpow_ws_upgrade_options_init().
+ */
+typedef struct powpow_ws_upgrade_options {
+  uint32_t struct_size;     /* set by powpow_ws_upgrade_options_init() */
+  int64_t max_frame_size;   /* 0 = library default (10 MiB) */
+  int32_t ping_interval_ms; /* server keepalive pings (0 = disabled) */
+  int32_t permessage_deflate; /* 1 = accept RFC 7692 when offered */
+  const char *const *protocols; /* supported subprotocols; the first the
+                                   client offered that appears here wins */
+  size_t protocol_count;
+} powpow_ws_upgrade_options_t;
+
+/* Fill `opts` with the defaults described above. */
+POWPOW_API powpow_status_t powpow_ws_upgrade_options_init(
+  powpow_ws_upgrade_options_t *opts);
+
+/* ── Reconnecting client facade ─────────────────────────────────────────────
+ * A self-managed client (the Nim `powpow/ws` facade): it owns a private
+ * loop, drives it with powpow_ws_client_run(), and reconnects failed or
+ * abnormally dropped sessions with exponential backoff. One session at a
+ * time; callbacks survive reconnects (each new session delivers a fresh
+ * connection handle, invalid after its close callback as usual).
+ */
+
+/* Fired before retry `attempt` (1-based), scheduled after roughly delay_ms. */
+typedef void (*powpow_ws_retry_callback)(int32_t attempt, int32_t delay_ms,
+                                         void *userdata);
+
+/* Fired once when max_retries is exhausted; run() returns shortly after. */
+typedef void (*powpow_ws_giveup_callback)(int32_t attempts, void *userdata);
+
+/*
+ * Reconnect policy options. Always initialise with
+ * powpow_ws_client_options_init(). Pass NULL for the Nim defaults
+ * (unlimited retries, 500 ms backoff start, 10 s cap, 0.25 jitter).
+ */
+typedef struct powpow_ws_client_options {
+  uint32_t struct_size;     /* set by powpow_ws_client_options_init() */
+  int32_t max_retries;      /* consecutive failures allowed (-1 = unlimited) */
+  int32_t backoff_start_ms; /* first retry delay (default 500) */
+  int32_t backoff_max_ms;   /* retry delay ceiling (default 10000) */
+  double jitter;            /* delay randomization fraction 0..0.95 (0.25) */
+  int64_t max_frame_size;   /* 0 = library default (10 MiB) */
+  int32_t handshake_timeout_ms; /* 0 = library default (10 s) */
+} powpow_ws_client_options_t;
+
+/* Fill `opts` with the defaults described above. */
+POWPOW_API powpow_status_t powpow_ws_client_options_init(
+  powpow_ws_client_options_t *opts);
+
+typedef struct powpow_ws_client powpow_ws_client_t;
+
+/*
+ * Create a reconnecting client. Any callback may be NULL. The client owns
+ * a private loop that only powpow_ws_client_run() drives. On success
+ * *out_client owns the handle; release it with powpow_ws_client_destroy().
+ */
+POWPOW_API powpow_status_t powpow_ws_client_create(
+  const powpow_ws_client_options_t *options,
+  powpow_ws_open_callback on_open,
+  powpow_ws_message_callback on_message,
+  powpow_ws_close_callback on_close,
+  powpow_ws_error_callback on_error,
+  powpow_ws_retry_callback on_retry,
+  powpow_ws_giveup_callback on_giveup,
+  void *userdata,
+  powpow_ws_client_t **out_client);
+
+/*
+ * Set the TLS context used for subsequent wss:// connects (the client
+ * creates a verifying one by default for wss:// when none was set).
+ * The client keeps the context alive; destroy it after the client.
+ * Must be called before powpow_ws_client_connect().
+ */
+POWPOW_API powpow_status_t powpow_ws_client_set_tls_context(
+  powpow_ws_client_t *client,
+  powpow_tls_context_t *ctx);
+
+/*
+ * Arm a connect to `url` (ws:// or wss://, path included, e.g.
+ * "ws://127.0.0.1:19001/chat"). The first attempt runs once run() is
+ * entered; failures retry per policy. Returns POWPOW_OK with
+ * *out_started (may be NULL) set to 0 when already connecting/connected.
+ * A malformed URL returns an error status with detail in last-error.
+ */
+POWPOW_API powpow_status_t powpow_ws_client_connect(
+  powpow_ws_client_t *client,
+  const char *url,
+  int32_t *out_started);
+
+/*
+ * Drive the client's private loop on the calling thread. Blocks until
+ * close() is called or the reconnect policy gives up. The loop is closed
+ * on exit and the client is terminal afterwards (create a new one to
+ * reconnect manually); destroy is still required.
+ */
+POWPOW_API powpow_status_t powpow_ws_client_run(powpow_ws_client_t *client);
+
+/*
+ * Deliberate shutdown: tears down the session, cancels pending retries,
+ * and stops the loop so a blocked run() returns. Deliberate closes never
+ * trigger a reconnect. Call from callbacks (loop thread) as in Nim.
+ */
+POWPOW_API powpow_status_t powpow_ws_client_close(
+  powpow_ws_client_t *client,
+  uint16_t code,
+  powpow_string_t reason);
+
+/* Send a text frame on the current session (no-op while disconnected). */
+POWPOW_API powpow_status_t powpow_ws_client_send_text(
+  powpow_ws_client_t *client,
+  const char *text);
+
+/* Send a binary frame on the current session (borrowed for the call). */
+POWPOW_API powpow_status_t powpow_ws_client_send_binary(
+  powpow_ws_client_t *client,
+  const uint8_t *data,
+  size_t len);
+
+/* 1 when the current session completed its handshake and is open. */
+POWPOW_API int32_t powpow_ws_client_is_connected(powpow_ws_client_t *client);
+
+/* Total dial attempts made by this client (including successful ones). */
+POWPOW_API powpow_status_t powpow_ws_client_attempt_count(
+  powpow_ws_client_t *client,
+  int64_t *out_count);
+
+/*
+ * Destroy a client handle. NULL is accepted. Call only after run() has
+ * returned (or if run was never called); when still armed, a deliberate
+ * close is issued first. The private loop is freed by run() exit or by
+ * this call when run never started.
+ */
+POWPOW_API powpow_status_t powpow_ws_client_destroy(powpow_ws_client_t *client);
 
 #if defined(__cplusplus)
 }

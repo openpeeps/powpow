@@ -35,6 +35,7 @@ import ./tls as powtls
 import ../proto/http as httpp
 import ../proto/httpserver as httpserver
 import std/httpcore except HttpMethod
+import pkg/multipart as multipartmod
 
 export httpp.HttpRequest, httpserver.HttpResponse
 
@@ -87,6 +88,25 @@ type
     ## start_chunked/start_sse until powpow_http_stream_close.
     stream: httpserver.SseStream
 
+  PowpowHttpBodyStreamHandle = ref object
+    ## Handler-scoped pull reader over the buffered request body.
+    stream: httpp.BodyStream
+    req: httpp.HttpRequest ## roots the parser for the handler duration
+
+  PowpowHttpMultipartHandle = ref object
+    ## Handler-scoped lazy multipart parse result.
+    mp: multipartmod.MultipartStreamerRef
+
+  PowpowHttpMultipartBoundary* = object
+    ## `powpow_http_multipart_boundary_t` in C.
+    isFile*: cint
+    fieldName*: PowpowString
+    fileName*: PowpowString
+    fileType*: PowpowString
+    filePath*: PowpowString
+    fileSize*: int64
+    value*: PowpowString
+
   PowpowHttpHeaderPair* = object
     ## `powpow_http_header_pair_t` in C: borrowed name/value views.
     name*: PowpowString
@@ -108,9 +128,13 @@ type
 var
   serverRegistry: HandleRegistry[PowpowHttpServerHandle]
   streamRegistry: HandleRegistry[PowpowHttpStreamHandle]
+  bodyStreamRegistry: HandleRegistry[PowpowHttpBodyStreamHandle]
+  multipartRegistry: HandleRegistry[PowpowHttpMultipartHandle]
 
 initRegistry(serverRegistry)
 initRegistry(streamRegistry)
+initRegistry(bodyStreamRegistry)
+initRegistry(multipartRegistry)
 
 proc invalidArg(msg: string): cint {.inline.} =
   setLastError(msg)
@@ -891,6 +915,263 @@ proc powpow_http_stream_close*(stream: ptr PowpowHttpStreamHandle;
     if wrapper == nil:
       return invalidArg("powpow_http_stream_close: unknown stream handle")
     wrapper.stream.close(trailerSeq)
+    return powOk
+  except CatchableError as e:
+    setLastError(e.msg)
+    return powErrInternal
+  except Defect as e:
+    setLastError(e.msg)
+    return powErrInternal
+
+# ── Request body streaming and multipart ─────────────────────────────────────
+
+proc bodyStreamFromHandle(h: ptr PowpowHttpBodyStreamHandle): PowpowHttpBodyStreamHandle {.inline.} =
+  ## Owned wrapper reference for one export call (cast + wasMoved pattern).
+  if h == nil:
+    return nil
+  var tmp = cast[PowpowHttpBodyStreamHandle](cast[pointer](h))
+  result = tmp
+  wasMoved(tmp)
+
+proc multipartFromHandle(h: ptr PowpowHttpMultipartHandle): PowpowHttpMultipartHandle {.inline.} =
+  if h == nil:
+    return nil
+  var tmp = cast[PowpowHttpMultipartHandle](cast[pointer](h))
+  result = tmp
+  wasMoved(tmp)
+
+proc setFieldView(outView: ptr PowpowString; s: string) {.inline.} =
+  ## Borrowed view into a string field's own buffer. The caller passes a
+  ## field of an object that outlives the view's documented scope; taking
+  ## the element address directly avoids a dying local copy (see the
+  ## client-ip accessor for the full story).
+  if s.len > 0:
+    setStringView(outView, cast[pointer](unsafeAddr s[0]), s.len)
+  else:
+    setStringView(outView, nil, 0)
+
+proc powpow_http_request_body_stream*(req: ptr PowpowHttpRequestHandle;
+                                      outStream: ptr ptr PowpowHttpBodyStreamHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Open a pull-based body read stream (see http_server.h).
+  ffiGuard:
+    if outStream == nil:
+      return invalidArg("powpow_http_request_body_stream: out_stream is NULL")
+    outStream[] = nil
+    let r = reqFromHandle(req)
+    if r == nil:
+      return invalidArg("powpow_http_request_body_stream: req is NULL")
+    let wrapper = PowpowHttpBodyStreamHandle(stream: r.getBodyStream(), req: r)
+    registryRegister(bodyStreamRegistry, wrapper)
+    outStream[] = cast[ptr PowpowHttpBodyStreamHandle](wrapper)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_request_body_stream_read*(streamH: ptr PowpowHttpBodyStreamHandle;
+                                           buf: ptr uint8; bufLen: csize_t;
+                                           outRead: ptr int64): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Copy the next body chunk into the caller's buffer (see http_server.h).
+  ffiGuard:
+    let wrapper = bodyStreamFromHandle(streamH)
+    if wrapper == nil:
+      return invalidArg("powpow_http_request_body_stream_read: stream is NULL")
+    if outRead != nil:
+      outRead[] = 0
+    if bufLen > 0 and buf == nil:
+      return invalidArg(
+        "powpow_http_request_body_stream_read: buf is NULL but len > 0")
+    if bufLen == 0:
+      return powOk
+    let view = wrapper.stream.peekChunk(int(bufLen))
+    if view.len > 0:
+      copyMem(cast[pointer](buf), cast[pointer](view.data), view.len)
+      wrapper.stream.drainChunk(view.len)
+    if outRead != nil:
+      outRead[] = int64(view.len)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_request_body_stream_remaining*(
+    streamH: ptr PowpowHttpBodyStreamHandle; outRemaining: ptr int64): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Bytes remaining in the buffered body stream (see http_server.h).
+  ffiGuard:
+    if outRemaining == nil:
+      return invalidArg(
+        "powpow_http_request_body_stream_remaining: out_remaining is NULL")
+    let wrapper = bodyStreamFromHandle(streamH)
+    if wrapper == nil:
+      return invalidArg(
+        "powpow_http_request_body_stream_remaining: stream is NULL")
+    outRemaining[] = int64(wrapper.stream.peekChunk(int.high).len)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_request_body_stream_destroy*(
+    streamH: ptr PowpowHttpBodyStreamHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Free a body stream handle. NULL-safe.
+  ensureInit()
+  if streamH == nil:
+    return powOk
+  try:
+    let wrapper = registryUnregister(bodyStreamRegistry,
+                                     cast[pointer](streamH))
+    if wrapper == nil:
+      return invalidArg(
+        "powpow_http_request_body_stream_destroy: unknown stream handle")
+    discard wrapper
+    return powOk
+  except CatchableError as e:
+    setLastError(e.msg)
+    return powErrInternal
+  except Defect as e:
+    setLastError(e.msg)
+    return powErrInternal
+
+proc powpow_http_request_stream_path*(req: ptr PowpowHttpRequestHandle;
+                                      outStr: ptr PowpowString): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Spilled-body temp path, if any (see http_server.h).
+  ffiGuard:
+    if outStr == nil:
+      return invalidArg("powpow_http_request_stream_path: out is NULL")
+    let r = reqFromHandle(req)
+    if r == nil:
+      return invalidArg("powpow_http_request_stream_path: req is NULL")
+    if r.streamPath.len > 0:
+      setStringView(outStr, cast[pointer](unsafeAddr r.streamPath[0]),
+                    r.streamPath.len)
+    else:
+      setStringView(outStr, nil, 0)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_request_stream_to_file*(req: ptr PowpowHttpRequestHandle;
+                                         tmpDir: cstring;
+                                         outStr: ptr PowpowString): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Stream the body to a temp file (see http_server.h).
+  ffiGuard:
+    if outStr == nil:
+      return invalidArg("powpow_http_request_stream_to_file: out is NULL")
+    let r = reqFromHandle(req)
+    if r == nil:
+      return invalidArg("powpow_http_request_stream_to_file: req is NULL")
+    discard r.streamToFile(if tmpDir == nil: "" else: $tmpDir)
+    if r.streamPath.len > 0:
+      setStringView(outStr, cast[pointer](unsafeAddr r.streamPath[0]),
+                    r.streamPath.len)
+    else:
+      setStringView(outStr, nil, 0)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_request_multipart*(req: ptr PowpowHttpRequestHandle;
+                                    tmpDir: cstring;
+                                    outMultipart: ptr ptr PowpowHttpMultipartHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Lazily parse multipart/form-data (see http_server.h).
+  ffiGuard:
+    if outMultipart == nil:
+      return invalidArg("powpow_http_request_multipart: out_multipart is NULL")
+    outMultipart[] = nil
+    let r = reqFromHandle(req)
+    if r == nil:
+      return invalidArg("powpow_http_request_multipart: req is NULL")
+    let mp = r.getMultipart(if tmpDir == nil: "" else: $tmpDir)
+    if mp == nil:
+      return powOk # not multipart / malformed: NULL out, by design
+    let wrapper = PowpowHttpMultipartHandle(mp: mp)
+    registryRegister(multipartRegistry, wrapper)
+    outMultipart[] = cast[ptr PowpowHttpMultipartHandle](wrapper)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_multipart_is_complete*(mpH: ptr PowpowHttpMultipartHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## 1 when parsing completed, else 0 (NULL counts as incomplete).
+  ensureInit()
+  if mpH == nil:
+    return cint(0)
+  try:
+    let wrapper = multipartFromHandle(mpH)
+    result = cint(wrapper.mp.isComplete())
+  except CatchableError:
+    result = cint(0)
+  except Defect:
+    result = cint(0)
+
+proc powpow_http_multipart_count*(mpH: ptr PowpowHttpMultipartHandle;
+                                  outCount: ptr int64): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Number of parsed parts (see http_server.h).
+  ffiGuard:
+    if outCount == nil:
+      return invalidArg("powpow_http_multipart_count: out_count is NULL")
+    let wrapper = multipartFromHandle(mpH)
+    if wrapper == nil:
+      return invalidArg("powpow_http_multipart_count: multipart is NULL")
+    outCount[] = int64(wrapper.mp.len())
+    return powOk
+  return powErrInternal
+
+proc powpow_http_multipart_boundary_at*(mpH: ptr PowpowHttpMultipartHandle;
+                                        index: int64;
+                                        outBoundary: ptr PowpowHttpMultipartBoundary): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Fill one boundary record (see http_server.h).
+  ffiGuard:
+    if outBoundary == nil:
+      return invalidArg("powpow_http_multipart_boundary_at: out is NULL")
+    let wrapper = multipartFromHandle(mpH)
+    if wrapper == nil:
+      return invalidArg("powpow_http_multipart_boundary_at: multipart is NULL")
+    let bounds = wrapper.mp.boundaries()
+    if index < 0 or index >= int64(bounds.len):
+      setLastError("powpow_http_multipart_boundary_at: index out of range")
+      return powErrNotFound
+    let b = bounds[int(index)]
+    outBoundary.isFile = cint(b.dataType == multipartmod.MultipartFile)
+    setFieldView(addr outBoundary.fieldName, b.fieldName)
+    if b.dataType == multipartmod.MultipartFile:
+      setFieldView(addr outBoundary.fileName, b.fileName)
+      setFieldView(addr outBoundary.fileType, b.fileType)
+      setFieldView(addr outBoundary.filePath, b.filePath)
+      outBoundary.fileSize = b.fileSize
+      setStringView(addr outBoundary.value, nil, 0)
+    else:
+      setStringView(addr outBoundary.fileName, nil, 0)
+      setStringView(addr outBoundary.fileType, nil, 0)
+      setStringView(addr outBoundary.filePath, nil, 0)
+      outBoundary.fileSize = 0
+      setFieldView(addr outBoundary.value, b.value)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_multipart_cleanup*(mpH: ptr PowpowHttpMultipartHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Delete all file-part temp files (see http_server.h).
+  ffiGuard:
+    let wrapper = multipartFromHandle(mpH)
+    if wrapper == nil:
+      return invalidArg("powpow_http_multipart_cleanup: multipart is NULL")
+    wrapper.mp.cleanup()
+    return powOk
+  return powErrInternal
+
+proc powpow_http_multipart_destroy*(mpH: ptr PowpowHttpMultipartHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Free a multipart handle (no implicit cleanup). NULL-safe.
+  ensureInit()
+  if mpH == nil:
+    return powOk
+  try:
+    let wrapper = registryUnregister(multipartRegistry, cast[pointer](mpH))
+    if wrapper == nil:
+      return invalidArg("powpow_http_multipart_destroy: unknown multipart handle")
+    discard wrapper
     return powOk
   except CatchableError as e:
     setLastError(e.msg)

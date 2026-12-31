@@ -1885,6 +1885,17 @@ proc getProtocol*(ws: WsConnection): string {.inline.} =
   ## The subprotocol the server selected during the handshake ("" when none).
   ws.negotiatedProtocol
 
+proc getProtocolView*(ws: WsConnection): tuple[data: ptr UncheckedArray[byte];
+    len: int] {.inline.} =
+  ## Zero-copy view of the negotiated subprotocol into connection storage
+  ## (valid until the connection closes). Used by the libpowpow C ABI,
+  ## which cannot bind the lent-style string copy across the boundary.
+  if ws.negotiatedProtocol.len > 0:
+    (cast[ptr UncheckedArray[byte]](unsafeAddr ws.negotiatedProtocol[0]),
+     ws.negotiatedProtocol.len)
+  else:
+    (nil, 0)
+
 proc armClientIdleTimeout(ws: WsConnection) =
   ## Client-side idle timeout. Unlike the server sweep, the application's
   ## `onClose` fires with 1001 before the local teardown, because a
