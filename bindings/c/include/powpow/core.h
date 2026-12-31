@@ -9,6 +9,9 @@
  *   powpow.h          umbrella header (includes everything below)
  *   powpow/core.h     this file: status codes, strings, version, errors
  *   powpow/loop.h     the event loop, timers, posted/deferred calls, fd watch
+ *   powpow/tls.h      TLS contexts (server certificates, client policy)
+ *   powpow/tcp.h      raw TCP servers and client connections
+ *   powpow/udp.h      UDP bound and connected sockets
  *   powpow/http_server.h  HTTP/1.1 server and request/response handling
  *
  * Conventions used across the whole API:

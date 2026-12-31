@@ -47,7 +47,7 @@ jobs:
           echo "auditing $lib"
           count=$(nm -g "$lib" 2>/dev/null | grep -c 'powpow_' || true)
           echo "powpow_* symbols: $count"
-          test "$count" -ge 46
+          test "$count" -ge 68
 
       - name: Compile and run smoke test
         if: runner.os != 'Windows'
@@ -90,6 +90,71 @@ jobs:
           wait $srv
           trap - EXIT
           cat example.log
+
+      - name: TLS, TCP and UDP examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          build_example() {
+            if [ "${{ matrix.kind }}" = "dynamic" ]; then
+              cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+                "$1" -L dist/lib -lpowpow -Wl,-rpath,"$PWD/dist/lib" -o "$2"
+            else
+              cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+                "$1" dist/lib/libpowpow.a -lssl -lcrypto -lpthread -ldl -lm -o "$2"
+            fi
+          }
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem \
+            -out cert.pem -days 365 -subj /CN=localhost 2>/dev/null
+
+          build_example bindings/c/examples/https_server.c https_server
+          ./https_server cert.pem key.pem > https.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 2
+          test "$(curl -sk https://127.0.0.1:19443/hello)" = "hello over TLS!"
+          test "$(curl -sk -X POST -d 'secure payload' https://127.0.0.1:19443/echo)" = "echo: secure payload"
+          kill -TERM $srv; wait $srv; trap - EXIT
+
+          build_example bindings/c/examples/tcp_chat.c tcp_chat
+          ./tcp_chat > tcp.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 1
+          python3 - <<'PYEOF'
+          import socket, time
+          a = socket.create_connection(('127.0.0.1', 19110)); a.settimeout(5)
+          b = socket.create_connection(('127.0.0.1', 19110)); b.settimeout(5)
+          time.sleep(0.3)
+          assert b'joined' in a.recv(4096)
+          a.sendall(b'hello from A\n')
+          assert b'hello from A' in b.recv(4096)
+          b.sendall(b'hi from B\n')
+          assert b'hi from B' in a.recv(4096)
+          a.close(); time.sleep(0.3)
+          assert b'left' in b.recv(4096)
+          b.close()
+          print('tcp_chat ok')
+          PYEOF
+          kill -TERM $srv; wait $srv; trap - EXIT
+
+          build_example bindings/c/examples/udp_echo.c udp_echo
+          ./udp_echo > udp.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 1
+          ./udp_echo --client | grep -q 'echo reply: ping from powpow!'
+          python3 - <<'PYEOF'
+          import socket
+          s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(5)
+          s.sendto(b'hello udp', ('127.0.0.1', 19111))
+          data, _ = s.recvfrom(4096)
+          assert data == b'hello udp', data
+          print('udp_echo ok')
+          PYEOF
+          kill -TERM $srv; wait $srv; trap - EXIT
+          cat https.log tcp.log udp.log
 
       - name: List artifacts (Windows build check)
         if: runner.os == 'Windows'

@@ -48,6 +48,7 @@
 
 #include "core.h"
 #include "loop.h"
+#include "tls.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -185,6 +186,22 @@ POWPOW_API powpow_status_t powpow_http_server_destroy(powpow_http_server_t *serv
  * can be started again with powpow_http_server_start().
  */
 POWPOW_API powpow_status_t powpow_http_server_stop(powpow_http_server_t *server);
+
+/*
+ * Attach a server TLS context (creator: powpow_tls_server_context_create)
+ * so listeners started afterwards perform implicit TLS (HTTPS).
+ * Must be called before the first powpow_http_server_start(); listeners
+ * that already exist keep their original mode. Passing `ctx` as NULL
+ * detaches the current context (again, only before the first start the
+ * detach is meaningful for later listeners).
+ *
+ * The server keeps the context alive. Destroy the context handle only
+ * after destroying the server. The same context may be attached to
+ * several servers, and several servers may use different contexts.
+ */
+POWPOW_API powpow_status_t powpow_http_server_set_tls_context(
+  powpow_http_server_t *server,
+  powpow_tls_context_t *ctx);
 
 /*
  * Register `handler` and bind a listener on `address` (`address` NULL means

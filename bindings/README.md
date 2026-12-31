@@ -1,10 +1,11 @@
 # libpowpow: the powpow C ABI
 
 libpowpow exposes powpow (the Nim event notification library) as a static
-or dynamic C library, so other languages can embed its event loop and its
-HTTP/1.1 server without depending on Nim. The interface is the hand-written
-C header set in `c/include/`; the implementation lives in
-`src/powpow/capi/` and is compiled from `bindings/libpowpow.nim`.
+or dynamic C library, so other languages can embed its event loop, raw
+TCP/UDP transports, TLS contexts, and HTTP/1.1 server (cleartext or TLS)
+without depending on Nim. The interface is the hand-written C header set
+in `c/include/`; the implementation lives in `src/powpow/capi/` and is
+compiled from `bindings/libpowpow.nim`.
 
 ```c
 #include <powpow.h>
@@ -12,10 +13,12 @@ C header set in `c/include/`; the implementation lives in
 
 Include `powpow.h` for everything, or include the per-module headers
 directly: `powpow/core.h` (status codes, strings, version, errors),
-`powpow/loop.h` (event loop, timers, fd watching), and
-`powpow/http_server.h` (HTTP/1.1 server). Each header documents ownership,
-lifetime, and thread-safety next to every function. This README covers the
-build and the cross-cutting rules only.
+`powpow/loop.h` (event loop, timers, fd watching), `powpow/tls.h` (TLS
+contexts), `powpow/tcp.h` (raw TCP servers and clients),
+`powpow/udp.h` (UDP sockets), and `powpow/http_server.h` (HTTP/1.1
+server). Each header documents ownership, lifetime, and thread-safety next
+to every function. This README covers the build and the cross-cutting rules
+only.
 
 ## Building the library
 
@@ -171,6 +174,42 @@ curl -X DELETE http://127.0.0.1:19090/api/items/42
 # stop with Ctrl+C (SIGTERM works too, shutdown is clean)
 ```
 
+### HTTPS, TCP, and UDP examples
+
+`c/examples/https_server.c` serves the same handler over implicit TLS.
+Generate a self-signed certificate, then build it with the same commands
+as the HTTP example (swap the source path):
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout key.pem -out cert.pem -days 365 -subj /CN=localhost
+/tmp/powpow_https_server cert.pem key.pem   # https://127.0.0.1:19443
+curl -k https://127.0.0.1:19443/hello
+```
+
+`c/examples/tcp_chat.c` is a multi-client broadcast chat on the raw TCP
+layer (counterpart of `examples/tcp_chat.nim`): build it the same way,
+run it, and connect from one or more terminals:
+
+```sh
+nc 127.0.0.1 19110
+```
+
+`c/examples/udp_echo.c` echoes UDP datagrams (counterpart of
+`examples/udp_echo.nim`) and has a `--client` ping mode:
+
+```sh
+/tmp/powpow_udp_echo            # server on 0.0.0.0:19111
+/tmp/powpow_udp_echo --client   # another terminal: sends one ping, prints the reply
+echo "hello udp" | nc -u -w1 127.0.0.1 19111
+```
+
+TLS note: with the default OpenSSL backend, TLS is POSIX-only in Nim
+powpow (Windows builds raise "TLS is not supported on Windows", surfaced
+here as an error status). Building the library with `--feature ntls`
+selects the pure-Nim TLS 1.3 backend instead, which needs no
+`libssl`/`libcrypto` link and works on Windows.
+
 ### Loop smoke test
 
 `c/tests/smoke.c` exercises the loop surface without networking: version
@@ -198,9 +237,12 @@ macOS, and Windows, compiles the headers as C11 and C++, runs the smoke
 test, serves real `curl` requests through the example, and audits exported
 symbols.
 
-## Out of scope in v1
+## Out of scope so far
 
-Additive future headers are planned for the rest of the Nim surface: raw
-TCP/UDP, WebSocket, HTTP/2, TLS configuration, streaming/SSE responses,
-threadpool, OS signals, and file watching. The asyncio/`Future` API cannot
-cross a C ABI and will stay Nim-only.
+Additive future headers are planned for the rest of the Nim surface:
+WebSocket, HTTP/2, streaming/SSE responses and graceful drain on the HTTP
+server, threadpool, OS signals, and file watching. TLS is exposed as
+contexts (server certificates from PEM files, client verification policy)
+for the HTTP server and raw TCP connections; ALPN, client certificates,
+and kTLS policy are not exposed yet. The asyncio/`Future` API cannot cross
+a C ABI and will stay Nim-only.

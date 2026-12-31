@@ -14,8 +14,10 @@
  * per-platform linker flags and the full threading/ownership rules.
  *
  * Start with powpow/loop.h (the reactor every callback runs on), then
- * powpow/http_server.h (the HTTP/1.1 server built on it). Everything shared
- * (status codes, string views, version, last error) lives in powpow/core.h.
+ * powpow/tcp.h / powpow/udp.h (raw transports) and powpow/http_server.h
+ * (the HTTP/1.1 server built on them, with TLS via powpow/tls.h). Everything
+ * shared (status codes, string views, version, last error) lives in
+ * powpow/core.h.
  */
 
 #ifndef POWPOW_H
@@ -23,6 +25,9 @@
 
 #include "powpow/core.h"
 #include "powpow/loop.h"
+#include "powpow/tls.h"
+#include "powpow/tcp.h"
+#include "powpow/udp.h"
 #include "powpow/http_server.h"
 
 #endif /* POWPOW_H */

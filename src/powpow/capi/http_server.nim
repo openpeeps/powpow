@@ -31,6 +31,7 @@ import ../loop as powloop
 import ../types
 import ./core
 import ./loop as capiloop
+import ./tls as powtls
 import ../proto/http as httpp
 import ../proto/httpserver as httpserver
 import std/httpcore except HttpMethod
@@ -44,6 +45,9 @@ type
     loop: powloop.Loop
     cb: PowpowHttpRequestHandler
     userdata: pointer
+    tlsCtx: powtls.PowpowTlsContextHandle
+      ## Attached TLS context wrapper (keeps the SslContext alive for as
+      ## long as the server handle lives; nil until set_tls_context).
 
   PowpowHttpRequestHandle = object
     ## Borrowed per-dispatch handle (stack object in the trampoline frame);
@@ -215,6 +219,33 @@ proc powpow_http_server_stop*(server: ptr PowpowHttpServerHandle): cint {.
     if server == nil:
       return powOk
     serverFromHandle(server).server.close()
+    return powOk
+  return powErrInternal
+
+proc powpow_http_server_set_tls_context*(
+    server: ptr PowpowHttpServerHandle;
+    ctx: ptr powtls.PowpowTlsContextHandle): cint {.exportc, cdecl, dynlib.} =
+  ## Attach (or detach, with NULL) a server TLS context (see http_server.h).
+  ffiGuard:
+    if server == nil:
+      return invalidArg("powpow_http_server_set_tls_context: server is NULL")
+    let wrapper = serverFromHandle(server)
+    # populatePools pre-creates one unbound TcpServer (fd < 0); only a bound
+    # listener means start() already ran and the context would come too late.
+    for ts in wrapper.server.tcpServers:
+      if ts.fd.int >= 0:
+        return invalidArg("powpow_http_server_set_tls_context: must be " &
+          "called before the first powpow_http_server_start")
+    if ctx == nil:
+      wrapper.tlsCtx = nil
+      wrapper.server.sslCtx = nil
+      return powOk
+    var tlsWrapper = cast[powtls.PowpowTlsContextHandle](cast[pointer](ctx))
+    if tlsWrapper == nil or tlsWrapper.ctx == nil:
+      return invalidArg("powpow_http_server_set_tls_context: ctx is NULL")
+    wrapper.tlsCtx = tlsWrapper
+    wrapper.server.sslCtx = tlsWrapper.ctx
+    wasMoved(tlsWrapper) # the field assignment above now owns the reference
     return powOk
   return powErrInternal
 
