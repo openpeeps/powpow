@@ -939,6 +939,13 @@ proc compress*(res: HttpResponse, body: seq[byte]) =
   res.compressArmed = true
   res.send(body)
 
+proc compressPtr*(res: HttpResponse, data: pointer, len: int) =
+  ## Zero-copy `compress` from a borrowed byte range (see `sendPtr`):
+  ## the bytes are read only for the duration of this call.
+  if res.sent: return
+  res.compressArmed = true
+  res.sendPtr(data, len)
+
 {.pop.}
 proc writeDisposition*(buf: ptr UncheckedArray[byte]; name: string; p: var int) {.inline.} =
   copyMem(addr buf[p], "Content-Disposition: attachment; filename=\"".cstring, 43); p += 43

@@ -171,6 +171,7 @@ curl http://127.0.0.1:19090/
 curl 'http://127.0.0.1:19090/hello?name=powpow'
 curl http://127.0.0.1:19090/api/echo -d 'Hello powpow!'
 curl -X DELETE http://127.0.0.1:19090/api/items/42
+curl --compressed http://127.0.0.1:19090/compressed   # gzip when accepted
 # stop with Ctrl+C (SIGTERM works too, shutdown is clean)
 ```
 
@@ -210,6 +211,26 @@ here as an error status). Building the library with `--feature ntls`
 selects the pure-Nim TLS 1.3 backend instead, which needs no
 `libssl`/`libcrypto` link and works on Windows.
 
+### Streaming (SSE/chunked) example
+
+`c/examples/sse_server.c` pushes Server-Sent Events from a loop timer long
+after the handler returned, and shows raw chunked writes with a trailer on
+`/chunked`. Build it with the same commands as above (swap the source
+path), then:
+
+```sh
+/tmp/powpow_sse_server                       # http://127.0.0.1:19007
+curl -N http://127.0.0.1:19007/events        # ticks 1..5, then a done event
+curl -i http://127.0.0.1:19007/chunked       # chunk1-chunk2 + X-Checksum trailer
+```
+
+Stream handles (`powpow_http_stream_t`) are owned by the caller and stay
+valid after the handler returns, until `powpow_http_stream_close` frees
+them. For graceful shutdown, `powpow_http_server_drain` closes listeners,
+lets in-flight requests and open streams finish, and fires its callback
+once the last session closes (schedule a short grace timer before stopping
+the loop; see the callback docs in `powpow/http_server.h`).
+
 ### Loop smoke test
 
 `c/tests/smoke.c` exercises the loop surface without networking: version
@@ -240,8 +261,8 @@ symbols.
 ## Out of scope so far
 
 Additive future headers are planned for the rest of the Nim surface:
-WebSocket, HTTP/2, streaming/SSE responses and graceful drain on the HTTP
-server, threadpool, OS signals, and file watching. TLS is exposed as
+WebSocket, HTTP/2, multipart/streaming request bodies, threadpool, OS
+signals, and file watching. TLS is exposed as
 contexts (server certificates from PEM files, client verification policy)
 for the HTTP server and raw TCP connections; ALPN, client certificates,
 and kTLS policy are not exposed yet. The asyncio/`Future` API cannot cross

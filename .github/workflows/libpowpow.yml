@@ -47,7 +47,7 @@ jobs:
           echo "auditing $lib"
           count=$(nm -g "$lib" 2>/dev/null | grep -c 'powpow_' || true)
           echo "powpow_* symbols: $count"
-          test "$count" -ge 68
+          test "$count" -ge 79
 
       - name: Compile and run smoke test
         if: runner.os != 'Windows'
@@ -85,6 +85,7 @@ jobs:
           sleep 2
           test "$(curl -s 'http://127.0.0.1:19090/hello?name=CI')" = "Hello, CI!"
           test "$(curl -s -X POST -d 'echo-body' http://127.0.0.1:19090/api/echo)" = "echo-body"
+          curl -s --compressed http://127.0.0.1:19090/compressed | grep -q 'powpow compresses this payload'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19090/nope)" = "404"
           kill -TERM $srv
           wait $srv
@@ -154,7 +155,20 @@ jobs:
           print('udp_echo ok')
           PYEOF
           kill -TERM $srv; wait $srv; trap - EXIT
-          cat https.log tcp.log udp.log
+
+          build_example bindings/c/examples/sse_server.c sse_server
+          ./sse_server > sse.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 1
+          curl -si http://127.0.0.1:19007/chunked > chunked.out
+          grep -q 'chunk1-chunk2' chunked.out
+          grep -q 'X-Checksum: ok' chunked.out
+          curl -sN --max-time 8 http://127.0.0.1:19007/events > sse.out
+          grep -q 'data: tick 1' sse.out
+          grep -q 'event: done' sse.out
+          kill -TERM $srv; wait $srv; trap - EXIT
+          cat https.log tcp.log udp.log sse.log
 
       - name: List artifacts (Windows build check)
         if: runner.os == 'Windows'

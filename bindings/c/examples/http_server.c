@@ -116,6 +116,21 @@ static void on_request(powpow_http_request_t *req,
     } else {
       powpow_http_response_send_text(res, "Hello, World!");
     }
+  } else if (method == POWPOW_HTTP_METHOD_GET && view_eq(path, "/compressed")) {
+    /* >1 KiB of compressible text so the gzip path actually engages;
+     * curl --compressed shows the decoded body, curl -i the encoding. */
+    char body[2048];
+    const char *piece = "powpow compresses this payload. ";
+    size_t piece_len = strlen(piece);
+    size_t pos = 0;
+    while (pos + piece_len <= sizeof body) {
+      memcpy(body + pos, piece, piece_len);
+      pos += piece_len;
+    }
+    powpow_http_response_status(res, POWPOW_HTTP_OK);
+    powpow_http_response_header(res, POWPOW_STRING_LITERAL("Content-Type"),
+                                POWPOW_STRING_LITERAL("text/plain; charset=utf-8"));
+    powpow_http_response_compress(res, (const uint8_t *)body, pos);
   } else if (method == POWPOW_HTTP_METHOD_POST && view_eq(path, "/api/echo")) {
     powpow_string_t body = {0};
     powpow_string_t content_type = {0};

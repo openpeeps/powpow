@@ -30,9 +30,11 @@
  *     use-after-recycle. Copy bytes out with powpow_buffer_from_bytes() (or
  *     your own memcpy) if you need them longer.
  *   - The handler must send exactly one response (one of the
- *     powpow_http_response_send* functions) before returning. If it returns
- *     without sending, libpowpow answers 500 on its behalf so the client is
- *     not left hanging.
+ *     powpow_http_response_send* functions, or start a stream with
+ *     powpow_http_response_start_chunked/start_sse) before returning. If it
+ *     returns without sending, libpowpow answers 500 on its behalf so the
+ *     client is not left hanging. Stream handles returned by start_* stay
+ *     valid after the handler returns; see the streaming section below.
  *   - String arguments to response functions are copied synchronously, so
  *     the caller may reuse its buffers as soon as the call returns.
  *
@@ -57,6 +59,13 @@ extern "C" {
 typedef struct powpow_http_server powpow_http_server_t;
 typedef struct powpow_http_request powpow_http_request_t;
 typedef struct powpow_http_response powpow_http_response_t;
+typedef struct powpow_http_stream powpow_http_stream_t;
+
+/* One HTTP header/trailer line as borrowed string views. */
+typedef struct powpow_http_header_pair {
+  powpow_string_t name;
+  powpow_string_t value;
+} powpow_http_header_pair_t;
 
 /*
  * HTTP methods, mirroring the wire tokens of RFC 9110 (and the extra verbs
@@ -161,6 +170,14 @@ typedef void (*powpow_http_request_handler)(powpow_http_request_t *req,
                                             void *userdata);
 
 /*
+ * Fired once on the loop thread when a drain (powpow_http_server_drain)
+ * has emptied the server. Teardown writes may still be flushing at that
+ * point: do not stop the loop inside this callback, or the flush can be
+ * truncated. Schedule a short grace timer and stop from there instead.
+ */
+typedef void (*powpow_http_drained_callback)(void *userdata);
+
+/*
  * Create a server bound to `loop`, which stays owned by the caller and must
  * outlive the server. `options` may be NULL for the defaults. Release the
  * handle with powpow_http_server_destroy() (which does not stop or destroy
@@ -186,6 +203,21 @@ POWPOW_API powpow_status_t powpow_http_server_destroy(powpow_http_server_t *serv
  * can be started again with powpow_http_server_start().
  */
 POWPOW_API powpow_status_t powpow_http_server_stop(powpow_http_server_t *server);
+
+/*
+ * Graceful shutdown: close listeners (no new connections), shut idle
+ * keep-alive sessions now, and let in-flight requests and open streams run
+ * to completion. `on_drained` (may be NULL) fires once on the loop thread
+ * when the last session closes; `timeout_ms` (0 = no deadline) force-closes
+ * whatever remains. Safe to call from any loop callback; calling it again
+ * while draining only attaches a missing callback. See the callback
+ * typedef for the teardown-flush warning.
+ */
+POWPOW_API powpow_status_t powpow_http_server_drain(
+  powpow_http_server_t *server,
+  int32_t timeout_ms,
+  powpow_http_drained_callback on_drained,
+  void *userdata);
 
 /*
  * Attach a server TLS context (creator: powpow_tls_server_context_create)
@@ -351,6 +383,20 @@ POWPOW_API powpow_status_t powpow_http_response_send_text(
   const char *text);
 
 /*
+ * Compressing send (gzip when the client accepts it and the body is worth
+ * compressing; plain otherwise). Same borrowing rules as send.
+ */
+POWPOW_API powpow_status_t powpow_http_response_compress(
+  powpow_http_response_t *res,
+  const uint8_t *data,
+  size_t len);
+
+/* Compressing send of a NUL terminated string. */
+POWPOW_API powpow_status_t powpow_http_response_compress_text(
+  powpow_http_response_t *res,
+  const char *text);
+
+/*
  * Send a plain-text error response and close the connection. `message`
  * (a borrowed view, may be empty) becomes the body; empty means the
  * standard reason phrase for `status_code`.
@@ -368,6 +414,78 @@ POWPOW_API powpow_status_t powpow_http_response_send_error(
 POWPOW_API powpow_status_t powpow_http_response_send_file(
   powpow_http_response_t *res,
   const char *path);
+
+/* ── Streaming responses (chunked transfer encoding / SSE) ──────────────────
+ * Starting a stream sends the response headers immediately (status and any
+ * headers set beforehand are honoured) and marks the response sent: no
+ * further response send* call may be made. The returned stream handle is
+ * owned by the caller and stays valid after the handler returns, so it can
+ * be driven from loop timers and other callbacks, until it is closed with
+ * powpow_http_stream_close() (which frees the handle) or the peer goes away
+ * (powpow_http_stream_is_closed() then reports 1; still close it to free).
+ * All writes happen on the loop thread. Byte ranges are borrowed for the
+ * duration of each write call only.
+ */
+
+/*
+ * Start a chunked response with the given Content-Type (borrowed view).
+ * On success *out_stream owns the stream handle.
+ */
+POWPOW_API powpow_status_t powpow_http_response_start_chunked(
+  powpow_http_response_t *res,
+  powpow_string_t content_type,
+  powpow_http_stream_t **out_stream);
+
+/* Start a `text/event-stream` response (see above). */
+POWPOW_API powpow_status_t powpow_http_response_start_sse(
+  powpow_http_response_t *res,
+  powpow_http_stream_t **out_stream);
+
+/* Write one raw chunk. Empty writes are skipped. */
+POWPOW_API powpow_status_t powpow_http_stream_write(
+  powpow_http_stream_t *stream,
+  const uint8_t *data,
+  size_t len);
+
+/* Write one raw chunk from a NUL terminated string. */
+POWPOW_API powpow_status_t powpow_http_stream_write_text(
+  powpow_http_stream_t *stream,
+  const char *text);
+
+/*
+ * Send one Server-Sent Event. `event` and `id` may be empty (NULL data or
+ * zero len); `retry_ms` adds an SSE retry field when greater than 0.
+ * All byte ranges are borrowed views.
+ */
+POWPOW_API powpow_status_t powpow_http_stream_send_event(
+  powpow_http_stream_t *stream,
+  const uint8_t *data,
+  size_t len,
+  powpow_string_t event,
+  powpow_string_t id,
+  int32_t retry_ms);
+
+/*
+ * Send an SSE comment/heartbeat (`: comment`): no event is dispatched.
+ * Call more often than the read timeout when events are sparse.
+ */
+POWPOW_API powpow_status_t powpow_http_stream_send_comment(
+  powpow_http_stream_t *stream,
+  powpow_string_t comment);
+
+/* 1 once the stream was closed or the connection died, else 0. NULL is 1. */
+POWPOW_API int32_t powpow_http_stream_is_closed(powpow_http_stream_t *stream);
+
+/*
+ * Terminate the stream (zero chunk plus optional trailers; trailers are
+ * borrowed views copied for the call) and free the handle. Idempotent in
+ * effect but the handle must not be used (or closed again) afterwards:
+ * NULL is accepted and does nothing, like the other destroy functions.
+ */
+POWPOW_API powpow_status_t powpow_http_stream_close(
+  powpow_http_stream_t *stream,
+  const powpow_http_header_pair_t *trailers,
+  size_t trailer_count);
 
 #if defined(__cplusplus)
 }

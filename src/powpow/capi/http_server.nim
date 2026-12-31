@@ -48,6 +48,8 @@ type
     tlsCtx: powtls.PowpowTlsContextHandle
       ## Attached TLS context wrapper (keeps the SslContext alive for as
       ## long as the server handle lives; nil until set_tls_context).
+    drainBox: DrainBox
+      ## Pending drain callback record, dropped after it fires.
 
   PowpowHttpRequestHandle = object
     ## Borrowed per-dispatch handle (stack object in the trampoline frame);
@@ -79,6 +81,22 @@ type
     compressMinLen*: cint
     compressLevel*: cint
     proxyProtocol*: cint
+
+  PowpowHttpStreamHandle = ref object
+    ## Owned streaming response handle, rooted in core's registry from
+    ## start_chunked/start_sse until powpow_http_stream_close.
+    stream: httpserver.SseStream
+
+  PowpowHttpHeaderPair* = object
+    ## `powpow_http_header_pair_t` in C: borrowed name/value views.
+    name*: PowpowString
+    value*: PowpowString
+
+  DrainBox = ref object
+    cb: PowpowHttpDrainedCallback
+    userdata: pointer
+
+  PowpowHttpDrainedCallback* = proc(userdata: pointer) {.cdecl.}
 
   PowpowHttpRequestHandler* = proc(req: ptr PowpowHttpRequestHandle;
                                    res: ptr PowpowHttpResponseHandle;
@@ -219,6 +237,37 @@ proc powpow_http_server_stop*(server: ptr PowpowHttpServerHandle): cint {.
     if server == nil:
       return powOk
     serverFromHandle(server).server.close()
+    return powOk
+  return powErrInternal
+
+proc powpow_http_server_drain*(server: ptr PowpowHttpServerHandle;
+                               timeoutMs: cint;
+                               onDrained: PowpowHttpDrainedCallback;
+                               userdata: pointer): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Graceful shutdown (see http_server.h).
+  ffiGuard:
+    if server == nil:
+      return invalidArg("powpow_http_server_drain: server is NULL")
+    if timeoutMs < 0:
+      return invalidArg("powpow_http_server_drain: timeout_ms must be >= 0")
+    let wrapper = serverFromHandle(server)
+    if onDrained == nil:
+      wrapper.drainBox = nil
+      wrapper.server.drain(int(timeoutMs), nil)
+      return powOk
+    let box = DrainBox(cb: onDrained, userdata: userdata)
+    wrapper.drainBox = box
+    let captured = wrapper
+    wrapper.server.drain(int(timeoutMs), proc() {.gcsafe.} =
+      {.cast(gcsafe).}:
+        try:
+          box.cb(box.userdata)
+        except CatchableError as e:
+          setLastError(e.msg)
+        except Defect as e:
+          setLastError(e.msg)
+        captured.drainBox = nil)
     return powOk
   return powErrInternal
 
@@ -621,3 +670,217 @@ proc powpow_http_response_send_file*(res: ptr PowpowHttpResponseHandle;
     h.sent = true
     return powOk
   return powErrInternal
+
+proc powpow_http_response_compress*(res: ptr PowpowHttpResponseHandle;
+                                    data: ptr uint8; len: csize_t): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Compressing send of body bytes (see http_server.h).
+  ffiGuard:
+    let h = resFromHandle(res)
+    if h == nil:
+      return invalidArg("powpow_http_response_compress: res is NULL")
+    if len > 0 and data == nil:
+      return invalidArg("powpow_http_response_compress: data is NULL but len > 0")
+    if len > csize_t(int.high):
+      return invalidArg("powpow_http_response_compress: len too large")
+    h.res.compressPtr(cast[pointer](data), int(len))
+    h.sent = true
+    return powOk
+  return powErrInternal
+
+proc powpow_http_response_compress_text*(res: ptr PowpowHttpResponseHandle;
+                                         text: cstring): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Compressing send of a NUL terminated string (see http_server.h).
+  ffiGuard:
+    let h = resFromHandle(res)
+    if h == nil:
+      return invalidArg("powpow_http_response_compress_text: res is NULL")
+    if text == nil:
+      return invalidArg("powpow_http_response_compress_text: text is NULL")
+    h.res.compressPtr(cast[pointer](text), int(strLen(text)))
+    h.sent = true
+    return powOk
+  return powErrInternal
+
+# ── Streaming responses ──────────────────────────────────────────────────────
+
+proc streamFromHandle(h: ptr PowpowHttpStreamHandle): httpserver.SseStream {.inline.} =
+  if h == nil:
+    return nil
+  var tmp = cast[PowpowHttpStreamHandle](cast[pointer](h))
+  result = tmp.stream
+  wasMoved(tmp)
+
+proc registerStream(stream: httpserver.SseStream;
+                    outStream: ptr ptr PowpowHttpStreamHandle) {.inline.} =
+  let wrapper = PowpowHttpStreamHandle(stream: stream)
+  let handle = cast[ptr PowpowHttpStreamHandle](wrapper)
+  var rootCast = cast[ref RootObj](cast[pointer](wrapper))
+  registerHandle(cast[pointer](handle), rootCast)
+  wasMoved(rootCast)
+  outStream[] = handle
+
+proc powpow_http_response_start_chunked*(res: ptr PowpowHttpResponseHandle;
+                                         contentType: PowpowString;
+                                         outStream: ptr ptr PowpowHttpStreamHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Start a chunked response (see http_server.h).
+  ffiGuard:
+    let h = resFromHandle(res)
+    if h == nil:
+      return invalidArg("powpow_http_response_start_chunked: res is NULL")
+    if outStream == nil:
+      return invalidArg("powpow_http_response_start_chunked: out_stream is NULL")
+    outStream[] = nil
+    if h.sent:
+      return invalidArg("powpow_http_response_start_chunked: response already sent")
+    let ct = bytesToString(cast[pointer](contentType.data), contentType.len)
+    let stream = h.res.startChunked(ct)
+    if stream == nil:
+      return invalidArg("powpow_http_response_start_chunked: response already sent")
+    h.sent = true
+    registerStream(stream, outStream)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_response_start_sse*(res: ptr PowpowHttpResponseHandle;
+                                     outStream: ptr ptr PowpowHttpStreamHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Start an SSE response (see http_server.h).
+  ffiGuard:
+    let h = resFromHandle(res)
+    if h == nil:
+      return invalidArg("powpow_http_response_start_sse: res is NULL")
+    if outStream == nil:
+      return invalidArg("powpow_http_response_start_sse: out_stream is NULL")
+    outStream[] = nil
+    if h.sent:
+      return invalidArg("powpow_http_response_start_sse: response already sent")
+    let stream = h.res.startSse()
+    if stream == nil:
+      return invalidArg("powpow_http_response_start_sse: response already sent")
+    h.sent = true
+    registerStream(stream, outStream)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_stream_write*(stream: ptr PowpowHttpStreamHandle;
+                               data: ptr uint8; len: csize_t): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Write one raw chunk (see http_server.h).
+  ffiGuard:
+    let s = streamFromHandle(stream)
+    if s == nil:
+      return invalidArg("powpow_http_stream_write: stream is NULL")
+    if len > 0 and data == nil:
+      return invalidArg("powpow_http_stream_write: data is NULL but len > 0")
+    if len > csize_t(int.high):
+      return invalidArg("powpow_http_stream_write: len too large")
+    if len > 0:
+      s.writeChunk(cast[ptr UncheckedArray[byte]](data).toOpenArray(
+        0, int(len) - 1))
+    return powOk
+  return powErrInternal
+
+proc powpow_http_stream_write_text*(stream: ptr PowpowHttpStreamHandle;
+                                    text: cstring): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Write one raw chunk from a NUL terminated string (see http_server.h).
+  ffiGuard:
+    let s = streamFromHandle(stream)
+    if s == nil:
+      return invalidArg("powpow_http_stream_write_text: stream is NULL")
+    if text == nil:
+      return invalidArg("powpow_http_stream_write_text: text is NULL")
+    let n = strLen(text)
+    if n > 0:
+      s.writeChunk(cast[ptr UncheckedArray[byte]](
+        cast[pointer](text)).toOpenArray(0, int(n) - 1))
+    return powOk
+  return powErrInternal
+
+proc powpow_http_stream_send_event*(stream: ptr PowpowHttpStreamHandle;
+                                    data: ptr uint8; len: csize_t;
+                                    event: PowpowString; id: PowpowString;
+                                    retryMs: cint): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Send one SSE event (see http_server.h).
+  ffiGuard:
+    let s = streamFromHandle(stream)
+    if s == nil:
+      return invalidArg("powpow_http_stream_send_event: stream is NULL")
+    if len > 0 and data == nil:
+      return invalidArg("powpow_http_stream_send_event: data is NULL but len > 0")
+    if len > csize_t(int.high):
+      return invalidArg("powpow_http_stream_send_event: len too large")
+    let eventStr = bytesToString(cast[pointer](event.data), event.len)
+    let idStr = bytesToString(cast[pointer](id.data), id.len)
+    if len > 0:
+      s.sendEvent(cast[ptr UncheckedArray[byte]](data).toOpenArray(
+        0, int(len) - 1), eventStr, idStr, int(retryMs))
+    else:
+      s.sendEvent(newSeq[byte](0), eventStr, idStr, int(retryMs))
+    return powOk
+  return powErrInternal
+
+proc powpow_http_stream_send_comment*(stream: ptr PowpowHttpStreamHandle;
+                                      comment: PowpowString): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Send an SSE comment/heartbeat (see http_server.h).
+  ffiGuard:
+    let s = streamFromHandle(stream)
+    if s == nil:
+      return invalidArg("powpow_http_stream_send_comment: stream is NULL")
+    let commentStr = bytesToString(cast[pointer](comment.data), comment.len)
+    s.sendComment(commentStr)
+    return powOk
+  return powErrInternal
+
+proc powpow_http_stream_is_closed*(stream: ptr PowpowHttpStreamHandle): cint {.
+  exportc, cdecl, dynlib.} =
+  ## 1 once closed or the connection died, else 0 (see http_server.h).
+  ensureInit()
+  if stream == nil:
+    return cint(1)
+  try:
+    let s = streamFromHandle(stream)
+    result = cint(s.isClosed())
+  except CatchableError:
+    result = cint(1)
+  except Defect:
+    result = cint(1)
+
+proc powpow_http_stream_close*(stream: ptr PowpowHttpStreamHandle;
+                               trailers: ptr PowpowHttpHeaderPair;
+                               trailerCount: csize_t): cint {.
+  exportc, cdecl, dynlib.} =
+  ## Terminate the stream and free the handle (see http_server.h).
+  ensureInit()
+  if stream == nil:
+    return powOk
+  if trailerCount > 0 and trailers == nil:
+    return invalidArg("powpow_http_stream_close: trailers is NULL but count > 0")
+  try:
+    var trailerSeq: seq[(string, string)]
+    if trailerCount > 0:
+      let pairs = cast[ptr UncheckedArray[PowpowHttpHeaderPair]](trailers)
+      trailerSeq = newSeq[(string, string)](int(trailerCount))
+      for i in 0 ..< int(trailerCount):
+        trailerSeq[i] = (
+          bytesToString(cast[pointer](pairs[i].name.data), pairs[i].name.len),
+          bytesToString(cast[pointer](pairs[i].value.data),
+                        pairs[i].value.len))
+    var root = unregisterHandle(cast[pointer](stream))
+    if root == nil:
+      return invalidArg("powpow_http_stream_close: unknown stream handle")
+    var wrapper = cast[PowpowHttpStreamHandle](cast[pointer](root))
+    wasMoved(root)
+    wrapper.stream.close(trailerSeq)
+    return powOk
+  except CatchableError as e:
+    setLastError(e.msg)
+    return powErrInternal
+  except Defect as e:
+    setLastError(e.msg)
+    return powErrInternal
