@@ -70,6 +70,13 @@ type
   PowpowTcpErrorCallback* = proc(message: ptr PowpowString;
                                  userdata: pointer) {.cdecl.}
 
+var
+  serverRegistry: HandleRegistry[PowpowTcpServerHandle]
+  sessionRegistry: HandleRegistry[PowpowTcpClientSession]
+
+initRegistry(serverRegistry)
+initRegistry(sessionRegistry)
+
 proc invalidArg(msg: string): cint {.inline.} =
   setLastError(msg)
   powErrInvalidArg
@@ -190,9 +197,7 @@ proc powpow_tcp_server_create*(loopH: ptr capiloop.PowpowLoopHandle;
     if options != nil:
       wrapper.server.maxConnections = int(options.maxConnections)
     let handle = cast[ptr PowpowTcpServerHandle](wrapper)
-    var rootCast = cast[ref RootObj](cast[pointer](wrapper))
-    registerHandle(cast[pointer](handle), rootCast)
-    wasMoved(rootCast)
+    registryRegister(serverRegistry, wrapper)
     outServer[] = handle
     return powOk
   return powErrInternal
@@ -237,11 +242,9 @@ proc powpow_tcp_server_destroy*(server: ptr PowpowTcpServerHandle): cint {.
   if server == nil:
     return powOk
   try:
-    var root = unregisterHandle(cast[pointer](server))
-    if root == nil:
+    let wrapper = registryUnregister(serverRegistry, cast[pointer](server))
+    if wrapper == nil:
       return invalidArg("powpow_tcp_server_destroy: unknown server handle")
-    var wrapper = cast[PowpowTcpServerHandle](cast[pointer](root))
-    wasMoved(root)
     wrapper.server.close()
     return powOk
   except CatchableError as e:
@@ -276,9 +279,7 @@ proc powpow_tcp_connect*(loopH: ptr capiloop.PowpowLoopHandle;
       loop: lp, connHandle: nil, onConnect: onConnect, onData: onData,
       onClose: onClose, onError: onError, userdata: userdata)
     let sessionPtr = cast[pointer](session)
-    var rootCast = cast[ref RootObj](sessionPtr)
-    registerHandle(sessionPtr, rootCast)
-    wasMoved(rootCast)
+    registryRegister(sessionRegistry, session)
     tcpm.connect(lp, $address, int(port),
       proc(conn: tcpm.Connection) =
         let ch = PowpowTcpConnectionHandle(conn: conn)
@@ -293,7 +294,7 @@ proc powpow_tcp_connect*(loopH: ptr capiloop.PowpowLoopHandle;
         if ch != nil:
           callClose(session.onClose, ch, session.userdata)
         session.connHandle = nil
-        discard unregisterHandle(sessionPtr),
+        discard registryUnregister(sessionRegistry, sessionPtr),
       proc(err: string) =
         if session.onError != nil:
           try:
@@ -307,7 +308,7 @@ proc powpow_tcp_connect*(loopH: ptr capiloop.PowpowLoopHandle;
             setLastError(e.msg)
           except Defect as e:
             setLastError(e.msg)
-        discard unregisterHandle(sessionPtr))
+        discard registryUnregister(sessionRegistry, sessionPtr))
     return powOk
   return powErrInternal
 

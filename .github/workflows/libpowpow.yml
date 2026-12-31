@@ -47,7 +47,7 @@ jobs:
           echo "auditing $lib"
           count=$(nm -g "$lib" 2>/dev/null | grep -c 'powpow_' || true)
           echo "powpow_* symbols: $count"
-          test "$count" -ge 79
+          test "$count" -ge 111
 
       - name: Compile and run smoke test
         if: runner.os != 'Windows'
@@ -61,7 +61,7 @@ jobs:
           else
             cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
               bindings/c/tests/smoke.c dist/lib/libpowpow.a \
-              -lssl -lcrypto -lpthread -ldl -lm -o smoke_test
+              -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o smoke_test
           fi
           ./smoke_test
 
@@ -77,7 +77,7 @@ jobs:
           else
             cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
               bindings/c/examples/http_server.c dist/lib/libpowpow.a \
-              -lssl -lcrypto -lpthread -ldl -lm -o example_server
+              -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o example_server
           fi
           ./example_server > example.log 2>&1 &
           srv=$!
@@ -103,7 +103,7 @@ jobs:
                 "$1" -L dist/lib -lpowpow -Wl,-rpath,"$PWD/dist/lib" -o "$2"
             else
               cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
-                "$1" dist/lib/libpowpow.a -lssl -lcrypto -lpthread -ldl -lm -o "$2"
+                "$1" dist/lib/libpowpow.a -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o "$2"
             fi
           }
           openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem \
@@ -169,6 +169,71 @@ jobs:
           grep -q 'event: done' sse.out
           kill -TERM $srv; wait $srv; trap - EXIT
           cat https.log tcp.log udp.log sse.log
+
+      - name: WebSocket examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          build_example() {
+            if [ "${{ matrix.kind }}" = "dynamic" ]; then
+              cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+                "$1" -L dist/lib -lpowpow -Wl,-rpath,"$PWD/dist/lib" -o "$2"
+            else
+              cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+                "$1" dist/lib/libpowpow.a -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o "$2"
+            fi
+          }
+          build_example bindings/c/examples/ws_server.c ws_server
+          build_example bindings/c/examples/ws_upgrade_server.c ws_upgrade_server
+          build_example bindings/c/examples/ws_client.c ws_client
+
+          ./ws_server > ws_server.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 1
+          timeout 15 ./ws_client | grep -q 'WS_CLIENT_OK'
+          kill -TERM $srv; wait $srv; trap - EXIT
+
+          ./ws_upgrade_server > ws_upgrade.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 1
+          curl -sf http://127.0.0.1:19000/time > /dev/null
+          timeout 15 ./ws_client 127.0.0.1 19000 /ws | grep -q 'WS_CLIENT_OK'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19000/ws)" = "400"
+          kill -TERM $srv; wait $srv; trap - EXIT
+          cat ws_server.log ws_upgrade.log
+
+      - name: Utility examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          build_example() {
+            if [ "${{ matrix.kind }}" = "dynamic" ]; then
+              cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+                "$1" -L dist/lib -lpowpow -Wl,-rpath,"$PWD/dist/lib" -o "$2"
+            else
+              cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+                "$1" dist/lib/libpowpow.a -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o "$2"
+            fi
+          }
+          build_example bindings/c/examples/threadpool.c threadpool_ex
+          timeout 30 ./threadpool_ex | grep -q 'THREADPOOL_OK'
+          build_example bindings/c/examples/signal_bus.c signal_bus
+          timeout 15 ./signal_bus | grep -q 'SIGNAL_BUS_OK'
+          build_example bindings/c/examples/os_signal.c os_signal
+          ./os_signal > os_signal.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 1
+          kill -TERM $srv
+          wait $srv
+          trap - EXIT
+          grep -q 'OS_SIGNAL_OK' os_signal.log
+          build_example bindings/c/examples/fswatch.c fswatch_ex
+          timeout 20 ./fswatch_ex /tmp/powpow-ci-fswatch.txt | grep -q 'FSWATCH_OK'
 
       - name: List artifacts (Windows build check)
         if: runner.os == 'Windows'

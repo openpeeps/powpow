@@ -26,6 +26,9 @@ type
     ## Opaque context handle handed to C. Rooted in core's registry.
     ctx*: tlsmod.SslContext
 
+var contextRegistry: HandleRegistry[PowpowTlsContextHandle]
+initRegistry(contextRegistry)
+
 proc invalidArg(msg: string): cint {.inline.} =
   setLastError(msg)
   powErrInvalidArg
@@ -55,9 +58,7 @@ proc powpow_tls_server_context_create*(certFile: cstring; keyFile: cstring;
     let wrapper = PowpowTlsContextHandle(
       ctx: tlsmod.newServerTlsContext($certFile, $keyFile))
     let handle = cast[ptr PowpowTlsContextHandle](wrapper)
-    var rootCast = cast[ref RootObj](cast[pointer](wrapper))
-    registerHandle(cast[pointer](handle), rootCast)
-    wasMoved(rootCast)
+    registryRegister(contextRegistry, wrapper)
     outContext[] = handle
     return powOk
   return powErrInternal
@@ -74,9 +75,7 @@ proc powpow_tls_client_context_create*(verifyPeer: cint;
     let wrapper = PowpowTlsContextHandle(
       ctx: tlsmod.newClientTlsContext(verifyPeer = verifyPeer != 0))
     let handle = cast[ptr PowpowTlsContextHandle](wrapper)
-    var rootCast = cast[ref RootObj](cast[pointer](wrapper))
-    registerHandle(cast[pointer](handle), rootCast)
-    wasMoved(rootCast)
+    registryRegister(contextRegistry, wrapper)
     outContext[] = handle
     return powOk
   return powErrInternal
@@ -89,11 +88,9 @@ proc powpow_tls_context_destroy*(ctx: ptr PowpowTlsContextHandle): cint {.
   if ctx == nil:
     return powOk
   try:
-    var root = unregisterHandle(cast[pointer](ctx))
-    if root == nil:
+    let wrapper = registryUnregister(contextRegistry, cast[pointer](ctx))
+    if wrapper == nil:
       return invalidArg("powpow_tls_context_destroy: unknown TLS context handle")
-    var wrapper = cast[PowpowTlsContextHandle](cast[pointer](root))
-    wasMoved(root)
     # Dropping the wrapper (and with it the SslContext ref) happens as this
     # proc returns. The OpenSSL backend keeps no Nim destructor for the
     # underlying SSL_CTX, so it lives until process exit there; the ntls

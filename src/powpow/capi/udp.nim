@@ -39,6 +39,9 @@ type
     userdata: pointer
     handle: PowpowUdpSocketHandle
 
+var socketRegistry: HandleRegistry[PowpowUdpSocketHandle]
+initRegistry(socketRegistry)
+
 proc invalidArg(msg: string): cint {.inline.} =
   setLastError(msg)
   powErrInvalidArg
@@ -71,11 +74,8 @@ proc makeOnData(box: UdpBox): udpm.OnUdpData {.inline.} =
 
 proc registerUdp(wrapper: PowpowUdpSocketHandle;
                  outSocket: ptr ptr PowpowUdpSocketHandle) {.inline.} =
-  let handle = cast[ptr PowpowUdpSocketHandle](wrapper)
-  var rootCast = cast[ref RootObj](cast[pointer](wrapper))
-  registerHandle(cast[pointer](handle), rootCast)
-  wasMoved(rootCast)
-  outSocket[] = handle
+  registryRegister(socketRegistry, wrapper)
+  outSocket[] = cast[ptr PowpowUdpSocketHandle](wrapper)
 
 proc sockFromHandle(h: ptr PowpowUdpSocketHandle): udpm.UdpSocket {.inline.} =
   if h == nil:
@@ -213,11 +213,9 @@ proc powpow_udp_socket_destroy*(sockH: ptr PowpowUdpSocketHandle): cint {.
   if sockH == nil:
     return powOk
   try:
-    var root = unregisterHandle(cast[pointer](sockH))
-    if root == nil:
+    let wrapper = registryUnregister(socketRegistry, cast[pointer](sockH))
+    if wrapper == nil:
       return invalidArg("powpow_udp_socket_destroy: unknown socket handle")
-    var wrapper = cast[PowpowUdpSocketHandle](cast[pointer](root))
-    wasMoved(root)
     wrapper.sock.close()
     return powOk
   except CatchableError as e:

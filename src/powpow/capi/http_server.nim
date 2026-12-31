@@ -39,7 +39,7 @@ import std/httpcore except HttpMethod
 export httpp.HttpRequest, httpserver.HttpResponse
 
 type
-  PowpowHttpServerHandle = ref object
+  PowpowHttpServerHandle* = ref object
     ## Opaque server handle owned by the host, rooted in core's registry.
     server: httpserver.HttpServer
     loop: powloop.Loop
@@ -51,12 +51,12 @@ type
     drainBox: DrainBox
       ## Pending drain callback record, dropped after it fires.
 
-  PowpowHttpRequestHandle = object
+  PowpowHttpRequestHandle* = object
     ## Borrowed per-dispatch handle (stack object in the trampoline frame);
     ## only valid inside the handler call.
     req: httpp.HttpRequest
 
-  PowpowHttpResponseHandle = object
+  PowpowHttpResponseHandle* = object
     ## Borrowed per-dispatch handle (stack object in the trampoline frame);
     ## `sent` is touched on the loop thread only (response calls and the
     ## trampoline both run there).
@@ -105,6 +105,13 @@ type
                                   name: ptr PowpowString;
                                   value: ptr PowpowString): cint {.cdecl.}
 
+var
+  serverRegistry: HandleRegistry[PowpowHttpServerHandle]
+  streamRegistry: HandleRegistry[PowpowHttpStreamHandle]
+
+initRegistry(serverRegistry)
+initRegistry(streamRegistry)
+
 proc invalidArg(msg: string): cint {.inline.} =
   setLastError(msg)
   powErrInvalidArg
@@ -128,6 +135,23 @@ proc resFromHandle(h: ptr PowpowHttpResponseHandle): ptr PowpowHttpResponseHandl
   # The handle is a plain stack object, so the C pointer converts directly;
   # field writes through it (e.g. `sent`) mutate the trampoline's object.
   h
+
+# Cross-module accessors for capi/ws.nim (HTTP-to-WebSocket upgrade). These
+# return borrowed Nim objects owned by the dispatch frame; callers must not
+# retain them past the handler call.
+proc httpRequestRef*(h: ptr PowpowHttpRequestHandle): httpp.HttpRequest {.inline.} =
+  reqFromHandle(h)
+
+proc httpResponseRef*(h: ptr PowpowHttpResponseHandle): httpserver.HttpResponse {.inline.} =
+  let p = resFromHandle(h)
+  if p == nil: nil else: p[].res
+
+proc httpServerRef*(h: ptr PowpowHttpServerHandle): httpserver.HttpServer {.inline.} =
+  if h == nil: nil else: serverFromHandle(h).server
+
+proc markHttpResponseSent*(h: ptr PowpowHttpResponseHandle) {.inline.} =
+  if h != nil:
+    h[].sent = true
 
 proc validStatusCode(code: uint16): bool {.inline.} =
   code >= 100 and code <= 599
@@ -201,9 +225,7 @@ proc powpow_http_server_create*(loopH: ptr capiloop.PowpowLoopHandle;
       server: httpserver.newHttpServer(lp, true, settings),
       loop: lp, cb: nil, userdata: nil)
     let handle = cast[ptr PowpowHttpServerHandle](wrapper)
-    var rootCast = cast[ref RootObj](cast[pointer](wrapper))
-    registerHandle(cast[pointer](handle), rootCast)
-    wasMoved(rootCast)
+    registryRegister(serverRegistry, wrapper)
     outServer[] = handle
     return powOk
   return powErrInternal
@@ -215,12 +237,9 @@ proc powpow_http_server_destroy*(server: ptr PowpowHttpServerHandle): cint {.
   if server == nil:
     return powOk
   try:
-    var root = unregisterHandle(cast[pointer](server))
-    if root == nil:
+    let wrapper = registryUnregister(serverRegistry, cast[pointer](server))
+    if wrapper == nil:
       return invalidArg("powpow_http_server_destroy: unknown server handle")
-    # Transfer registry ownership to `wrapper` (see loop.nim destroy).
-    var wrapper = cast[PowpowHttpServerHandle](cast[pointer](root))
-    wasMoved(root)
     wrapper.server.close()
     return powOk
   except CatchableError as e:
@@ -715,11 +734,8 @@ proc streamFromHandle(h: ptr PowpowHttpStreamHandle): httpserver.SseStream {.inl
 proc registerStream(stream: httpserver.SseStream;
                     outStream: ptr ptr PowpowHttpStreamHandle) {.inline.} =
   let wrapper = PowpowHttpStreamHandle(stream: stream)
-  let handle = cast[ptr PowpowHttpStreamHandle](wrapper)
-  var rootCast = cast[ref RootObj](cast[pointer](wrapper))
-  registerHandle(cast[pointer](handle), rootCast)
-  wasMoved(rootCast)
-  outStream[] = handle
+  registryRegister(streamRegistry, wrapper)
+  outStream[] = cast[ptr PowpowHttpStreamHandle](wrapper)
 
 proc powpow_http_response_start_chunked*(res: ptr PowpowHttpResponseHandle;
                                          contentType: PowpowString;
@@ -871,11 +887,9 @@ proc powpow_http_stream_close*(stream: ptr PowpowHttpStreamHandle;
           bytesToString(cast[pointer](pairs[i].name.data), pairs[i].name.len),
           bytesToString(cast[pointer](pairs[i].value.data),
                         pairs[i].value.len))
-    var root = unregisterHandle(cast[pointer](stream))
-    if root == nil:
+    let wrapper = registryUnregister(streamRegistry, cast[pointer](stream))
+    if wrapper == nil:
       return invalidArg("powpow_http_stream_close: unknown stream handle")
-    var wrapper = cast[PowpowHttpStreamHandle](cast[pointer](root))
-    wasMoved(root)
     wrapper.stream.close(trailerSeq)
     return powOk
   except CatchableError as e:

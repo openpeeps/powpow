@@ -59,6 +59,9 @@ type
     cb: PowpowLoopCallback
     userdata: pointer
 
+var loopRegistry: HandleRegistry[PowpowLoopHandle]
+initRegistry(loopRegistry)
+
 const
   evRead = 1'u32
   evWrite = 1'u32 shl 1
@@ -115,9 +118,7 @@ proc powpow_loop_create*(options: ptr PowpowLoopOptions;
         entries = int(options.entries)
     let wrapper = PowpowLoopHandle(loop: newLoop(entries))
     let handle = cast[ptr PowpowLoopHandle](wrapper)
-    var rootCast = cast[ref RootObj](cast[pointer](wrapper))
-    registerHandle(cast[pointer](handle), rootCast)
-    wasMoved(rootCast)
+    registryRegister(loopRegistry, wrapper)
     outLoop[] = handle
     return powOk
   return powErrInternal
@@ -129,15 +130,9 @@ proc powpow_loop_destroy*(loop: ptr PowpowLoopHandle): cint {.
   if loop == nil:
     return powOk
   try:
-    var root = unregisterHandle(cast[pointer](loop))
-    if root == nil:
+    let wrapper = registryUnregister(loopRegistry, cast[pointer](loop))
+    if wrapper == nil:
       return invalidArg("powpow_loop_destroy: unknown loop handle")
-    # Ownership of the registry root transfers to `wrapper` without a
-    # refcount change (the cast does not inc), so mark `root` moved: both
-    # variables alive at scope exit would otherwise decrement twice and
-    # free the wrapper under itself.
-    var wrapper = cast[PowpowLoopHandle](cast[pointer](root))
-    wasMoved(root)
     wrapper.loop.close()
     return powOk
   except CatchableError as e:

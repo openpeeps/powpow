@@ -28,6 +28,10 @@
 #include "powpow/tls.h"
 #include "powpow/tcp.h"
 #include "powpow/udp.h"
+#include "powpow/ws.h"
+#include "powpow/threadpool.h"
+#include "powpow/signal.h"
+#include "powpow/fswatch.h"
 #include "powpow/http_server.h"
 
 #endif /* POWPOW_H */

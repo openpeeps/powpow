@@ -15,10 +15,12 @@ Include `powpow.h` for everything, or include the per-module headers
 directly: `powpow/core.h` (status codes, strings, version, errors),
 `powpow/loop.h` (event loop, timers, fd watching), `powpow/tls.h` (TLS
 contexts), `powpow/tcp.h` (raw TCP servers and clients),
-`powpow/udp.h` (UDP sockets), and `powpow/http_server.h` (HTTP/1.1
-server). Each header documents ownership, lifetime, and thread-safety next
-to every function. This README covers the build and the cross-cutting rules
-only.
+`powpow/udp.h` (UDP sockets), `powpow/ws.h` (WebSocket servers and
+clients), `powpow/threadpool.h` (worker pool), `powpow/signal.h` (signal
+relay and OS signals), `powpow/fswatch.h` (file watching), and
+`powpow/http_server.h` (HTTP/1.1 server). Each header documents ownership,
+lifetime, and thread-safety next to every function. This README covers
+the build and the cross-cutting rules only.
 
 ## Building the library
 
@@ -56,7 +58,7 @@ call from your main thread before spawning workers.
 | Linux | dynamic | (none beyond the usual C runtime) |
 | Linux | static | `-lssl -lcrypto -lpthread -ldl -lm` |
 | macOS | dynamic | (none beyond the usual C runtime) |
-| macOS | static | `-lssl -lcrypto -lpthread -ldl -lm` |
+| macOS | static | `-lssl -lcrypto -lpthread -ldl -lm -framework Security` |
 | Windows (MinGW) | dynamic | `-lws2_32 -lmswsock` when linking the import lib directly |
 | Windows (MinGW) | static | `-lssl -lcrypto -lws2_32 -lmswsock -lpthread -ldl -lm` |
 
@@ -231,6 +233,44 @@ lets in-flight requests and open streams finish, and fires its callback
 once the last session closes (schedule a short grace timer before stopping
 the loop; see the callback docs in `powpow/http_server.h`).
 
+### WebSocket examples
+
+Three examples, all built with the same commands as above (swap the source
+path):
+
+- `c/examples/ws_server.c`: standalone WebSocket server on
+  `ws://127.0.0.1:19001` (counterpart of `examples/wsserver.nim`).
+- `c/examples/ws_upgrade_server.c`: HTTP routes plus a `/ws` endpoint
+  upgraded in place via `powpow_http_server_websocket_upgrade`
+  (counterpart of `examples/wsupgrade.nim`), on `http://127.0.0.1:19000`.
+- `c/examples/ws_client.c`: loop-owned client (`powpow_ws_connect`) that
+  sends one text message, prints the echo, and closes cleanly. Optional
+  arguments override host, port, and path:
+
+```sh
+/tmp/powpow_ws_server &
+/tmp/powpow_ws_client                          # ws://127.0.0.1:19001/
+/tmp/powpow_ws_upgrade_server &
+/tmp/powpow_ws_client 127.0.0.1 19000 /ws
+```
+
+For `wss://` targets, pass a client TLS context from
+`powpow_tls_client_context_create` to `powpow_ws_connect`.
+
+### Utility examples
+
+- `c/examples/threadpool.c`: CPU-bound jobs on worker threads with
+  results delivered on the pool dispatch thread (job returns a pointer,
+  the done callback owns and frees it).
+- `c/examples/signal_bus.c`: relay listeners (permanent, once-only, and
+  manually unlistened) driven by loop timers.
+- `c/examples/os_signal.c`: SIGTERM/SIGINT delivered through the loop
+  with no host signal handler; prints `OS_SIGNAL_OK` and exits 0.
+- `c/examples/fswatch.c`: watches one file and exits on the first
+  modification event (it appends to the file itself from a timer).
+
+All four build with the same commands as above (swap the source path).
+
 ### Loop smoke test
 
 `c/tests/smoke.c` exercises the loop surface without networking: version
@@ -261,8 +301,10 @@ symbols.
 ## Out of scope so far
 
 Additive future headers are planned for the rest of the Nim surface:
-WebSocket, HTTP/2, multipart/streaming request bodies, threadpool, OS
-signals, and file watching. TLS is exposed as
+HTTP/2 and multipart/streaming request bodies. WebSocket subprotocol
+negotiation, extra handshake headers, and the self-managed reconnecting
+client facade are not exposed yet, and the threadpool's private loop is
+not exposed either (submit/cancel/close only). TLS is exposed as
 contexts (server certificates from PEM files, client verification policy)
 for the HTTP server and raw TCP connections; ALPN, client certificates,
 and kTLS policy are not exposed yet. The asyncio/`Future` API cannot cross

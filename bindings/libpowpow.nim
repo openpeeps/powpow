@@ -27,4 +27,8 @@ import ../src/powpow/capi/loop
 import ../src/powpow/capi/tls
 import ../src/powpow/capi/tcp
 import ../src/powpow/capi/udp
+import ../src/powpow/capi/ws
+import ../src/powpow/capi/threadpool
+import ../src/powpow/capi/signal
+import ../src/powpow/capi/fswatch
 import ../src/powpow/capi/http_server

@@ -51,6 +51,7 @@
 #include "core.h"
 #include "loop.h"
 #include "tls.h"
+#include "ws.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -414,6 +415,28 @@ POWPOW_API powpow_status_t powpow_http_response_send_error(
 POWPOW_API powpow_status_t powpow_http_response_send_file(
   powpow_http_response_t *res,
   const char *path);
+
+/*
+ * Upgrade this HTTP connection to WebSocket (RFC 6455) and detach it from
+ * HTTP handling. Call from inside the request handler instead of sending a
+ * response. `max_frame_size` 0 means the library default (10 MiB).
+ *
+ * On success returns POWPOW_OK and *out_connection owns the connection
+ * handle (valid until its close callback). When the request is not a valid
+ * WebSocket upgrade, a 400 response has already been sent by the library:
+ * the return is still POWPOW_OK with *out_connection set to NULL, and the
+ * response counts as sent. Callbacks may be NULL individually.
+ */
+POWPOW_API powpow_status_t powpow_http_server_websocket_upgrade(
+  powpow_http_request_t *req,
+  powpow_http_response_t *res,
+  powpow_ws_open_callback on_open,
+  powpow_ws_message_callback on_message,
+  powpow_ws_close_callback on_close,
+  powpow_ws_error_callback on_error,
+  void *userdata,
+  int64_t max_frame_size,
+  powpow_ws_connection_t **out_connection);
 
 /* ── Streaming responses (chunked transfer encoding / SSE) ──────────────────
  * Starting a stream sends the response headers immediately (status and any

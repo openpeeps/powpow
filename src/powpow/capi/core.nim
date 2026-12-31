@@ -17,8 +17,8 @@
 ##   which converts failures to a `powpow_status_t` plus a thread-local
 ##   `powpow_last_error()` message.
 ## - Handles handed to C are opaque. Each owning wrapper is a Nim `ref`
-##   rooted in a global, lock-guarded registry (`registerHandle`), because a
-##   raw pointer cast alone would let the GC collect the object. destroy
+##   rooted in a per-module typed registry (`HandleRegistry` below), because
+##   a raw pointer cast alone would let the GC collect the object. destroy
 ##   removes the root first, closes the underlying object, and only then
 ##   lets the wrapper die on the destroying thread.
 ## - Borrowed string views point into storage owned by the underlying Nim
@@ -135,32 +135,41 @@ proc bytesToString*(data: pointer; len: csize_t): string {.inline.} =
   if len > 0:
     copyMem(addr result[0], data, int(len))
 
-# ── Handle registry (GC roots for opaque handles) ────────────────────────────
+# ── Handle registries (GC roots for opaque handles) ──────────────────────────
+#
+# Each CAPI module owns a registry of its concrete wrapper type. Entries are
+# stored as properly typed references (normal refcounting on add/remove);
+# the cast-borrowed `ref RootObj` storage used previously corrupted counts
+# because cast results do not inc the refcount, so destroying the stored
+# reference could decrement a count nobody owned (ORC rememberCycle crash
+# on the rejected-upgrade path, reproduced in isolation).
 
-var
-  regEntries: seq[tuple[handlePtr: pointer, obj: ref RootObj]]
-  regLock: Lock
+type
+  HandleRegistry*[T: ref object] = object
+    ## Lock-guarded list of live wrappers of one concrete handle type.
+    lock*: Lock
+    entries*: seq[T]
 
-initLock(regLock)
-nimInitState.store(2) # runs inside NimMain: marks the runtime initialized
+proc initRegistry*[T](r: var HandleRegistry[T]) {.inline.} =
+  ## Initialize a registry's lock. Call once at module load.
+  initLock(r.lock)
 
-proc registerHandle*(p: pointer; obj: ref RootObj) {.inline.} =
-  ## Root `obj` under handle pointer `p` so the GC cannot collect it while
-  ## host code holds `p`. Called once by each *_create export.
-  withLock(regLock):
-    regEntries.add((p, obj))
+proc registryRegister*[T](r: var HandleRegistry[T]; entry: T) {.inline.} =
+  ## Root `entry` until `registryUnregister` removes it. The seq add takes
+  ## a counted reference; callers drop their own afterwards.
+  withLock(r.lock):
+    r.entries.add(entry)
 
-proc unregisterHandle*(p: pointer): ref RootObj {.inline.} =
-  ## Remove and return the root registered for `p`, or nil when `p` is not a
-  ## live handle (already destroyed, or never registered). The caller keeps
-  ## the returned reference alive for the rest of its own scope.
+proc registryUnregister*[T](r: var HandleRegistry[T]; key: pointer): T {.inline.} =
+  ## Remove and return the entry whose object address is `key`, or nil when
+  ## no live handle matches (already destroyed, or never registered). The
+  ## returned reference is owned by the caller.
   result = nil
-  withLock(regLock):
-    for i in 0 ..< regEntries.len:
-      if regEntries[i].handlePtr == p:
-        result = regEntries[i].obj
-        regEntries[i] = regEntries[^1]
-        regEntries.setLen(regEntries.len - 1)
+  withLock(r.lock):
+    for i in 0 ..< r.entries.len:
+      if cast[pointer](r.entries[i]) == key:
+        result = r.entries[i]
+        r.entries.delete(i)
         break
 
 # ── Version and last-error exports ───────────────────────────────────────────
