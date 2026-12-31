@@ -1,0 +1,97 @@
+name: libpowpow
+on: [push, pull_request]
+jobs:
+  libpowpow:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+        kind: [dynamic, static]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: nimbase/setup-nim-action@main
+        with:
+          nim-version: stable
+
+      - name: Install dependencies
+        shell: bash
+        run: nimble install -Y
+
+      - name: Build libpowpow (${{ matrix.kind }})
+        shell: bash
+        run: sh scripts/build-lib.sh --${{ matrix.kind }}
+
+      - name: Header syntax checks (C11 and C++)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          printf '#include "powpow.h"\nint main(void) { return (int)powpow_version(); }\n' > hdr_check.c
+          cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include -fsyntax-only hdr_check.c
+          printf '#include "powpow.h"\nint main() { return (int)powpow_version(); }\n' > hdr_check.cpp
+          c++ -std=c++17 -Wall -Wextra -Wpedantic -I bindings/c/include -fsyntax-only hdr_check.cpp
+          cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include -fsyntax-only hdr_check.c
+
+      - name: Exported symbol audit (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          case "${{ matrix.kind }}" in
+            dynamic) lib=$(ls dist/lib/libpowpow.dylib dist/lib/libpowpow.so 2>/dev/null | head -1) ;;
+            static) lib=dist/lib/libpowpow.a ;;
+          esac
+          echo "auditing $lib"
+          count=$(nm -g "$lib" 2>/dev/null | grep -c 'powpow_' || true)
+          echo "powpow_* symbols: $count"
+          test "$count" -ge 46
+
+      - name: Compile and run smoke test
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          if [ "${{ matrix.kind }}" = "dynamic" ]; then
+            cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+              bindings/c/tests/smoke.c -L dist/lib -lpowpow \
+              -Wl,-rpath,"$PWD/dist/lib" -o smoke_test
+          else
+            cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+              bindings/c/tests/smoke.c dist/lib/libpowpow.a \
+              -lssl -lcrypto -lpthread -ldl -lm -o smoke_test
+          fi
+          ./smoke_test
+
+      - name: Example server end-to-end (curl)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          if [ "${{ matrix.kind }}" = "dynamic" ]; then
+            cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+              bindings/c/examples/http_server.c -L dist/lib -lpowpow \
+              -Wl,-rpath,"$PWD/dist/lib" -o example_server
+          else
+            cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+              bindings/c/examples/http_server.c dist/lib/libpowpow.a \
+              -lssl -lcrypto -lpthread -ldl -lm -o example_server
+          fi
+          ./example_server > example.log 2>&1 &
+          srv=$!
+          trap 'kill -TERM $srv 2>/dev/null || true' EXIT
+          sleep 2
+          test "$(curl -s 'http://127.0.0.1:19090/hello?name=CI')" = "Hello, CI!"
+          test "$(curl -s -X POST -d 'echo-body' http://127.0.0.1:19090/api/echo)" = "echo-body"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19090/nope)" = "404"
+          kill -TERM $srv
+          wait $srv
+          trap - EXIT
+          cat example.log
+
+      - name: List artifacts (Windows build check)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ls -la dist/lib/

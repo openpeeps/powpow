@@ -1,0 +1,206 @@
+# libpowpow: the powpow C ABI
+
+libpowpow exposes powpow (the Nim event notification library) as a static
+or dynamic C library, so other languages can embed its event loop and its
+HTTP/1.1 server without depending on Nim. The interface is the hand-written
+C header set in `c/include/`; the implementation lives in
+`src/powpow/capi/` and is compiled from `bindings/libpowpow.nim`.
+
+```c
+#include <powpow.h>
+```
+
+Include `powpow.h` for everything, or include the per-module headers
+directly: `powpow/core.h` (status codes, strings, version, errors),
+`powpow/loop.h` (event loop, timers, fd watching), and
+`powpow/http_server.h` (HTTP/1.1 server). Each header documents ownership,
+lifetime, and thread-safety next to every function. This README covers the
+build and the cross-cutting rules only.
+
+## Building the library
+
+```sh
+scripts/build-lib.sh --both        # dist/lib/libpowpow.{a,so|dylib}
+scripts/build-lib.sh --dynamic     # shared only
+scripts/build-lib.sh --static      # static only
+```
+
+On Windows use `scripts/build-lib.ps1` (produces `libpowpow.dll`,
+`libpowpow.dll.a`, and `libpowpow.a`). The scripts prefer `clue` when it is
+on `PATH` and fall back to plain `nim c`; both ultimately run
+`nim c --app:lib` / `--app:staticlib --threads:on -d:release --opt:speed`
+on `bindings/libpowpow.nim`. Nimble tasks `libPowpow` and `libPowpowStatic`
+run the same commands. Extra backend features pass through, for example:
+
+```sh
+scripts/build-lib.sh --static --feature ntls       # pure-Nim TLS, no OpenSSL link
+scripts/build-lib.sh --dynamic --feature io_uring  # Linux io_uring loop backend
+```
+
+## Linking a consumer
+
+Dynamic (default): compile with the headers and link `-lpowpow`. Define
+nothing extra; on Windows the headers expand to `dllimport` automatically.
+
+Static: define `POWPOW_STATIC` in your build (so the headers skip
+`dllimport`) and link `libpowpow.a` plus the platform libraries below.
+No explicit initialization call is needed: the first libpowpow call runs
+the Nim runtime initialization (`NimMain`) under the hood. Make that first
+call from your main thread before spawning workers.
+
+| Platform | target | extra link flags (beyond `-lpowpow` / `libpowpow.a`) |
+| --- | --- | --- |
+| Linux | dynamic | (none beyond the usual C runtime) |
+| Linux | static | `-lssl -lcrypto -lpthread -ldl -lm` |
+| macOS | dynamic | (none beyond the usual C runtime) |
+| macOS | static | `-lssl -lcrypto -lpthread -ldl -lm` |
+| Windows (MinGW) | dynamic | `-lws2_32 -lmswsock` when linking the import lib directly |
+| Windows (MinGW) | static | `-lssl -lcrypto -lws2_32 -lmswsock -lpthread -ldl -lm` |
+
+The OpenSSL requirement comes from powpow's default TLS backend. Building
+with `--feature ntls` removes the `libssl`/`libcrypto` link entirely (pure
+Nim TLS 1.3) at the cost of TLS 1.2 support; see the powpow README for the
+feature trade-offs. The io_uring backend (`--feature io_uring`, Linux)
+needs kernel 5.6 or newer and changes no consumer flags.
+
+## Ownership and lifetime rules
+
+Three kinds of strings/buffers exist; mixing them up is the main way to
+crash with this ABI:
+
+- **Borrowed views** (`powpow_string_t` results from accessors): point into
+  library-owned storage. Valid only until the end of the callback that
+  produced them (for request accessors) or the end of the call. Not NUL
+  terminated; `data` may be NULL when `len` is 0. Copy the bytes out
+  (`powpow_buffer_from_bytes` or your own `memcpy`) to keep them.
+- **Owned buffers** (`powpow_buffer_t` from `powpow_buffer_from_bytes`):
+  malloc copies made by the library. Release with `powpow_buffer_free`,
+  never with the host allocator's `free`. The call zeroes the struct, so a
+  second free is harmless.
+- **Caller strings** (`const char *` arguments like listen addresses and
+  file paths, and the byte ranges passed to `powpow_http_response_send`):
+  borrowed for the duration of the call only; libpowpow copies what it
+  needs synchronously.
+
+Request and response **handles are pool-backed and borrowed**: powpow
+recycles the underlying objects for the next request on a connection as
+soon as your handler returns. Never store a handle (or a view into it) past
+the handler invocation.
+
+Loop timers/interval ids and fd watcher registrations are owned by the
+loop. The `userdata` pointers you register with callbacks stay yours: keep
+the pointee alive until the callback fires or the registration is cancelled
+(timers), or until the callback has run (posted calls own their userdata
+from the moment `powpow_loop_post` succeeds).
+
+## Threading
+
+One thread runs the loop by calling `powpow_loop_run` (or hand-driving
+`powpow_loop_run_once`); every callback fires on that thread. The embedder
+owns that thread: Rust, Go, and Zig hosts typically spawn it themselves.
+
+Thread-safe from any thread: `powpow_loop_stop`, `powpow_loop_post`, and
+the error/version helpers (`powpow_last_error` is per-thread by design).
+
+Loop-thread only (or before the loop starts, or after it has returned):
+everything else, including timer management, `powpow_loop_defer`, fd
+watching, and `powpow_http_server_start`. Handles are created and destroyed
+on the host's main thread in the normal embedder flow; destroy a server
+before its loop, and destroy the loop only after its run thread has joined.
+`powpow_loop_destroy` closes any fds the loop is still watching, mirroring
+the Nim `Loop.close` semantics.
+
+## Errors
+
+Fallible calls return `powpow_status_t` (`POWPOW_OK` is 0). Nim exceptions
+never cross the ABI: failures are converted into a status code plus a
+message retrievable with `powpow_last_error()` on the same thread. The
+message pointer is invalidated by the next failing call on that thread.
+
+## Versioning
+
+`POWPOW_ABI_VERSION` is 1. Within one ABI version the surface is additive
+only: new functions, new enum values appended, and new fields appended to
+options structs (which record their compiled size in `struct_size` so old
+callers keep working). `powpow_version()` returns the packed library
+version (`0.3.0` today) for runtime checks against the headers you
+compiled with.
+
+## Examples and tests
+
+### HTTP server example
+
+`c/examples/http_server.c` is a runnable HTTP/1.1 server (the C counterpart
+of `examples/httpserver.nim`): loop and server creation, a request handler
+reading path/query/headers/body through borrowed views, an interval timer,
+and clean shutdown on SIGINT/SIGTERM. It listens on
+`http://127.0.0.1:19090`.
+
+Build the library first (see "Building the library" above), then compile
+the example against the dynamic build:
+
+```sh
+cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+  bindings/c/examples/http_server.c -L dist/lib -lpowpow \
+  -Wl,-rpath,$PWD/dist/lib -o /tmp/powpow_http_server
+```
+
+Against the static build, define `POWPOW_STATIC` and link the archive plus
+the platform libraries from the table under "Linking a consumer":
+
+```sh
+cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+  bindings/c/examples/http_server.c dist/lib/libpowpow.a \
+  -lssl -lcrypto -lpthread -ldl -lm -o /tmp/powpow_http_server_static
+```
+
+On Windows (MinGW), build the library with
+`powershell -File scripts/build-lib.ps1` first and link either
+`libpowpow.dll.a` (dynamic, headers pick up `dllimport` automatically) or
+`libpowpow.a` with `-DPOWPOW_STATIC`, adding `-lws2_32 -lmswsock` to the
+link line in both cases.
+
+Run either binary and try the routes:
+
+```sh
+/tmp/powpow_http_server        # or the _static build
+curl http://127.0.0.1:19090/
+curl 'http://127.0.0.1:19090/hello?name=powpow'
+curl http://127.0.0.1:19090/api/echo -d 'Hello powpow!'
+curl -X DELETE http://127.0.0.1:19090/api/items/42
+# stop with Ctrl+C (SIGTERM works too, shutdown is clean)
+```
+
+### Loop smoke test
+
+`c/tests/smoke.c` exercises the loop surface without networking: version
+and owned buffers, error reporting, defer/post, one-shot and interval
+timers, fd watching on a pipe, run/stop, and destroy. It uses POSIX pipes,
+so run it on Linux or macOS. Build it against either linkage with the same
+commands as above (swap the source path):
+
+```sh
+# dynamic
+cc -std=c11 -Wall -Wextra -Wpedantic -I bindings/c/include \
+  bindings/c/tests/smoke.c -L dist/lib -lpowpow \
+  -Wl,-rpath,$PWD/dist/lib -o /tmp/powpow_smoke
+/tmp/powpow_smoke   # prints: SMOKE-OK version=0.3.0
+
+# static
+cc -std=c11 -Wall -Wextra -Wpedantic -DPOWPOW_STATIC -I bindings/c/include \
+  bindings/c/tests/smoke.c dist/lib/libpowpow.a \
+  -lssl -lcrypto -lpthread -ldl -lm -o /tmp/powpow_smoke_static
+/tmp/powpow_smoke_static
+```
+
+CI (`.github/workflows/libpowpow.yml`) builds both linkages on Linux,
+macOS, and Windows, compiles the headers as C11 and C++, runs the smoke
+test, serves real `curl` requests through the example, and audits exported
+symbols.
+
+## Out of scope in v1
+
+Additive future headers are planned for the rest of the Nim surface: raw
+TCP/UDP, WebSocket, HTTP/2, TLS configuration, streaming/SSE responses,
+threadpool, OS signals, and file watching. The asyncio/`Future` API cannot
+cross a C ABI and will stay Nim-only.

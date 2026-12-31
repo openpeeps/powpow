@@ -1845,6 +1845,19 @@ template peekPathBytes*(req: HttpRequest): openArray[byte] =
     else:
       peekEmptyScratch.toOpenArray(0, -1)
 
+proc peekMethodView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte];
+    len: int] {.inline.} =
+  ## Zero-copy view of the raw request method bytes, borrowed from the
+  ## parser's fixed token buffer. Unlike `getMethod()` this preserves
+  ## extension verbs registered via voodoo (`extendEnum`) byte for byte.
+  ## Valid only during dispatch: the next request on the connection may
+  ## recycle the buffer. Used by the libpowpow C ABI (`src/powpow/capi/`).
+  let p = req.parser
+  if p != nil and p.methodLen > 0 and p.methodLen <= p.methodStr.len:
+    (cast[ptr UncheckedArray[byte]](addr p.methodStr[0]), p.methodLen)
+  else:
+    (nil, 0)
+
 proc getQuery*(req: HttpRequest): lent string {.inline.} =
   let p = req.parser
   if p.queryCache.len == 0 and p.queryStart >= 0:
@@ -2158,6 +2171,63 @@ proc bodyView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte]; len: int
   ## Zero-copy pointer into the parser buffer for the entire body.
   ## No allocation. The pointer is valid for the duration of the request handler.
   req.parser.getBodyView()
+
+# ── Zero-copy field views (used by the libpowpow C ABI) ───────────────────────
+#
+# These return raw pointers into parser/request-owned storage. They exist
+# because the lent-string accessors (getPath/getQuery/getUrl/getHeaderValue)
+# cannot have their results bound to a local in another module and have the
+# element address escape: that binding copies, and the copy dies with the
+# binding frame. A tuple view computed here points straight at the owning
+# field's buffer instead. All views are valid only during dispatch.
+
+proc getPathView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte];
+    len: int] {.inline.} =
+  ## Zero-copy view of the request path bytes (see `peekPathBytes`, whose
+  ## guards this mirrors; the bytes point into the parser buffer).
+  let p = req.parser
+  if p != nil and p.pathStart >= 0 and p.pathEnd > p.pathStart and
+     p.pathEnd <= p.bufLen and p.bufLen <= p.buf.len and p.buf.len > 0:
+    (cast[ptr UncheckedArray[byte]](addr p.buf[p.pathStart]),
+     p.pathEnd - p.pathStart)
+  else:
+    (nil, 0)
+
+proc getQueryView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte];
+    len: int] {.inline.} =
+  ## Zero-copy view of the raw query bytes in the parser buffer.
+  let p = req.parser
+  if p != nil and p.queryStart >= 0 and p.queryEnd > p.queryStart and
+     p.queryEnd <= p.bufLen and p.bufLen <= p.buf.len and p.buf.len > 0:
+    (cast[ptr UncheckedArray[byte]](addr p.buf[p.queryStart]),
+     p.queryEnd - p.queryStart)
+  else:
+    (nil, 0)
+
+proc getUrlView*(req: HttpRequest): tuple[data: ptr UncheckedArray[byte];
+    len: int] {.inline.} =
+  ## Zero-copy view of the materialised URL (`req.urlVal` storage). Fills the
+  ## cache via `getUrl()` first (the returned copy is discarded; the field
+  ## storage is what the view points into).
+  discard req.getUrl()
+  if req.urlVal.len > 0:
+    (cast[ptr UncheckedArray[byte]](unsafeAddr req.urlVal[0]), req.urlVal.len)
+  else:
+    (nil, 0)
+
+proc getHeaderValueView*(req: HttpRequest; name: string):
+    tuple[data: ptr UncheckedArray[byte]; len: int] {.inline.} =
+  ## Zero-copy view of a header value in parser scratch (see
+  ## `getHeaderValue`): valid until the next header lookup on this parser.
+  ## Fills the scratch via `getHeaderValue()` first, then points straight
+  ## into the scratch field.
+  discard req.parser.getHeaderValue(name)
+  let p = req.parser
+  if p.headerValCache.len > 0:
+    (cast[ptr UncheckedArray[byte]](unsafeAddr p.headerValCache[0]),
+     p.headerValCache.len)
+  else:
+    (nil, 0)
 
 # ── Lazy multipart accessor ────────────────────────────────────────────────────
 

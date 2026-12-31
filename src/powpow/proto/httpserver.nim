@@ -911,6 +911,19 @@ proc send*(res: HttpResponse, body: seq[byte]) =
   else:
     sendResponse(res, 0, nil)
 
+proc sendPtr*(res: HttpResponse, data: pointer, len: int) =
+  ## Zero-copy send from a borrowed byte range: `data[0 ..< len]` is read
+  ## only for the duration of this call (the serializer copies it into the
+  ## stack buffer or the connection write buffer synchronously, exactly as
+  ## for `send(string)` / `send(seq[byte])`), so no intermediate copy of the
+  ## body is made. Used by the libpowpow C ABI, whose callers lend their
+  ## buffers for one call. `data` may be nil when `len` is 0.
+  if res.sent: return
+  if len > 0:
+    sendResponse(res, len, data)
+  else:
+    sendResponse(res, 0, nil)
+
 proc compress*(res: HttpResponse, body: string = "") =
   ## Compressing send: arms gzip for this response, then sends. Identical to
   ## `send()` when `server.compressEnabled` is on; forces the attempt for one

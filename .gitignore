@@ -25,3 +25,4 @@ nimbledeps
 plans
 docs/_build
 docs/logs
+dist/

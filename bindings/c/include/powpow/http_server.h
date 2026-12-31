@@ -1,0 +1,359 @@
+/*
+ * powpow/http_server.h - HTTP/1.1 server on top of a powpow loop.
+ *
+ * A server binds a loop (see powpow/loop.h) to one or more TCP listeners and
+ * dispatches every parsed request to a single C handler callback. The
+ * handler reads the request through borrowed views and answers through the
+ * response object; routing ("which path goes where") stays in host code,
+ * exactly as in Nim powpow where frameworks implement routing themselves.
+ *
+ * Typical embedder flow:
+ *
+ *   powpow_loop_t *loop = NULL;
+ *   powpow_http_server_t *server = NULL;
+ *   powpow_loop_options_t loop_opts;  powpow_loop_options_init(&loop_opts);
+ *   powpow_http_server_options_t srv_opts; powpow_http_server_options_init(&srv_opts);
+ *   powpow_loop_create(&loop_opts, &loop);
+ *   powpow_http_server_create(loop, &srv_opts, &server);
+ *   powpow_http_server_start(server, "127.0.0.1", 9000, on_request, &ctx);
+ *   powpow_loop_run(loop);               // blocks; callbacks fire here
+ *   powpow_http_server_destroy(server);
+ *   powpow_loop_destroy(loop);
+ *
+ * Lifetime rules (read this before writing a handler):
+ *
+ *   - The request and response handles passed to the handler are borrowed.
+ *     They are valid for the duration of that one handler invocation only.
+ *     The underlying request/response objects are pooled and recycled for
+ *     the next request on the connection as soon as the handler returns, so
+ *     retaining a handle, or any string view into it, past the return is a
+ *     use-after-recycle. Copy bytes out with powpow_buffer_from_bytes() (or
+ *     your own memcpy) if you need them longer.
+ *   - The handler must send exactly one response (one of the
+ *     powpow_http_response_send* functions) before returning. If it returns
+ *     without sending, libpowpow answers 500 on its behalf so the client is
+ *     not left hanging.
+ *   - String arguments to response functions are copied synchronously, so
+ *     the caller may reuse its buffers as soon as the call returns.
+ *
+ * The handler runs on the loop thread. It must not block, and host-language
+ * exceptions must not escape it.
+ */
+
+#ifndef POWPOW_HTTP_SERVER_H
+#define POWPOW_HTTP_SERVER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core.h"
+#include "loop.h"
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+typedef struct powpow_http_server powpow_http_server_t;
+typedef struct powpow_http_request powpow_http_request_t;
+typedef struct powpow_http_response powpow_http_response_t;
+
+/*
+ * HTTP methods, mirroring the wire tokens of RFC 9110 (and the extra verbs
+ * powpow supports). POWPOW_HTTP_METHOD_UNKNOWN covers extension methods
+ * that the library has no dedicated value for; use
+ * powpow_http_request_method_string() to get the exact wire bytes back.
+ */
+typedef enum powpow_http_method {
+  POWPOW_HTTP_METHOD_UNKNOWN = 0,
+  POWPOW_HTTP_METHOD_HEAD = 1,
+  POWPOW_HTTP_METHOD_GET = 2,
+  POWPOW_HTTP_METHOD_POST = 3,
+  POWPOW_HTTP_METHOD_PUT = 4,
+  POWPOW_HTTP_METHOD_DELETE = 5,
+  POWPOW_HTTP_METHOD_TRACE = 6,
+  POWPOW_HTTP_METHOD_OPTIONS = 7,
+  POWPOW_HTTP_METHOD_CONNECT = 8,
+  POWPOW_HTTP_METHOD_PATCH = 9
+} powpow_http_method_t;
+
+/* Common status codes, for convenience. Any code in [100, 599] is accepted. */
+typedef enum powpow_http_status_code {
+  POWPOW_HTTP_CONTINUE = 100,
+  POWPOW_HTTP_SWITCHING_PROTOCOLS = 101,
+  POWPOW_HTTP_OK = 200,
+  POWPOW_HTTP_CREATED = 201,
+  POWPOW_HTTP_ACCEPTED = 202,
+  POWPOW_HTTP_NO_CONTENT = 204,
+  POWPOW_HTTP_PARTIAL_CONTENT = 206,
+  POWPOW_HTTP_MOVED_PERMANENTLY = 301,
+  POWPOW_HTTP_FOUND = 302,
+  POWPOW_HTTP_SEE_OTHER = 303,
+  POWPOW_HTTP_NOT_MODIFIED = 304,
+  POWPOW_HTTP_BAD_REQUEST = 400,
+  POWPOW_HTTP_UNAUTHORIZED = 401,
+  POWPOW_HTTP_FORBIDDEN = 403,
+  POWPOW_HTTP_NOT_FOUND = 404,
+  POWPOW_HTTP_METHOD_NOT_ALLOWED = 405,
+  POWPOW_HTTP_REQUEST_TIMEOUT = 408,
+  POWPOW_HTTP_PAYLOAD_TOO_LARGE = 413,
+  POWPOW_HTTP_URI_TOO_LONG = 414,
+  POWPOW_HTTP_TOO_MANY_REQUESTS = 429,
+  POWPOW_HTTP_INTERNAL_SERVER_ERROR = 500,
+  POWPOW_HTTP_NOT_IMPLEMENTED = 501,
+  POWPOW_HTTP_BAD_GATEWAY = 502,
+  POWPOW_HTTP_SERVICE_UNAVAILABLE = 503
+} powpow_http_status_code_t;
+
+/*
+ * Tuning knobs for a server, mirroring the Nim HttpSettings. Zero fields
+ * keep the meanings documented per field ("0 = powpow fallback"), except
+ * the three timeouts pre-filled by powpow_http_server_options_init().
+ * Always initialise with powpow_http_server_options_init(); the first field,
+ * struct_size, records the compiled size so fields can be appended later.
+ * Pass NULL to powpow_http_server_create() for the pure defaults.
+ *
+ * These are the same caps the Nim README recommends setting explicitly for
+ * publicly reachable endpoints (body size, connections, timeouts).
+ */
+typedef struct powpow_http_server_options {
+  uint32_t struct_size;      /* set by powpow_http_server_options_init() */
+
+  int64_t max_body_size;       /* total buffered request body cap, bytes
+                                  (0 = buffered bodies bounded only by the
+                                  stream cap below) */
+  int64_t max_stream_body_size;/* hard cap for streamed/chunked bodies when
+                                  max_body_size is 0 (0 = 512 MiB default) */
+  int64_t min_stream_body_size;/* bodies at/above this size may stream to a
+                                  temp file (0 = 64 KiB default) */
+  int64_t max_file_size;       /* per uploaded file cap (0 = body cap fallback) */
+  int64_t max_field_size;      /* per multipart text field cap (0 = body cap) */
+
+  int32_t max_connections;     /* concurrent connections (0 = unlimited) */
+  int32_t max_pipeline_depth;  /* pipelined requests per connection (0 = no cap) */
+
+  int32_t read_timeout_ms;     /* mid-request/partial-request timeout
+                                  (default 30000) */
+  int32_t keep_alive_ms;       /* idle keep-alive timeout (default 5000;
+                                  0 disables idle close) */
+  int32_t timeout_sweep_ms;    /* timeout sweep cadence (default 200) */
+
+  int32_t compress_enabled;    /* 1 = gzip responses when the client accepts
+                                  it (default 0) */
+  int32_t compress_min_len;    /* never compress bodies below this (default 1024) */
+  int32_t compress_level;      /* gzip level hint 0..9 (default 6) */
+
+  int32_t proxy_protocol;      /* 1 = accept HAProxy PROXY v1/v2 ingress and
+                                  trust its source address (default 0) */
+} powpow_http_server_options_t;
+
+/* Fill `opts` with the documented defaults. */
+POWPOW_API powpow_status_t powpow_http_server_options_init(
+  powpow_http_server_options_t *opts);
+
+/*
+ * Request handler. `req` and `res` are borrowed handles valid only during
+ * this call (see the lifetime rules at the top of this header). `userdata`
+ * is the exact pointer registered with powpow_http_server_start().
+ */
+typedef void (*powpow_http_request_handler)(powpow_http_request_t *req,
+                                            powpow_http_response_t *res,
+                                            void *userdata);
+
+/*
+ * Create a server bound to `loop`, which stays owned by the caller and must
+ * outlive the server. `options` may be NULL for the defaults. Release the
+ * handle with powpow_http_server_destroy() (which does not stop or destroy
+ * the loop).
+ */
+POWPOW_API powpow_status_t powpow_http_server_create(
+  powpow_loop_t *loop,
+  const powpow_http_server_options_t *options,
+  powpow_http_server_t **out_server);
+
+/*
+ * Destroy a server: closes its listeners and active connections and frees
+ * the handle. NULL is accepted and does nothing. The loop is left running
+ * (or stopped) exactly as the caller leaves it; stop it separately.
+ * Call after the loop has stopped or from the loop thread, never while a
+ * handler for this server is executing on another thread.
+ */
+POWPOW_API powpow_status_t powpow_http_server_destroy(powpow_http_server_t *server);
+
+/*
+ * Close the server's listeners and connections without destroying the
+ * handle or touching the loop. Idempotent. After stop(), the same server
+ * can be started again with powpow_http_server_start().
+ */
+POWPOW_API powpow_status_t powpow_http_server_stop(powpow_http_server_t *server);
+
+/*
+ * Register `handler` and bind a listener on `address` (`address` NULL means
+ * "0.0.0.0"; `port` must be non-zero). Call before powpow_loop_run(), or on
+ * the loop thread. Calling start() again adds another listener (another
+ * port, or another address) with the same semantics: the most recent
+ * handler registration wins for all listeners of this server.
+ */
+POWPOW_API powpow_status_t powpow_http_server_start(
+  powpow_http_server_t *server,
+  const char *address,
+  uint16_t port,
+  powpow_http_request_handler handler,
+  void *userdata);
+
+/* ── Request accessors ───────────────────────────────────────────────────────
+ * All are called from inside the handler. String results are borrowed views
+ * into the pooled request: valid until the handler returns, not NUL
+ * terminated, and invalidated by later accessor calls on the same request
+ * only where noted.
+ */
+
+/* The parsed method (POWPOW_HTTP_METHOD_*). */
+POWPOW_API powpow_http_method_t powpow_http_request_method(
+  const powpow_http_request_t *req);
+
+/*
+ * Exact wire bytes of the method, e.g. "GET". For extension methods this
+ * returns the bytes the client sent. The view is a static literal for the
+ * nine known methods; for extension methods it borrows request storage and
+ * is valid during the handler call.
+ */
+POWPOW_API powpow_status_t powpow_http_request_method_string(
+  const powpow_http_request_t *req,
+  powpow_string_t *out);
+
+/* Method wire bytes for a method value (statically allocated storage). */
+POWPOW_API powpow_status_t powpow_http_method_string(
+  powpow_http_method_t method,
+  powpow_string_t *out);
+
+/* Request path (no query string), e.g. "/api/items/42". */
+POWPOW_API powpow_status_t powpow_http_request_path(
+  const powpow_http_request_t *req,
+  powpow_string_t *out);
+
+/* Raw query string without the '?', or empty when there is none. */
+POWPOW_API powpow_status_t powpow_http_request_query(
+  const powpow_http_request_t *req,
+  powpow_string_t *out);
+
+/* Path plus query, with the '?' reinserted when a query is present. */
+POWPOW_API powpow_status_t powpow_http_request_url(
+  const powpow_http_request_t *req,
+  powpow_string_t *out);
+
+/*
+ * HTTP version of the request line. Only HTTP/1.x is accepted by the
+ * parser, so *out_major is always 1; *out_minor is 0 or 1. Either pointer
+ * may be NULL to skip that component.
+ */
+POWPOW_API powpow_status_t powpow_http_request_version(
+  const powpow_http_request_t *req,
+  int32_t *out_major,
+  int32_t *out_minor);
+
+/* Content-Length header value, or -1 when the header is absent. */
+POWPOW_API powpow_status_t powpow_http_request_content_length(
+  const powpow_http_request_t *req,
+  int64_t *out_len);
+
+/*
+ * Value of the (last) header `name`, matched case-insensitively.
+ * `name` is a borrowed view, not necessarily NUL terminated. An absent
+ * header and an empty header both yield POWPOW_OK with an empty view.
+ * The returned view aliases parser scratch: copy it before calling this
+ * again on the same request.
+ */
+POWPOW_API powpow_status_t powpow_http_request_header(
+  const powpow_http_request_t *req,
+  powpow_string_t name,
+  powpow_string_t *out_value);
+
+/*
+ * Visitor for powpow_http_request_visit_headers(). Receives borrowed
+ * (name, value) views valid only during the call. Return non-zero to stop
+ * the iteration early.
+ */
+typedef int (*powpow_http_header_visitor)(void *userdata,
+                                          const powpow_string_t *name,
+                                          const powpow_string_t *value);
+
+/*
+ * Visit every request header once. Repeated header lines are collapsed by
+ * the underlying header table (the handler-facing, materialised view), and
+ * iteration order is unspecified. Views are borrowed per call.
+ */
+POWPOW_API powpow_status_t powpow_http_request_visit_headers(
+  const powpow_http_request_t *req,
+  powpow_http_header_visitor visitor,
+  void *userdata);
+
+/*
+ * Complete (buffered) request body bytes, as a zero-copy view into the
+ * parser buffer. For very large uploads the body may have been streamed to
+ * a temporary file by powpow before dispatch; in that case this returns an
+ * empty view. Streaming uploads are not exposed in v1 of the C ABI.
+ */
+POWPOW_API powpow_status_t powpow_http_request_body(
+  const powpow_http_request_t *req,
+  powpow_string_t *out);
+
+/* Peer IP address as a numeric literal, e.g. "127.0.0.1" or "::1". */
+POWPOW_API powpow_status_t powpow_http_request_client_ip(
+  const powpow_http_request_t *req,
+  powpow_string_t *out);
+
+/* ── Response mutators ──────────────────────────────────────────────────────
+ * Call from inside the handler, on the loop thread. Status and headers are
+ * accumulated and flushed by the first send* call. A second send* call on
+ * the same response is a no-op (returns POWPOW_OK).
+ */
+
+/* Set the response status code (100 to 599). */
+POWPOW_API powpow_status_t powpow_http_response_status(
+  powpow_http_response_t *res,
+  uint16_t status_code);
+
+/* Append a response header line. Name and value bytes are copied. */
+POWPOW_API powpow_status_t powpow_http_response_header(
+  powpow_http_response_t *res,
+  powpow_string_t name,
+  powpow_string_t value);
+
+/* Mark the response to close the connection after sending. */
+POWPOW_API powpow_status_t powpow_http_response_close(powpow_http_response_t *res);
+
+/* Send `len` bytes as the complete response body (copied synchronously). */
+POWPOW_API powpow_status_t powpow_http_response_send(
+  powpow_http_response_t *res,
+  const uint8_t *data,
+  size_t len);
+
+/* Send a NUL terminated string as the complete response body. */
+POWPOW_API powpow_status_t powpow_http_response_send_text(
+  powpow_http_response_t *res,
+  const char *text);
+
+/*
+ * Send a plain-text error response and close the connection. `message`
+ * (a borrowed view, may be empty) becomes the body; empty means the
+ * standard reason phrase for `status_code`.
+ */
+POWPOW_API powpow_status_t powpow_http_response_send_error(
+  powpow_http_response_t *res,
+  uint16_t status_code,
+  powpow_string_t message);
+
+/*
+ * Send a file from disk as an attachment (zero-copy where the platform
+ * allows). Range requests from this request are honoured. A missing or
+ * unreadable file produces a 404 error response instead.
+ */
+POWPOW_API powpow_status_t powpow_http_response_send_file(
+  powpow_http_response_t *res,
+  const char *path);
+
+#if defined(__cplusplus)
+}
+#endif
+
+#endif /* POWPOW_HTTP_SERVER_H */

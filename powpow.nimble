@@ -93,3 +93,15 @@ task benchHttpMt, "Build both multithreaded HttpServer benchmark servers (releas
   exec "nim c --threads:on -d:release --opt:size --out:examples/bin/asyn_http_mt examples/asyn_httpserver_threads.nim"
   echo "run: ./examples/bin/asyncio_http_mt & wrk -t8 -c400 -d10s http://127.0.0.1:9041/hello"
   echo "run: ./examples/bin/asyn_http_mt & wrk -t8 -c400 -d10s http://127.0.0.1:9042/hello"
+
+task libPowpow, "Build the libpowpow dynamic library into dist/lib (see bindings/README.md)":
+  when defined(windows):
+    exec "powershell -File scripts/build-lib.ps1 -Dynamic"
+  else:
+    exec "sh scripts/build-lib.sh --dynamic"
+
+task libPowpowStatic, "Build the libpowpow static library into dist/lib (see bindings/README.md)":
+  when defined(windows):
+    exec "powershell -File scripts/build-lib.ps1 -Static"
+  else:
+    exec "sh scripts/build-lib.sh --static"
