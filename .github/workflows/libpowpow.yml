@@ -67,7 +67,7 @@ jobs:
           echo "powpow_* symbols: $count"
           test "$count" -ge 202
 
-      - name: Compile and run smoke test
+      - name: Compile smoke test
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -81,9 +81,15 @@ jobs:
               bindings/c/tests/smoke.c dist/lib/libpowpow.a \
               -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o smoke_test
           fi
+
+      - name: Run smoke test
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
           ./smoke_test
 
-      - name: Example server end-to-end (curl)
+      - name: Compile example server
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -97,10 +103,17 @@ jobs:
               bindings/c/examples/http_server.c dist/lib/libpowpow.a \
               -lssl -lcrypto -lpthread -ldl -lm $([ "$(uname -s)" = Darwin ] && echo -framework Security) -o example_server
           fi
+
+      - name: Example server end-to-end (curl)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
           ./example_server > example.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 2
+          for i in $(seq 1 40); do grep -q 'listening' example.log 2>/dev/null && break; sleep 0.5; done
+          cat example.log
           test "$(curl -s 'http://127.0.0.1:19090/hello?name=CI')" = "Hello, CI!"
           test "$(curl -s -X POST -d 'echo-body' http://127.0.0.1:19090/api/echo)" = "echo-body"
           curl -s --compressed http://127.0.0.1:19090/compressed | grep -q 'powpow compresses this payload'
@@ -110,7 +123,7 @@ jobs:
           trap - EXIT
           cat example.log
 
-      - name: TLS, TCP and UDP examples (POSIX)
+      - name: Compile TLS, TCP and UDP examples (POSIX)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -126,21 +139,30 @@ jobs:
           }
           openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem \
             -out cert.pem -days 365 -subj /CN=localhost 2>/dev/null
-
           build_example bindings/c/examples/https_server.c https_server
+          build_example bindings/c/examples/tcp_chat.c tcp_chat
+          build_example bindings/c/examples/udp_echo.c udp_echo
+          build_example bindings/c/examples/sse_server.c sse_server
+
+      - name: TLS, TCP and UDP examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
           ./https_server cert.pem key.pem > https.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 2
+          for i in $(seq 1 40); do grep -q 'listening' https.log 2>/dev/null && break; sleep 0.5; done
+          cat https.log
           test "$(curl -sk https://127.0.0.1:19443/hello)" = "hello over TLS!"
           test "$(curl -sk -X POST -d 'secure payload' https://127.0.0.1:19443/echo)" = "echo: secure payload"
           kill -TERM $srv; wait $srv; trap - EXIT
 
-          build_example bindings/c/examples/tcp_chat.c tcp_chat
           ./tcp_chat > tcp.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 1
+          for i in $(seq 1 40); do grep -q 'listening' tcp.log 2>/dev/null && break; sleep 0.5; done
+          cat tcp.log
           python3 - <<'PYEOF'
           import socket, time
           a = socket.create_connection(('127.0.0.1', 19110)); a.settimeout(5)
@@ -158,7 +180,6 @@ jobs:
           PYEOF
           kill -TERM $srv; wait $srv; trap - EXIT
 
-          build_example bindings/c/examples/udp_echo.c udp_echo
           ./udp_echo > udp.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
@@ -178,11 +199,11 @@ jobs:
           PYEOF
           kill -TERM $srv; wait $srv; trap - EXIT
 
-          build_example bindings/c/examples/sse_server.c sse_server
           ./sse_server > sse.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 1
+          for i in $(seq 1 40); do grep -q 'listening' sse.log 2>/dev/null && break; sleep 0.5; done
+          cat sse.log
           curl -si http://127.0.0.1:19007/chunked > chunked.out
           grep -q 'chunk1-chunk2' chunked.out
           grep -q 'X-Checksum: ok' chunked.out
@@ -192,7 +213,7 @@ jobs:
           kill -TERM $srv; wait $srv; trap - EXIT
           cat https.log tcp.log udp.log sse.log
 
-      - name: WebSocket examples (POSIX)
+      - name: Compile WebSocket examples (POSIX)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -211,10 +232,16 @@ jobs:
           build_example bindings/c/examples/ws_client.c ws_client
           build_example bindings/c/examples/ws_facade_client.c ws_facade_client
 
+      - name: WebSocket examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
           ./ws_server > ws_server.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 1
+          for i in $(seq 1 40); do grep -q 'listening' ws_server.log 2>/dev/null && break; sleep 0.5; done
+          cat ws_server.log
           timeout 15 ./ws_client | grep -q 'WS_CLIENT_OK'
           timeout 15 ./ws_facade_client | grep -q 'WS_FACADE_OK'
           kill -TERM $srv; wait $srv; trap - EXIT
@@ -222,14 +249,15 @@ jobs:
           ./ws_upgrade_server > ws_upgrade.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 1
+          for i in $(seq 1 40); do grep -q 'listening' ws_upgrade.log 2>/dev/null && break; sleep 0.5; done
+          cat ws_upgrade.log
           curl -sf http://127.0.0.1:19000/time > /dev/null
           timeout 15 ./ws_client 127.0.0.1 19000 /ws | grep -q 'WS_CLIENT_OK'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19000/ws)" = "400"
           kill -TERM $srv; wait $srv; trap - EXIT
           cat ws_server.log ws_upgrade.log
 
-      - name: Utility examples (POSIX)
+      - name: Compile utility examples (POSIX)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -244,22 +272,29 @@ jobs:
             fi
           }
           build_example bindings/c/examples/threadpool.c threadpool_ex
-          timeout 30 ./threadpool_ex | grep -q 'THREADPOOL_OK'
           build_example bindings/c/examples/signal_bus.c signal_bus
-          timeout 15 ./signal_bus | grep -q 'SIGNAL_BUS_OK'
           build_example bindings/c/examples/os_signal.c os_signal
+          build_example bindings/c/examples/fswatch.c fswatch_ex
+
+      - name: Utility examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          timeout 30 ./threadpool_ex | grep -q 'THREADPOOL_OK'
+          timeout 15 ./signal_bus | grep -q 'SIGNAL_BUS_OK'
           ./os_signal > os_signal.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 1
+          for i in $(seq 1 40); do grep -q 'waiting for SIGTERM' os_signal.log 2>/dev/null && break; sleep 0.5; done
+          cat os_signal.log
           kill -TERM $srv
           wait $srv
           trap - EXIT
           grep -q 'OS_SIGNAL_OK' os_signal.log
-          build_example bindings/c/examples/fswatch.c fswatch_ex
           timeout 20 ./fswatch_ex /tmp/powpow-ci-fswatch.txt | grep -q 'FSWATCH_OK'
 
-      - name: Upload example (POSIX)
+      - name: Compile upload example (POSIX)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -274,12 +309,19 @@ jobs:
             fi
           }
           build_example bindings/c/examples/upload_server.c upload_server
+
+      - name: Upload example (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
           python3 -c "open('/tmp/bigfile.bin','wb').write(b'x' * 200000)"
           printf 'hello raw' > /tmp/small.txt
           ./upload_server > upload.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 1
+          for i in $(seq 1 40); do grep -q 'listening' upload.log 2>/dev/null && break; sleep 0.5; done
+          cat upload.log
           curl -s -X POST --data-binary @/tmp/small.txt http://127.0.0.1:19020/upload/raw | grep -q '"fileSize": 9'
           curl -s -X POST --data-binary @/tmp/bigfile.bin http://127.0.0.1:19020/upload/raw | grep -q '"fileSize": 200000'
           curl -s -X POST --data-binary @/tmp/bigfile.bin http://127.0.0.1:19020/upload/chunks | grep -q '"bodySize": 200000'
@@ -290,7 +332,7 @@ jobs:
           kill -TERM $srv; wait $srv; trap - EXIT
           cat upload.log
 
-      - name: Asyncio examples (POSIX)
+      - name: Compile asyncio examples (POSIX)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -305,10 +347,16 @@ jobs:
             fi
           }
           build_example bindings/c/examples/asyncio_sleep.c asyncio_sleep
-          timeout 15 ./asyncio_sleep | grep -q 'ASYNCIO_SLEEP_OK'
           build_example bindings/c/examples/asyncio_sync.c asyncio_sync
-          timeout 15 ./asyncio_sync | grep -q 'ASYNCIO_SYNC_OK'
           build_example bindings/c/examples/asyncio_files.c asyncio_files
+
+      - name: Asyncio examples (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          timeout 15 ./asyncio_sleep | grep -q 'ASYNCIO_SLEEP_OK'
+          timeout 15 ./asyncio_sync | grep -q 'ASYNCIO_SYNC_OK'
           timeout 15 ./asyncio_files | grep -q 'ASYNCIO_FILES_OK'
 
       - name: List artifacts (Windows build check)
