@@ -28,6 +28,7 @@ jobs:
           # Apple clang does not search the brew prefix; symlink the
           # libraries and headers into the default /usr/local locations.
           prefix="$(brew --prefix openssl@3)"
+          sudo mkdir -p /usr/local/lib /usr/local/include
           sudo ln -sf "$prefix/lib"/libssl*.dylib "$prefix/lib"/libcrypto*.dylib /usr/local/lib/
           sudo rm -rf /usr/local/include/openssl
           sudo ln -s "$prefix/include/openssl" /usr/local/include/openssl
@@ -164,7 +165,8 @@ jobs:
           # Wait until the server reports listening (it prints after
           # bind) instead of a fixed sleep: the single-shot client
           # datagram is lost if sent before the socket is bound.
-          for i in $(seq 1 20); do grep -q 'listening' udp.log 2>/dev/null && break; sleep 0.5; done
+          for i in $(seq 1 40); do grep -q 'listening' udp.log 2>/dev/null && break; sleep 0.5; done
+          cat udp.log
           ./udp_echo --client | grep -q 'echo reply: ping from powpow!'
           python3 - <<'PYEOF'
           import socket
