@@ -20,11 +20,14 @@ jobs:
         shell: bash
         run: nimble install -Y
 
-      - name: Install OpenSSL (macOS)
+      - name: Install OpenSSL and coreutils (macOS)
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          brew install openssl@3
+          brew install openssl@3 coreutils
+          # GNU timeout (used by the example run steps) is not shipped
+          # on macOS; expose the coreutils gnubin names on PATH.
+          echo "/opt/homebrew/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
           # Apple clang does not search the brew prefix; symlink the
           # libraries and headers into the default /usr/local locations.
           prefix="$(brew --prefix openssl@3)"
