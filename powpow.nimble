@@ -98,10 +98,10 @@ task libPowpow, "Build the libpowpow dynamic library into dist/lib (see bindings
   when defined(windows):
     exec "powershell -File scripts/build-lib.ps1 -Dynamic"
   else:
-    exec "sh scripts/build-lib.sh --dynamic"
+    exec "bash scripts/build-lib.sh --dynamic"
 
 task libPowpowStatic, "Build the libpowpow static library into dist/lib (see bindings/README.md)":
   when defined(windows):
     exec "powershell -File scripts/build-lib.ps1 -Static"
   else:
-    exec "sh scripts/build-lib.sh --static"
+    exec "bash scripts/build-lib.sh --static"

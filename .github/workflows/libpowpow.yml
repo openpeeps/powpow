@@ -22,7 +22,7 @@ jobs:
 
       - name: Build libpowpow (${{ matrix.kind }})
         shell: bash
-        run: sh scripts/build-lib.sh --${{ matrix.kind }}
+        run: bash scripts/build-lib.sh --${{ matrix.kind }}
 
       - name: Header syntax checks (C11 and C++)
         if: runner.os != 'Windows'
