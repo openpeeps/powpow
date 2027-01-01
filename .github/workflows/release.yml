@@ -65,8 +65,10 @@ jobs:
           mkdir -p "$pkg/lib" "$pkg/include"
           cp dist/lib/libpowpow.* "$pkg/lib/"
           cp -R bindings/c/include/. "$pkg/include/"
-          cp LICENSE bindings/README.md "$pkg/"
-          mv "$pkg/README.md" "$pkg/README-bindings.md"
+          cp -R bindings/c/examples "$pkg/examples"
+          cp -R scripts "$pkg/scripts"
+          cp LICENSE README.md "$pkg/"
+          cp bindings/README.md "$pkg/README-bindings.md"
           tar -czf "$pkg.tar.gz" "$pkg"
           tar -tzf "$pkg.tar.gz"
 
@@ -78,7 +80,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$pkg/lib", "$pkg/include" | Out-Null
           Copy-Item dist/lib/libpowpow.* "$pkg/lib/"
           Copy-Item bindings/c/include/* "$pkg/include/" -Recurse
-          Copy-Item LICENSE "$pkg/"
+          Copy-Item bindings/c/examples "$pkg/examples" -Recurse
+          Copy-Item scripts "$pkg/scripts" -Recurse
+          Copy-Item LICENSE, README.md "$pkg/"
           Copy-Item bindings/README.md "$pkg/README-bindings.md"
           Compress-Archive -Path $pkg -DestinationPath "$pkg.zip"
 
