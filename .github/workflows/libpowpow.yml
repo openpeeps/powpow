@@ -23,7 +23,7 @@ jobs:
       - name: Install OpenSSL (macOS)
         if: runner.os == 'macOS'
         shell: bash
-        run: brew install openssl@3 && brew link --force openssl@3
+        run: brew install openssl@3 && brew link --overwrite openssl@3
 
       - name: Build libpowpow (${{ matrix.kind }})
         shell: bash

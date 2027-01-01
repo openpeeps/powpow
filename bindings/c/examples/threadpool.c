@@ -18,6 +18,10 @@
  * Run: /tmp/powpow_threadpool   (prints THREADPOOL_OK and exits 0)
  */
 
+/* POSIX declarations (usleep) must survive -std=c11 on glibc. */
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE 1
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

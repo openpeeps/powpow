@@ -27,6 +27,11 @@
  *   /tmp/powpow_asyncio_sleep
  */
 
+/* POSIX declarations (clock_gettime, usleep, pthreads) must survive
+ * -std=c11 on glibc. */
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE 1
+
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -59,13 +59,16 @@ proc ensureInit*() {.inline.} =
 
 # std/cmdline (pulled into the archive on some platforms via std/os)
 # imports cmdLine/cmdCount, which a Nim application main normally
-# provides. A --app:lib/staticlib build has no such main, so without
-# these definitions Linux consumers fail to link (undefined
-# references from cmdline.o, in both the .so and the static archive).
-# They stay zero: libpowpow never reads the host's argv.
-var
-  cmdCount* {.exportc.}: cint
-  cmdLine* {.exportc.}: cstringArray
+# provides. Whether the generated library main object also defines
+# them varies by platform and app mode (shared Linux builds do,
+# static builds do not), so they are defined weak here: a strong
+# definition from the main object wins where one exists, and ours
+# fill in where none does. Without them Linux consumers fail to
+# link (undefined references from cmdline.o). They stay zero:
+# libpowpow never reads the host's argv.
+when defined(gcc) or defined(clang):
+  {.emit: "__attribute__((weak)) int cmdCount;".}
+  {.emit: "__attribute__((weak)) char **cmdLine;".}
 
 # ── Status codes (mirror bindings/c/include/powpow/core.h) ───────────────────
 
