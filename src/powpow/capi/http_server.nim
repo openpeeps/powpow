@@ -188,9 +188,6 @@ proc powpow_http_server_options_init*(opts: ptr PowpowHttpServerOptions): cint {
   ffiGuard:
     if opts == nil:
       return invalidArg("powpow_http_server_options_init: opts is NULL")
-    if opts.structSize != 0 and
-        opts.structSize < uint32(sizeof(PowpowHttpServerOptions)):
-      return invalidArg("powpow_http_server_options_init: struct_size too small")
     opts.structSize = uint32(sizeof(PowpowHttpServerOptions))
     opts.maxBodySize = 0
     opts.maxStreamBodySize = 0

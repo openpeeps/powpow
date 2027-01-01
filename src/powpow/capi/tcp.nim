@@ -147,9 +147,6 @@ proc powpow_tcp_server_options_init*(opts: ptr PowpowTcpServerOptions): cint {.
   ffiGuard:
     if opts == nil:
       return invalidArg("powpow_tcp_server_options_init: opts is NULL")
-    if opts.structSize != 0 and
-        opts.structSize < uint32(sizeof(PowpowTcpServerOptions)):
-      return invalidArg("powpow_tcp_server_options_init: struct_size too small")
     opts.structSize = uint32(sizeof(PowpowTcpServerOptions))
     opts.maxConnections = 0
     return powOk

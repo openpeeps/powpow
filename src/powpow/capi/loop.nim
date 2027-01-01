@@ -93,9 +93,9 @@ proc powpow_loop_options_init*(opts: ptr PowpowLoopOptions): cint {.
   ffiGuard:
     if opts == nil:
       return invalidArg("powpow_loop_options_init: opts is NULL")
-    if opts.structSize != 0 and
-        opts.structSize < uint32(sizeof(PowpowLoopOptions)):
-      return invalidArg("powpow_loop_options_init: struct_size too small")
+    # No incoming struct_size validation: callers declare the struct
+    # uninitialized and call init (the documented usage), so the field
+    # is stack garbage until we set it here.
     opts.structSize = uint32(sizeof(PowpowLoopOptions))
     opts.entries = 4096
     return powOk

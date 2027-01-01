@@ -231,9 +231,6 @@ proc powpow_ws_server_options_init*(opts: ptr PowpowWsServerOptions): cint {.
   ffiGuard:
     if opts == nil:
       return invalidArg("powpow_ws_server_options_init: opts is NULL")
-    if opts.structSize != 0 and
-        opts.structSize < uint32(sizeof(PowpowWsServerOptions)):
-      return invalidArg("powpow_ws_server_options_init: struct_size too small")
     opts.structSize = uint32(sizeof(PowpowWsServerOptions))
     opts.maxFrameSize = int64(wsproto.DefaultMaxFrameSize)
     opts.pingIntervalMs = 0
@@ -761,9 +758,6 @@ proc powpow_ws_connect_options_init*(opts: ptr PowpowWsConnectOptions): cint {.
   ffiGuard:
     if opts == nil:
       return invalidArg("powpow_ws_connect_options_init: opts is NULL")
-    if opts.structSize != 0 and
-        opts.structSize < uint32(sizeof(PowpowWsConnectOptions)):
-      return invalidArg("powpow_ws_connect_options_init: struct_size too small")
     opts.structSize = uint32(sizeof(PowpowWsConnectOptions))
     opts.maxFrameSize = 0
     opts.handshakeTimeoutMs = 0
@@ -783,9 +777,6 @@ proc powpow_ws_upgrade_options_init*(opts: ptr PowpowWsUpgradeOptions): cint {.
   ffiGuard:
     if opts == nil:
       return invalidArg("powpow_ws_upgrade_options_init: opts is NULL")
-    if opts.structSize != 0 and
-        opts.structSize < uint32(sizeof(PowpowWsUpgradeOptions)):
-      return invalidArg("powpow_ws_upgrade_options_init: struct_size too small")
     opts.structSize = uint32(sizeof(PowpowWsUpgradeOptions))
     opts.maxFrameSize = 0
     opts.pingIntervalMs = 0
@@ -801,9 +792,6 @@ proc powpow_ws_client_options_init*(opts: ptr PowpowWsClientOptions): cint {.
   ffiGuard:
     if opts == nil:
       return invalidArg("powpow_ws_client_options_init: opts is NULL")
-    if opts.structSize != 0 and
-        opts.structSize < uint32(sizeof(PowpowWsClientOptions)):
-      return invalidArg("powpow_ws_client_options_init: struct_size too small")
     opts.structSize = uint32(sizeof(PowpowWsClientOptions))
     opts.maxRetries = -1
     opts.backoffStartMs = 500
