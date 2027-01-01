@@ -20,6 +20,11 @@ jobs:
         shell: bash
         run: nimble install -Y
 
+      - name: Install OpenSSL (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: brew install openssl@3 && brew link --force openssl@3
+
       - name: Build libpowpow (${{ matrix.kind }})
         shell: bash
         run: bash scripts/build-lib.sh --${{ matrix.kind }}
@@ -41,7 +46,12 @@ jobs:
         run: |
           set -eu
           case "${{ matrix.kind }}" in
-            dynamic) lib=$(ls dist/lib/libpowpow.dylib dist/lib/libpowpow.so 2>/dev/null | head -1) ;;
+            dynamic)
+              if [ -f dist/lib/libpowpow.dylib ]; then
+                lib=dist/lib/libpowpow.dylib
+              else
+                lib=dist/lib/libpowpow.so
+              fi ;;
             static) lib=dist/lib/libpowpow.a ;;
           esac
           echo "auditing $lib"

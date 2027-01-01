@@ -57,6 +57,16 @@ proc ensureInit*() {.inline.} =
     while nimInitState.load() != 2:
       discard
 
+# std/cmdline (pulled into the archive on some platforms via std/os)
+# imports cmdLine/cmdCount, which a Nim application main normally
+# provides. A --app:lib/staticlib build has no such main, so without
+# these definitions Linux consumers fail to link (undefined
+# references from cmdline.o, in both the .so and the static archive).
+# They stay zero: libpowpow never reads the host's argv.
+var
+  cmdCount* {.exportc.}: cint
+  cmdLine* {.exportc.}: cstringArray
+
 # ── Status codes (mirror bindings/c/include/powpow/core.h) ───────────────────
 
 const
