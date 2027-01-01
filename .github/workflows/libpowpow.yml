@@ -23,7 +23,14 @@ jobs:
       - name: Install OpenSSL (macOS)
         if: runner.os == 'macOS'
         shell: bash
-        run: brew install openssl@3 && brew link --overwrite openssl@3
+        run: |
+          brew install openssl@3
+          # Apple clang does not search the brew prefix; symlink the
+          # libraries and headers into the default /usr/local locations.
+          prefix="$(brew --prefix openssl@3)"
+          sudo ln -sf "$prefix/lib"/libssl*.dylib "$prefix/lib"/libcrypto*.dylib /usr/local/lib/
+          sudo rm -rf /usr/local/include/openssl
+          sudo ln -s "$prefix/include/openssl" /usr/local/include/openssl
 
       - name: Build libpowpow (${{ matrix.kind }})
         shell: bash
@@ -154,7 +161,10 @@ jobs:
           ./udp_echo > udp.log 2>&1 &
           srv=$!
           trap 'kill -TERM $srv 2>/dev/null || true' EXIT
-          sleep 1
+          # Wait until the server reports listening (it prints after
+          # bind) instead of a fixed sleep: the single-shot client
+          # datagram is lost if sent before the socket is bound.
+          for i in $(seq 1 20); do grep -q 'listening' udp.log 2>/dev/null && break; sleep 0.5; done
           ./udp_echo --client | grep -q 'echo reply: ping from powpow!'
           python3 - <<'PYEOF'
           import socket
