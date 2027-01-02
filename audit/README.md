@@ -51,3 +51,7 @@ we actually patch (not a stale nimble-installed copy).
 | `h2_goaway_drain.nim` | H2 pin — lastStreamId accuracy, in-flight counting, post-teardown silence | (all green) |
 | `dns_hostile.nim` | DNS pin — hostile resolv.conf/nameserver literals fail closed; pointer-loop/ANCOUNT/truncated wire replies error, spoofed TXID ignored, max TTL resolves | (all green; guards `parseResolvConfContent`/`parseNameserverIp`/`parseResponse` dispatch) |
 | `proxy_limits.nim` | proxy pin — missing/refused upstream fails closed, half-close tears down pairs, `maxConnections` caps frontend, proxy stays usable | (all green) |
+| `fuzz_chunked_packetization.nim` | fuzz — chunk-size bare-CR/extension decisions depended on packetization; bare-SP after size accepted as extension | whole-feed waits forever in PhaseBody / `0 junk` completes |
+| `fuzz_header_strictness.nim` | fuzz — control bytes in header/trailer lines accepted; empty `Transfer-Encoding:` escaped CL+TE detection | `I\r:0` completes; CL+empty-TE framed by CL |
+| `fuzz_response_status.nim` | fuzz — response status `000`/four-digit accepted; >599 unrepresentable in `HttpCode` | `000` completes; `615` RangeDefect on use |
+| `fuzz_sse_boundaries.nim` | fuzz — SSE CRLF split across feeds dispatched early; lone CR in `formatSseEvent` data injected fields | 1 event fed byte-wise yielded 2; `id:` injection via CR |

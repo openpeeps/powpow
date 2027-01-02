@@ -32,6 +32,20 @@ suite "buffered multipart parser survives bodies without a leading boundary":
     let r = classify("garbage-no-boundary-at-all")
     check not r.startsWith("DEFECT")
 
+  test "fuzz input: boundary-like prefix then dashes (multipart 0.1.5)":
+    # libFuzzer multipart seed: `--x---x--\r\n-\r\n` against boundary=x
+    # drove text data into `mp.boundaries[^1]` before any part existed.
+    var mp = initMultipart("multipart/form-data; boundary=x")
+    try:
+      mp.parse("--x---x--\r\n-\r\n")
+    except Defect as e:
+      echo "DEFECT: ", e.msg
+      check false
+    except CatchableError:
+      discard
+    try: mp.cleanup()
+    except: discard
+
   test "valid body still parses correctly":
     let body = "--X\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n--X--\r\n"
     var mp = initMultipart("multipart/form-data; boundary=X")
