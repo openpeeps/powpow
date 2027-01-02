@@ -9,7 +9,8 @@
 
 import ./fuzzlib
 import powpow/proto/hpack
-import smuggler/adapters/libfuzzer
+when defined(fuzzTarget):
+  import smuggler/adapters/libfuzzer  # only libFuzzer builds need smuggler
 
 when defined(fuzzTarget):
   proc nimMain() {.importc: "NimMain".}

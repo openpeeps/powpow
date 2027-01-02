@@ -14,7 +14,8 @@ import powpow/proto/ws
 import powpow/loop
 import powpow/net/tcp
 import powpow/net/common
-import smuggler/adapters/libfuzzer
+when defined(fuzzTarget):
+  import smuggler/adapters/libfuzzer  # only libFuzzer builds need smuggler
 
 when defined(fuzzTarget):
   proc nimMain() {.importc: "NimMain".}

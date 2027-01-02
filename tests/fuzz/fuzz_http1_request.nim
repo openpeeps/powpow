@@ -10,7 +10,8 @@
 
 import ./fuzzlib
 import powpow/proto/http
-import smuggler/adapters/libfuzzer
+when defined(fuzzTarget):
+  import smuggler/adapters/libfuzzer  # only libFuzzer builds need smuggler
 
 const MaxBody = 1_048_576'i64
 
