@@ -1,0 +1,12 @@
+POST /x HTTP/1.1
+Host: h
+Content-Length: 5
+Content-Length: 5
+Host: /st: /
+Transfer-Encoding:
+Hst: /stst: /
+Transfer-Encoding:
+Host: /st: /
+TransferÄ-Encoding:ï 
+Transfer-Encoding:
+

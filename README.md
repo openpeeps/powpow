@@ -379,9 +379,11 @@ Most web servers out there are all rainbows and flowers, until you upload or str
 
 ### Security roadmap
 
-- [ ] Coverage-guided fuzzing of the HTTP / WebSocket / multipart parsers
-      (libFuzzer & nim-drchaos adapters in `smuggler`)
-- [ ] ASan/UBSan sanitizer build wired into CI
+- [x] Coverage-guided fuzzing of the HTTP / WebSocket / multipart parsers
+      (libFuzzer targets in `tests/fuzz/` via `scripts/fuzz.sh`; libFuzzer &
+      nim-drchaos adapters in `smuggler`)
+- [x] ASan/UBSan sanitizer build wired into CI (`.github/workflows/fuzz.yml`,
+      weekly + manual; seed regressions in `tests/test_fuzz_seeds.nim`)
 - [x] Stream body bytes before first-packet buffering (avoid peak RAM on large
       single-packet uploads)
 - [x] Multipart per-file size limits wired to server configuration

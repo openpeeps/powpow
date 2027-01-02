@@ -277,10 +277,18 @@ when defined(macosx):
     mach_timebase_info(info)
     info
 
+  # mach_timebase_info can fail (nonzero denom is the success signal) —
+  # e.g. under some sanitizer runtimes it leaves the struct zeroed, which
+  # would divide by zero in monoMs. Fall back to std/monotimes there.
+  let monoUseMach = monoTimebase.denom != 0
+
 proc monoMs*(): int64 {.inline.} =
   when defined(macosx):
-    (mach_absolute_time() * monoTimebase.numer.int64) div
-      monoTimebase.denom.int64 div 1_000_000
+    if monoUseMach:
+      (mach_absolute_time() * monoTimebase.numer.int64) div
+        monoTimebase.denom.int64 div 1_000_000
+    else:
+      getMonoTime().ticks div 1_000_000
   else:
     getMonoTime().ticks div 1_000_000
 

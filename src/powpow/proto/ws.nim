@@ -272,13 +272,34 @@ proc wsInflate*(data: openArray[byte], maxSize: int): string =
   copyMem(addr s[0], unsafeAddr data[0], data.len)
   for i, b in WsDeflateTail:
     s[data.len + i] = char(b)
-  try:
-    result = inflateAll(s)
-  except FlateError as e:
-    raise newException(WsDeflateError, "deflate corrupt: " & e.msg)
-  if result.len > maxSize:
+  # Bounded inflate: stream decoded output through a callback sink that
+  # aborts the moment the cap is exceeded, so a zip-bomb payload never
+  # materializes more than `maxSize` bytes (plus one 64 KiB sink stage)
+  # instead of inflating to completion and checking afterwards.
+  if maxSize < 0:
     raise newException(WsDeflateTooLarge,
       "decompressed message exceeds limit")
+  type InflateSink = ref object
+    buf: string
+    total: int
+  let sink = InflateSink(buf: "", total: 0)
+  let dst = newPipeOutput(proc(p: pointer; n: int) {.closure.} =
+    if n > 0:
+      if sink.total + n > maxSize:
+        raise newException(WsDeflateTooLarge,
+          "decompressed message exceeds limit")
+      let off = sink.buf.len
+      sink.buf.setLen(off + n)
+      copyMem(addr sink.buf[off], p, n)
+      sink.total += n)
+  try:
+    inflateInto(openInputString(s), dst)
+    flushSink(dst)
+  except WsDeflateTooLarge:
+    raise
+  except FlateError as e:
+    raise newException(WsDeflateError, "deflate corrupt: " & e.msg)
+  result = sink.buf
 
 proc wsInflate*(data: string, maxSize: int): string =
   ## String convenience overload.

@@ -30,6 +30,7 @@ import std/[unittest, strutils, os, net, nativesockets, sequtils]
 import std/httpcore except HttpMethod
 import ../src/powpow
 import smuggler
+import ./fuzz/refhttp
 
 const
   MaxBody = 1_048_576i64      # matches the live servers' cap
@@ -74,16 +75,16 @@ proc classifyExpected(raw: string): Expected =
 
 test "parser survives generated requests without defects or desync primitives":
   for cfgPath in grammarPaths():
-    let g = smuggler.parseGrammarFile(cfgPath)
+    let g = parseGrammarFile(cfgPath)
     var anomalies = 0
     var candidates = 0
     var complete = 0
     var rejected = 0
     for s in 0 ..< PartAIterations:
-      let req = smuggler.generate(g, s.int64)
-      var mutated = smuggler.toBytes(req)
-      smuggler.mutateRequest(mutated, seed = s.int64 + 100_000, mutations = 1)
-      let raw = smuggler.toString(mutated)
+      let req = generate(g, s.int64)
+      var mutated = toBytes(req)
+      mutateRequest(mutated, seed = s.int64 + 100_000, mutations = 1)
+      let raw = toString(mutated)
 
       let parser = newHttpParser()
       parser.maxBodySize = MaxBody
@@ -104,7 +105,7 @@ test "parser survives generated requests without defects or desync primitives":
 
       if parser.isComplete(): inc complete
       elif parser.isError(): inc rejected
-      if smuggler.isDesyncCandidate(raw):
+      if isDesyncCandidate(raw):
         inc candidates
     echo "  ", cfgPath, ": candidates=", candidates, " anomalies=", anomalies,
          " complete=", complete, " rejected=", rejected
@@ -198,182 +199,8 @@ when not defined(windows):
   # ── Reference server: an independent RFC-strict HTTP/1.x parser ───────────
   # Deliberately does NOT use powpow's parser — it is a separate implementation
   # of the same RFC rules, so the comparison is a true differential oracle.
-
-  type RefFrame = tuple
-    cl: int          # -1 if absent
-    anyTe: bool      # any Transfer-Encoding header present
-    chunked: bool    # final TE token is exactly "chunked"
-    err: int         # 0 = ok, 400/413 = reject with that code
-
-  proc refHeaderScan(buf: string; sep: int): RefFrame =
-    result = (cl: -1, anyTe: false, chunked: false, err: 0)
-    var i = 0
-    let rlEnd = buf.find("\r\n")
-    if rlEnd < 0 or rlEnd > sep:
-      result.err = 400
-      return
-    i = rlEnd + 2
-    while i < sep:
-      let le = buf.find("\r\n", i)
-      let lineEnd = if le < 0 or le > sep: sep else: le
-      if lineEnd > i:
-        let first = buf[i]
-        if first == ' ' or first == '\t':
-          result.err = 400          # obs-fold / leading-ws header
-          return
-        # Field name must be non-empty and followed by a colon (mirrors powpow).
-        var colon = i
-        while colon < lineEnd and buf[colon] != ':':
-          inc colon
-        if colon == i or colon >= lineEnd:
-          result.err = 400
-          return
-        let lower = buf[i .. lineEnd - 1].toLowerAscii()
-        if lower.startsWith("content-length:"):
-          let val = buf[i + 15 .. lineEnd - 1].strip()
-          if val.len == 0 or not val.allIt(it in {'0'..'9'}):
-            result.err = 400
-            return
-          var num = 0
-          for ch in val:
-            if num > (high(int) - (ord(ch) - ord('0'))) div 10:
-              result.err = 413
-              return
-            num = num * 10 + (ord(ch) - ord('0'))
-          if num > MaxBody:
-            result.err = 413
-            return
-          if result.cl >= 0 and result.cl != num:
-            result.err = 400        # conflicting duplicate CL
-            return
-          result.cl = num
-        elif lower.startsWith("transfer-encoding:"):
-          result.anyTe = true
-          var val = buf[i + 18 .. lineEnd - 1].strip()
-          let comma = val.rfind(',')
-          if comma >= 0:
-            val = val[comma + 1 .. ^1]
-          if val.strip().toLowerAscii() == "chunked":
-            result.chunked = true
-      i = lineEnd + 2
-
-  proc refMethodOk(buf: string; mEnd: int): bool =
-    ## The method token must be one of the standard methods — mirrors powpow's
-    ## method-token validation (near-miss tokens like GETTY/GIT/PET are 400).
-    if mEnd == 0: return false
-    const standard = ["GET", "POST", "PUT", "PATCH", "DELETE",
-                      "HEAD", "OPTIONS", "CONNECT", "TRACE"]
-    for m in standard:
-      if mEnd == m.len and buf[0 ..< mEnd] == m:
-        return true
-    false
-
-  proc refRequestLineOk(buf: string; rlEnd: int): int =
-    ## Mirrors powpow's parseRequestLine: "METHOD SP PATH SP HTTP/x.y".
-    ## Returns 0 when the request line is valid, 400 for a malformed one, and
-    ## 505 for a well-formed but unsupported HTTP version. Both parsers must
-    ## agree on every decision.
-    var i = 0
-    while i < rlEnd and buf[i] != ' ':
-      if i >= 10:
-        return 400
-      inc i
-    if i >= rlEnd:
-      return 400                    # no space after method
-    if not refMethodOk(buf, i):
-      return 400                    # near-miss / non-standard method token
-    inc i                             # skip exactly one space
-    let pathStart = i
-    while i < rlEnd and buf[i] != ' ':
-      inc i
-    if i >= rlEnd:
-      return 400                    # no space after path
-    if i == pathStart:
-      return 400                    # empty request-target
-    inc i                             # skip exactly one space
-    if i + 8 > rlEnd:
-      return 400
-    if buf[i] != 'H' or buf[i + 1] != 'T' or buf[i + 2] != 'T' or
-       buf[i + 3] != 'P' or buf[i + 4] != '/':
-      return 400
-    if buf[i + 5] < '0' or buf[i + 5] > '9' or
-       buf[i + 7] < '0' or buf[i + 7] > '9':
-      return 400
-    # Well-formed but unsupported HTTP version -> 505 (RFC 7230 §2.6).
-    if buf[i + 5] != '1' or buf[i + 7] > '1':
-      return 505
-    var k = i + 8
-    while k < rlEnd and (buf[k] == ' ' or buf[k] == '\t'):
-      inc k
-    if k < rlEnd:
-      return 400                    # trailing garbage after HTTP/x.y
-    0
-
-  proc refParseOne(buf: string): tuple[status: int; bodyLen: int; done: bool] =
-    ## Parse one request incrementally. status 0 = need more data; on completion
-    ## status is 200 (ok) or 400/413 (reject). bodyLen is the decoded body length.
-    let rlEnd = buf.find("\r\n")
-    if rlEnd < 0:
-      if buf.len > 64 * 1024:
-        return (413, 0, true)
-      return (0, 0, false)
-    let rlCode = refRequestLineOk(buf, rlEnd)
-    if rlCode != 0:
-      return (rlCode, 0, true)
-    let sep = buf.find("\r\n\r\n")
-    if sep < 0:
-      if buf.len > 64 * 1024:
-        return (413, 0, true)
-      return (0, 0, false)
-    let headerEnd = sep + 4
-    let frame = refHeaderScan(buf, sep)
-    if frame.err != 0:
-      return (frame.err, 0, true)
-    if frame.anyTe and frame.cl >= 0:
-      return (400, 0, true)         # CL + TE ambiguity (RFC 9112 §6.3)
-    if frame.chunked:
-      var pos = headerEnd
-      var total = 0
-      while true:
-        if pos >= buf.len:
-          return (0, 0, false)
-        let crlf = buf.find("\r\n", pos)
-        if crlf < 0:
-          return (0, 0, false)
-        let sizeLine = buf[pos .. crlf - 1]
-        let semi = sizeLine.find(';')
-        let hexs = (if semi >= 0: sizeLine[0 .. semi - 1] else: sizeLine).strip()
-        if hexs.len == 0:
-          return (400, 0, true)
-        var size = 0
-        for ch in hexs:
-          let d = case ch
-            of '0'..'9': ord(ch) - ord('0')
-            of 'a'..'f': ord(ch) - ord('a') + 10
-            of 'A'..'F': ord(ch) - ord('A') + 10
-            else: -1
-          if d < 0 or size > high(int) div 16:
-            return (400, 0, true)
-          size = size * 16 + d
-        pos = crlf + 2
-        if size == 0:
-          if pos + 2 > buf.len:
-            return (0, 0, false)
-          if buf[pos] == '\r' and buf[pos + 1] == '\n':
-            return (200, total, true)
-          return (400, 0, true)     # trailers unsupported by reference
-        if pos + size + 2 > buf.len:
-          return (0, 0, false)
-        total += size
-        if buf[pos + size] != '\r' or buf[pos + size + 1] != '\n':
-          return (400, 0, true)
-        pos += size + 2
-    elif frame.cl >= 0:
-      if buf.len - headerEnd >= frame.cl:
-        return (200, frame.cl, true)
-      return (0, 0, false)
-    else:
-      return (200, 0, true)
+  # The reference implementation lives in tests/fuzz/refhttp.nim, shared with
+  # the in-process differential fuzz target (fuzz_http1_diff.nim).
 
   var
     refReady: Channel[bool]
@@ -445,9 +272,9 @@ when not defined(windows):
 
   proc buildSamples(paths: seq[string]; iters: int): tuple[samples: seq[RefSample]; defects: seq[string]] =
     for cfgPath in paths:
-      let g = smuggler.parseGrammarFile(cfgPath)
+      let g = parseGrammarFile(cfgPath)
       for s in 0 ..< iters:
-        let raw = smuggler.generate(g, s.int64)
+        let raw = generate(g, s.int64)
         let exp = classifyExpected(raw)
         if exp == expDefect:
           result.defects.add("DEFECT seed=" & $s & " " & cfgPath)
@@ -485,20 +312,20 @@ when not defined(windows):
       discrepancies: seq[string] = @[]
     for s in samples:
       inc total
-      var cp: smuggler.Conn
+      var cp: Conn
       try:
-        cp = smuggler.open("127.0.0.1", PowPowPort, timeoutMs = 1000)
+        cp = open("127.0.0.1", PowPowPort, timeoutMs = 1000)
         cp.sendRaw(s.raw)
         let rp = cp.readPending()
-        smuggler.close(cp)
+        close(cp)
         let sp = parseSig(rp.raw)
 
-        var cr: smuggler.Conn
+        var cr: Conn
         try:
-          cr = smuggler.open("127.0.0.1", RefPort, timeoutMs = 1000)
+          cr = open("127.0.0.1", RefPort, timeoutMs = 1000)
           cr.sendRaw(s.raw)
           let rr = cr.readPending()
-          smuggler.close(cr)
+          close(cr)
           let sr = parseSig(rr.raw)
 
           if sp.ok and sr.ok:

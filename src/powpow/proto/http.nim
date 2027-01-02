@@ -632,10 +632,22 @@ proc parseResponseLine(p: HttpParser): bool =
     p.phase = PhaseError
     p.errorCode = Http400
     return false
-  p.statusCode = HttpCode((ord(d1) - ord('0')) * 100 +
-                          (ord(d2) - ord('0')) * 10 +
-                          (ord(d3) - ord('0')))
+  let codeVal = (ord(d1) - ord('0')) * 100 +
+                (ord(d2) - ord('0')) * 10 +
+                (ord(d3) - ord('0'))
+  # Status codes outside 100-599 are not representable in HttpCode (its
+  # enumerators stop at 599); exactly three digits must be followed by
+  # SP/HTAB or end of line.
+  if codeVal < 100 or codeVal > 599:
+    p.phase = PhaseError
+    p.errorCode = Http400
+    return false
+  p.statusCode = HttpCode(codeVal)
   i += 3
+  if i < crlf and char(buf[i]) != ' ' and char(buf[i]) != '\t':
+    p.phase = PhaseError
+    p.errorCode = Http400
+    return false
 
   # Reason phrase (optional; recorded as byte offsets for lazy materialization)
   while i < crlf and (char(buf[i]) == ' ' or char(buf[i]) == '\t'):
@@ -774,7 +786,7 @@ proc scanHeaders(p: HttpParser): bool =
                     p.contentTypeLen = i - v
             of 'T', 't':
               # Transfer-Encoding: chunked iff final token is "chunked".
-              if lineLen >= 19:
+              if lineLen >= 18:  # bare "Transfer-Encoding:" (empty value) still counts as TE present
                 const teKey = "transfer-encoding:"
                 var isTE = true
                 for j in 0 ..< teKey.len:
@@ -987,7 +999,7 @@ proc scanHeaders(p: HttpParser): bool =
                   p.contentTypeLen = valLen
         of 'T', 't':
           # Quick check for Transfer-Encoding
-          if lineLen >= 19:
+          if lineLen >= 18:  # bare "Transfer-Encoding:" (empty value) still counts as TE present
             var isTE = true
             const teKey = "transfer-encoding:"
             if lineLen >= teKey.len:
@@ -1059,6 +1071,15 @@ proc scanHeaders(p: HttpParser): bool =
       inc i  # skip \n
       lineStart = i
     else:
+      # Reject control bytes inside a header line (bare CR/LF, NUL, DEL):
+      # field lines are HTAB / SP..0x7E / obs-text only (RFC 9110 §5.5).
+      # A bare CR here is one not followed by LF (CRLF pairs are consumed
+      # by the branch above), so packetization cannot smuggle it through.
+      let c = buf[i]
+      if (c < 0x20'u8 and c != byte('\t')) or c == 0x7F'u8:
+        p.phase = PhaseError
+        p.errorCode = Http400
+        return false
       inc i
 
   # Reject ambiguous framing: a message carrying BOTH Content-Length and
@@ -1110,23 +1131,46 @@ proc parseChunkSize(buf: ptr UncheckedArray[byte], start, maxLen: int): int {.in
         return -1
       size = size * 16 + (ord(c) - ord('A') + 10)
       foundDigit = true
-    of ';', ' ':
-      # Chunk extension - skip until CRLF
-      while i < maxLen:
-        if char(buf[i]) == '\r':
-          if i + 1 < maxLen and char(buf[i + 1]) == '\n':
-            if foundDigit:
-              return size
-            return -1
-          return -2
+    of ';', ' ', '\t':
+      # Chunk extension (RFC 9112 §7.1): BWS may precede the ';', but a
+      # bare SP/HTAB not followed by ';' or CRLF is malformed — treating
+      # it as an extension would let `0 junk` end a chunked body that a
+      # strict peer rejects. Skip BWS, then require ';' or the CRLF.
+      while i < maxLen and char(buf[i]) in {' ', '\t'}:
         inc i
-      return -2
+      if i >= maxLen:
+        return -2
+      if char(buf[i]) == ';':
+        inc i
+        while i < maxLen:
+          if char(buf[i]) == '\r':
+            if i + 1 >= maxLen:
+              return -2  # CR at buffer end: LF may arrive in a later feed
+            if char(buf[i + 1]) == '\n':
+              if foundDigit:
+                return size
+              return -1
+            return -1  # CR followed by a non-LF byte: malformed
+          inc i
+        return -2
+      elif char(buf[i]) == '\r':
+        if i + 1 >= maxLen:
+          return -2
+        if char(buf[i + 1]) == '\n':
+          if foundDigit:
+            return size
+          return -1
+        return -1
+      else:
+        return -1
     of '\r':
-      if i + 1 < maxLen and char(buf[i + 1]) == '\n':
+      if i + 1 >= maxLen:
+        return -2  # CR at buffer end: LF may arrive in a later feed
+      if char(buf[i + 1]) == '\n':
         if foundDigit:
           return size
         return -1
-      return -2
+      return -1  # CR followed by a non-LF byte: malformed, not incomplete
     else:
       return -1
     inc i
@@ -1236,6 +1280,12 @@ proc parseChunkedBody(p: HttpParser): bool =
           return false
 
         # Validate "Name: value" (mirrors header strictness).
+        for j in 0 ..< lineLen:
+          let tc = buf[pos + j]
+          if (tc < 0x20'u8 and tc != byte('\t')) or tc == 0x7F'u8:
+            p.phase = PhaseError
+            p.errorCode = Http400
+            return false
         var colonPos = -1
         for j in 0 ..< lineLen:
           if char(buf[pos + j]) == ':':
@@ -1275,8 +1325,11 @@ proc parseChunkedBody(p: HttpParser): bool =
       # Parse chunk size
       let sizeEnd = findCRLF(buf, pos, p.bufLen)
       if sizeEnd < 0:
-        # Incomplete - need more data
-        if p.bufLen - pos > 16:  # Max chunk size line length
+        # Incomplete - need more data. The bound matches the whole-feed
+        # path (a complete line is parsed regardless of length up to the
+        # header cap), so the accept/reject decision for a chunk-size
+        # line must not depend on how the bytes were packetized.
+        if p.bufLen - pos > MaxHeaderSize:
           p.phase = PhaseError
           p.errorCode = Http400
           return false
@@ -2391,21 +2444,27 @@ proc formatSseEvent*(data: openArray[byte], event: openArray[char] = [],
     result.add("data: \n")
   else:
     result.add("data: ")
-    for i in 0 ..< data.len:
+    # Every line-break flavour (LF, CR, CRLF) becomes a fresh `data:`
+    # line. Passing a lone CR through raw would let it act as a line
+    # break on the receiving parser without the `data:` prefix — the
+    # following bytes would be parsed as a new SSE field (injection).
+    var i = 0
+    var endedWithBreak = false
+    while i < data.len:
       let b = data[i]
-      if b == byte('\n'):
-        if result.len > 0 and result[^1] == '\r':
-          result.setLen(result.len - 1)
-        result.add("\n")
-        if i + 1 < data.len:
+      if b == byte('\r') or b == byte('\n'):
+        inc i
+        if b == byte('\r') and i < data.len and data[i] == byte('\n'):
+          inc i  # CRLF counts as one break
+        result.add('\n')
+        endedWithBreak = true
+        if i < data.len:
           result.add("data: ")
-      elif b == byte('\r'):
-        result.add('\r')
       else:
         result.add(char(b))
-    if data[^1] != byte('\n'):
-      if result[^1] == '\r':
-        result.setLen(result.len - 1)
+        endedWithBreak = false
+        inc i
+    if not endedWithBreak:
       result.add("\n")
   if retry > 0:
     result.add("retry: " & $retry & "\n")
@@ -2456,10 +2515,15 @@ proc feed*(p: SseParser, data: openArray[byte]): seq[SseEvent] =
   let oldLen = p.buf.len
   p.buf.setLen(oldLen + data.len)
   copyMem(addr p.buf[oldLen], unsafeAddr data[0], data.len)
-  # Normalize line endings per spec (\r\n and lone \r become \n).
-  var norm = newStringOfCap(p.buf.len)
+  # Normalize line endings per spec (\r\n and lone \r become \n). A
+  # trailing CR is held back unnormalized: the next feed may start with
+  # LF, and converting it now would turn one CRLF break split across
+  # feeds into two breaks (a spurious blank line that dispatches early).
+  let holdCR = p.buf.len > 0 and p.buf[^1] == '\r'
+  let normEnd = p.buf.len - (if holdCR: 1 else: 0)
+  var norm = newStringOfCap(normEnd)
   var i = 0
-  while i < p.buf.len:
+  while i < normEnd:
     if p.buf[i] == '\r':
       if i + 1 < p.buf.len and p.buf[i + 1] == '\n':
         inc i
@@ -2524,7 +2588,10 @@ proc feed*(p: SseParser, data: openArray[byte]): seq[SseEvent] =
         data: dataLines.join("\n"),
         id: if gotId: blkId else: p.lastId,
         retry: retry))
-  p.buf.add(norm[blockStart .. ^1])
+  if blockStart < norm.len:
+    p.buf.add(norm[blockStart .. ^1])
+  if holdCR:
+    p.buf.add('\r')
 
 func parseAcceptsGzip*(v: openArray[char]): bool =
   ## True when an `Accept-Encoding` header value allows gzip. Token scan

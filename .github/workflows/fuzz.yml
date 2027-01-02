@@ -1,0 +1,78 @@
+name: fuzz
+# Coverage-guided fuzzing of the protocol parsers (libFuzzer + ASan/UBSan,
+# smuggler custom mutator/crossover). Manual + weekly; each target runs
+# 30s and crash artifacts are uploaded on failure. The deterministic seed
+# regression suite (tests/test_fuzz_seeds.nim) runs first as a fast gate.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          [http1-request, http1-response, http1-diff, http-misc, hpack,
+           http2-frames, ws, multipart]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout smuggler (fuzz mutator source)
+        uses: actions/checkout@v4
+        with:
+          repository: openpeeps/smuggler
+          path: .fuzz-deps/smuggler
+
+      - name: Checkout multipart (parser dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: openpeeps/multipart
+          path: .fuzz-deps/multipart
+
+      - uses: nimbase/setup-nim-action@main
+        with:
+          nim-version: stable
+
+      - name: Install clue
+        shell: bash
+        run: |
+          set -eu
+          url="https://github.com/openpeeps/clue/releases/latest/download/clue_linux-x86_64.tar.gz"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          curl -fsSL "${url}" -o "${work}/clue.tar.gz"
+          tar xzf "${work}/clue.tar.gz" -C "${work}"
+          bin="$(find "${work}" -type f -name 'clue' | head -n 1)"
+          [[ -n "${bin}" ]] || { echo "ERROR: clue binary not found"; exit 1; }
+          mkdir -p "$HOME/.clue/bin"
+          install -m 0755 "${bin}" "$HOME/.clue/bin/clue"
+          echo "$HOME/.clue/bin" >> "$GITHUB_PATH"
+
+      - name: Register sibling packages (smuggler, multipart)
+        shell: bash
+        run: |
+          set -eu
+          (cd .fuzz-deps/smuggler && clue develop)
+          (cd .fuzz-deps/multipart && clue develop)
+
+      - name: Seed regression suite
+        shell: bash
+        run: |
+          set -eu
+          clue build tests/test_fuzz_seeds.nim --out:/tmp/test_fuzz_seeds
+          /tmp/test_fuzz_seeds
+
+      - name: Fuzz ${{ matrix.target }} (30s)
+        shell: bash
+        run: bash scripts/fuzz.sh ${{ matrix.target }} 30
+
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes-${{ matrix.target }}
+          path: build/fuzz/crashes-${{ matrix.target }}/
+          if-no-files-found: ignore

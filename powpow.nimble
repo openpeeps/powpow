@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.3.0"
+version       = "0.3.1"
 author        = "OpenPeeps"
 description   = "High-performance event notification library for Nim"
 license       = "MIT"
@@ -13,7 +13,7 @@ requires "voodoo >= 0.2.3"
 requires "nimsimd >= 1.3.2"
 requires "mimedb >= 0.1.5"
 requires "openparser >= 0.4.11"
-requires "multipart >= 0.1.4"
+requires "multipart >= 0.1.5"
 requires "checksums >= 0.2.2"
 requires "archive >= 0.1.1"
 requires "buffalo >= 0.1.0"
@@ -43,6 +43,16 @@ feature "ntls":
 # Tasks
 task testSmuggler, "Fuzz powpow with the smuggler package (requires smuggler installed)":
   exec "nim c -r --threads:on tests/smuggler_integration.nim"
+
+task fuzzBuild, "Build all libFuzzer fuzz targets (scripts/fuzz.sh; requires clue + smuggler)":
+  for t in ["http1-request", "http1-response", "http1-diff", "http-misc",
+            "hpack", "http2-frames", "ws", "multipart"]:
+    exec "bash scripts/fuzz.sh --build " & t
+
+task fuzzSmoke, "Smoke-fuzz every target for 15s (scripts/fuzz.sh)":
+  for t in ["http1-request", "http1-response", "http1-diff", "http-misc",
+            "hpack", "http2-frames", "ws", "multipart"]:
+    exec "bash scripts/fuzz.sh " & t & " 15"
 
 task testThreads, "Thread-safety smoke tests (--threads:on)":
   exec "nim c -r --threads:on tests/test_ratelimit_threads.nim"

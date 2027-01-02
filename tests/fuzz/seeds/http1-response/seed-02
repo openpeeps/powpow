@@ -1,0 +1,4 @@
+HTTP/1.1 301 Moved
+Location: /x
+Content-Length: 0
+

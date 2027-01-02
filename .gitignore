@@ -9,6 +9,13 @@ bench-l7proxy/
 !/tests/*.nims
 !/tests/fuzz
 !/tests/fuzz/*.cfg
+!/tests/fuzz/*.nim
+!/tests/fuzz/*.nims
+!/tests/fuzz/*.dict
+!/tests/fuzz/seeds
+!/tests/fuzz/seeds/*
+/tests/fuzz/corpus/
+/build/
 /examples/*
 !/examples/*.nim
 !/examples/*.nims

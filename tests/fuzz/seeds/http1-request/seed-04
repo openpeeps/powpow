@@ -1,0 +1,6 @@
+GET /one HTTP/1.1
+Host: h
+
+GET /two HTTP/1.1
+Host: h
+
